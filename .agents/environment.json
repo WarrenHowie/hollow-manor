@@ -1,0 +1,9 @@
+{
+  "install": "set -euo pipefail; command -v python3 >/dev/null; if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; elif [ -f package.json ]; then npm install --no-audit --no-fund; fi; python3 --version",
+  "terminals": [
+    {
+      "name": "dev-server",
+      "command": "python3 -m http.server 8000"
+    }
+  ]
+}
