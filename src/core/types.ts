@@ -1,0 +1,324 @@
+import type * as THREE from 'three';
+
+export type FloorNumber = 1 | 2 | 3;
+
+export type ItemId = 'fuse' | 'bolt_cutters' | 'crowbar' | 'exit_key';
+
+export type GamePhase = 'menu' | 'playing' | 'paused' | 'dying' | 'dead' | 'escaped';
+
+export type StalkerState = 'patrol' | 'investigate' | 'chase' | 'search' | 'attacking';
+
+export interface Vec3Like {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface FloorSlab {
+  id: string;
+  floor: FloorNumber;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+}
+
+export interface SlopeZone {
+  id: string;
+  fromFloor: FloorNumber;
+  toFloor: FloorNumber;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  axis: 'x' | 'z';
+  startCoord: number;
+  endCoord: number;
+  startY: number;
+  endY: number;
+}
+
+export interface ColliderBox {
+  id: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  blocksVision: boolean;
+  enabled: boolean;
+  tag?: 'wall' | 'door' | 'furniture' | 'railing' | 'wardrobe' | 'exit' | 'crate';
+  doorId?: string;
+}
+
+export interface DoorObject {
+  id: string;
+  name: string;
+  floor: FloorNumber;
+  hingePos: Vec3Like;
+  centerPos: Vec3Like;
+  colliderId: string;
+  pivot: THREE.Object3D;
+  mesh: THREE.Object3D;
+  closedYaw: number;
+  openYaw: number;
+  isOpen: boolean;
+  openProgress: number; // 0 = closed, 1 = fully open
+}
+
+export interface DrawerObject {
+  id: string;
+  name: string;
+  floor: FloorNumber;
+  room: string;
+  mesh: THREE.Object3D;
+  closedPos: Vec3Like;
+  openOffset: Vec3Like;
+  isOpen: boolean;
+  openProgress: number;
+  /** World position of the interior tray when open (used for item spawn inside drawer) */
+  itemAnchorClosed: Vec3Like;
+  itemAnchorOpen: Vec3Like;
+}
+
+export interface HideSpot {
+  id: string;
+  name: string;
+  type: 'wardrobe' | 'under_furniture';
+  floor: FloorNumber;
+  room: string;
+  /** Standing/interaction target center */
+  anchorPos: Vec3Like;
+  /** For wardrobe: exact eye/body anchor inside wardrobe */
+  insidePos: Vec3Like;
+  /** For wardrobe: yaw angle looking straight out through the louver slats */
+  lookYaw: number;
+  /** For wardrobe: safe position outside when exiting */
+  exitPos: Vec3Like;
+  /** For under_furniture: XZ bounds where crouching player counts as hidden */
+  zone?: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  };
+  /** Visual mesh for targeting/highlighting */
+  mesh: THREE.Object3D;
+  /** Optional wardrobe door pivot for subtle open/close feedback */
+  doorPivot?: THREE.Object3D;
+}
+
+export interface ItemSpawnSpot {
+  id: string;
+  floor: FloorNumber;
+  room: string;
+  allowedItems: ItemId[];
+  position: Vec3Like;
+  drawerId?: string;
+  requiresCrateOpen?: boolean;
+}
+
+export interface WaypointNode {
+  id: string;
+  floor: FloorNumber;
+  room: string;
+  x: number;
+  y: number;
+  z: number;
+  neighbors: string[];
+  /** Optional doorId if traversing this node passes through a regular room door */
+  doorId?: string;
+  isStair?: boolean;
+  /** True if safe as an initial Stalker spawn (far on 2F/3F) */
+  stalkerSpawnCandidate?: boolean;
+}
+
+export interface ExitDoorRig {
+  group: THREE.Group;
+  position: Vec3Like;
+  doorPivot: THREE.Object3D;
+  doorMesh: THREE.Object3D;
+  shutterMesh: THREE.Object3D;
+  shutterClosedY: number;
+  shutterOpenY: number;
+  shutterLightMat: THREE.MeshStandardMaterial;
+  chainGroup: THREE.Group;
+  lockCylinderMesh: THREE.Object3D;
+  lockLightMat: THREE.MeshStandardMaterial;
+}
+
+export interface BreakerBoxRig {
+  group: THREE.Group;
+  position: Vec3Like;
+  leverPivot: THREE.Object3D;
+  fuseMesh: THREE.Object3D;
+  statusLightMat: THREE.MeshStandardMaterial;
+  indicatorLight: THREE.PointLight;
+}
+
+export interface SealedCrateRig {
+  group: THREE.Group;
+  position: Vec3Like;
+  planksGroup: THREE.Group;
+  lidMesh: THREE.Object3D;
+  keyAnchorPos: Vec3Like;
+}
+
+export interface WorldInstance {
+  root: THREE.Group;
+  floorSlabs: FloorSlab[];
+  slopes: SlopeZone[];
+  colliders: ColliderBox[];
+  doors: DoorObject[];
+  drawers: DrawerObject[];
+  hideSpots: HideSpot[];
+  itemSpawns: ItemSpawnSpot[];
+  waypoints: WaypointNode[];
+  exitRig: ExitDoorRig;
+  breakerRig: BreakerBoxRig;
+  crateRig: SealedCrateRig;
+  update(dt: number): void;
+  setDoorOpen(doorId: string, open: boolean): void;
+  toggleDrawer(drawerId: string): boolean;
+  setCrateOpened(opened: boolean): void;
+  setBreakerState(fuseInstalled: boolean, powerOn: boolean): void;
+  setExitLockVisuals(locks: ExitLocksState, exitOpened: boolean): void;
+  resetDynamicWorld(): void;
+}
+
+export interface ExitLocksState {
+  shutterOpen: boolean;
+  chainCut: boolean;
+  mainUnlocked: boolean;
+}
+
+export interface SoundEvent {
+  type:
+    | 'footstep_walk'
+    | 'footstep_sprint'
+    | 'door_creak'
+    | 'drawer_slide'
+    | 'item_drop'
+    | 'pry_crate'
+    | 'breaker_switch'
+    | 'cut_chain'
+    | 'unlock_door';
+  position: Vec3Like;
+  floor: FloorNumber;
+  radius: number;
+  timestamp: number;
+}
+
+export interface WorldItemInstance {
+  uid: string;
+  itemId: ItemId;
+  position: Vec3Like;
+  floor: FloorNumber;
+  mesh: THREE.Object3D;
+  pickedUp: boolean;
+  drawerId?: string;
+  hiddenInCrate?: boolean;
+}
+
+export interface InteractTarget {
+  kind: 'item' | 'door' | 'drawer' | 'wardrobe' | 'breaker' | 'crate' | 'exit';
+  id: string;
+  label: string;
+  sublabel?: string;
+  distance: number;
+  canAct: boolean;
+  object3D: THREE.Object3D;
+}
+
+export interface PlayerSnapshot {
+  position: Vec3Like;
+  eyePosition: Vec3Like;
+  yaw: number;
+  pitch: number;
+  floor: FloorNumber;
+  isCrouching: boolean;
+  isSprinting: boolean;
+  isMoving: boolean;
+  flashlightOn: boolean;
+  stamina: number;
+  maxStamina: number;
+  hidingSpotId: string | null;
+  hidingType: 'wardrobe' | 'under_furniture' | null;
+}
+
+export interface StalkerSnapshot {
+  position: Vec3Like;
+  yaw: number;
+  floor: FloorNumber;
+  state: StalkerState;
+  distanceToPlayer: number;
+  hasLineOfSight: boolean;
+  pathLength: number;
+  witnessedHideSpotId: string | null;
+}
+
+export interface InventorySnapshot {
+  slots: [ItemId | null, ItemId | null, ItemId | null];
+  selectedIndex: 0 | 1 | 2;
+  selectedItem: ItemId | null;
+}
+
+export interface HUDStateSnapshot {
+  phase: GamePhase;
+  pointerLocked: boolean;
+  floor: FloorNumber;
+  roomName: string;
+  stamina: number;
+  maxStamina: number;
+  isCrouching: boolean;
+  isHiding: boolean;
+  hidingType: 'wardrobe' | 'under_furniture' | null;
+  flashlightOn: boolean;
+  inventory: InventorySnapshot;
+  locks: ExitLocksState;
+  fuseInstalled: boolean;
+  crateOpened: boolean;
+  target: InteractTarget | null;
+  stalkerDistance: number;
+  stalkerFloor?: FloorNumber;
+  stalkerState: StalkerState;
+  noiseAlertLevel: number; // 0..1 visual pulse when player emits loud sound
+  elapsedSeconds: number;
+  timesSpotted: number;
+  muted: boolean;
+  sensitivity: number;
+}
+
+export interface HorrorAudioEngine {
+  unlock(): void;
+  setMuted(muted: boolean): void;
+  isMuted(): boolean;
+  update(dt: number, player: PlayerSnapshot, stalker: StalkerSnapshot, phase: GamePhase): void;
+  playPlayerFootstep(sprinting: boolean): void;
+  playStalkerFootstep(stalkerPos: Vec3Like, stalkerFloor: FloorNumber, playerPos: Vec3Like, playerFloor: FloorNumber): void;
+  playFlashlightClick(): void;
+  playDoorCreak(distance: number): void;
+  playDrawerSlide(): void;
+  playItemPickup(): void;
+  playItemDrop(): void;
+  playPryCrate(): void;
+  playBreakerSwitch(powerOn: boolean): void;
+  playCutChain(): void;
+  playUnlockDoor(): void;
+  playWardrobeToggle(): void;
+  playSpottedSting(): void;
+  playJumpScareSlash(): void;
+  playEscapeChime(): void;
+  dispose(): void;
+}
+
+export interface UICallbacks {
+  onStartGame: () => void;
+  onResumeGame: () => void;
+  onRestartGame: () => void;
+  onSensitivityChange: (value: number) => void;
+  onToggleMute: () => void;
+  onSelectSlot: (index: 0 | 1 | 2) => void;
+}

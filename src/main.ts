@@ -1,0 +1,490 @@
+import './style.css';
+import * as THREE from 'three';
+import { createHorrorAudio } from './audio/HorrorAudio.ts';
+import { clamp, getRoomLabel } from './core/math.ts';
+import type {
+  FloorNumber,
+  GamePhase,
+  HideSpot,
+  HUDStateSnapshot,
+  InteractTarget,
+  SoundEvent,
+  Vec3Like,
+} from './core/types.ts';
+import { PlayerController } from './entities/PlayerController.ts';
+import { StalkerAI } from './entities/StalkerAI.ts';
+import { InventorySystem } from './gameplay/InventorySystem.ts';
+import { PuzzleManager } from './gameplay/PuzzleManager.ts';
+import type { PuzzleInteractCallbacks } from './gameplay/PuzzleManager.ts';
+import { createSeededRng } from './gameplay/spawnValidator.ts';
+import { HUDManager } from './ui/HUDManager.ts';
+import { createManorWorld } from './world/ManorWorld.ts';
+
+function main(): void {
+  const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+  const uiLayer = document.getElementById('ui-layer') as HTMLElement | null;
+  if (!canvas || !uiLayer) {
+    throw new Error('Missing #game-canvas or #ui-layer root elements.');
+  }
+
+  // Renderer tuned for Apple M1 (8GB) 60 FPS target
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+
+  const scene = new THREE.Scene();
+  const world = createManorWorld(scene);
+  const inventory = new InventorySystem(scene);
+  const puzzle = new PuzzleManager();
+  const audio = createHorrorAudio();
+
+  let phase: GamePhase = 'menu';
+  let elapsedSeconds = 0;
+  let timesSpotted = 0;
+  let noiseAlertLevel = 0;
+  let currentTarget: InteractTarget | null = null;
+  let wasPointerLocked = false;
+  let menuSwayTime = 0;
+
+  const tempCamDir = new THREE.Vector3();
+
+  const emitSound = (event: SoundEvent): void => {
+    stalker.onSoundEvent(event);
+    const normalized = clamp((event.radius - 3.5) / 16.5, 0, 1);
+    noiseAlertLevel = Math.max(noiseAlertLevel, normalized);
+  };
+
+  const mapTone = (tone?: 'info' | 'warning' | 'success'): 'info' | 'warn' | 'success' => {
+    if (tone === 'warning') return 'warn';
+    return tone ?? 'info';
+  };
+
+  const player = new PlayerController({
+    scene,
+    domElement: canvas,
+    sensitivity: 1.0,
+    callbacks: {
+      onFootstep: (sprinting) => {
+        audio.playPlayerFootstep(sprinting);
+      },
+      onEmitSound: (event) => {
+        emitSound(event);
+      },
+      onFlashlightToggle: () => {
+        audio.playFlashlightClick();
+      },
+      onPointerLockChange: (locked) => {
+        if (wasPointerLocked && !locked && phase === 'playing') {
+          phase = 'paused';
+        }
+        wasPointerLocked = locked;
+      },
+    },
+  });
+
+  const stalker = new StalkerAI({
+    onFootstep: (pos, floor) => {
+      const p = player.getSnapshot();
+      audio.playStalkerFootstep(pos, floor, p.position, p.floor);
+    },
+    onDoorOpened: (_door, distanceToPlayer) => {
+      audio.playDoorCreak(distanceToPlayer);
+    },
+    onPlayerSpotted: () => {
+      timesSpotted += 1;
+      audio.playSpottedSting();
+      hud.showToast('你被追猎者发现了！快逃！', 'danger');
+    },
+    onPullPlayerFromHide: (_spot: HideSpot, stalkerFacePos: Vec3Like) => {
+      player.forcePullOutOfHide(stalkerFacePos);
+      hud.showToast('被当面发现藏身处！追猎者将你强行拖出！', 'danger');
+    },
+    onAttackStart: (stalkerFacePos: Vec3Like) => {
+      if (phase === 'dead' || phase === 'escaped') return;
+      phase = 'dying';
+      currentTarget = null;
+      puzzle.clearHighlight(inventory);
+      player.exitPointerLock();
+      player.startDeathCamera(stalkerFacePos);
+      audio.playJumpScareSlash();
+      hud.triggerJumpScare();
+    },
+    onPlayerKilled: () => {
+      if (phase === 'escaped') return;
+      phase = 'dead';
+      player.exitPointerLock();
+    },
+  });
+  scene.add(stalker.mesh);
+
+  const puzzleCallbacks: PuzzleInteractCallbacks = {
+    emitSound,
+    audio,
+    onToggleWardrobe: (spot: HideSpot) => {
+      const snap = player.getSnapshot();
+      if (snap.hidingType === 'wardrobe') {
+        player.exitWardrobe();
+      } else {
+        player.enterWardrobe(spot);
+      }
+      return true;
+    },
+    onToast: (message, tone) => {
+      hud.showToast(message, mapTone(tone));
+    },
+    onEscaped: () => {
+      phase = 'escaped';
+      currentTarget = null;
+      puzzle.clearHighlight(inventory);
+      player.exitPointerLock();
+    },
+  };
+
+  const resetRun = (seed?: number): void => {
+    const rng = seed !== undefined ? createSeededRng(seed) : Math.random;
+    elapsedSeconds = 0;
+    timesSpotted = 0;
+    noiseAlertLevel = 0;
+    currentTarget = null;
+    wasPointerLocked = false;
+    puzzle.reset(world, inventory, rng);
+    player.reset();
+    stalker.reset(world, rng);
+  };
+
+  const startGame = (seed?: number): void => {
+    audio.unlock();
+    resetRun(seed);
+    phase = 'playing';
+    hud.showToast('解除 1F 大门上的 3 道锁即可逃生。尽量保持安静！', 'info');
+    try {
+      player.requestPointerLock();
+    } catch {
+      // Headless or restricted environments may decline pointer lock; Arrow keys still work.
+    }
+  };
+
+  const resumeGame = (): void => {
+    if (phase !== 'paused') return;
+    audio.unlock();
+    phase = 'playing';
+    try {
+      player.requestPointerLock();
+    } catch {
+      // Fallback gracefully
+    }
+  };
+
+  const hud = new HUDManager(uiLayer, {
+    onStartGame: () => startGame(),
+    onResumeGame: () => resumeGame(),
+    onRestartGame: () => startGame(),
+    onSensitivityChange: (value: number) => {
+      player.setSensitivity(value);
+    },
+    onToggleMute: () => {
+      audio.setMuted(!audio.isMuted());
+    },
+    onSelectSlot: (index: 0 | 1 | 2) => {
+      if (phase === 'playing') {
+        inventory.selectSlot(index);
+      }
+    },
+  });
+
+  // Initial world/item setup behind title screen so foyer looks lived-in immediately
+  resetRun();
+
+  const tryInteract = () => {
+    if (phase !== 'playing') return { handled: false };
+    const snap = player.getSnapshot();
+    player.camera.getWorldDirection(tempCamDir);
+    currentTarget = puzzle.findInteractTarget(snap, world, inventory, {
+      x: tempCamDir.x,
+      y: tempCamDir.y,
+      z: tempCamDir.z,
+    });
+    return puzzle.interact(currentTarget, snap, world, inventory, puzzleCallbacks);
+  };
+
+  const tryDropItem = () => {
+    if (phase !== 'playing') return { dropped: null };
+    const snap = player.getSnapshot();
+    if (snap.hidingType === 'wardrobe') {
+      hud.showToast('在衣柜内无法丢弃物品，请先按 E 走出', 'warn');
+      return { dropped: null };
+    }
+    player.camera.getWorldDirection(tempCamDir);
+    return puzzle.dropSelectedItem(
+      snap,
+      world,
+      inventory,
+      { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z },
+      puzzleCallbacks,
+    );
+  };
+
+  // Global gameplay controls (non-overlapping with PlayerController WASD/Shift/C/F/Arrows)
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.repeat) return;
+
+    if (e.code === 'Escape') {
+      if (phase === 'playing') {
+        phase = 'paused';
+        player.exitPointerLock();
+      } else if (phase === 'paused') {
+        resumeGame();
+      }
+      return;
+    }
+
+    if (phase !== 'playing') return;
+
+    if (e.code === 'KeyE') {
+      audio.unlock();
+      tryInteract();
+    } else if (e.code === 'KeyG') {
+      audio.unlock();
+      tryDropItem();
+    } else if (e.code === 'Digit1') {
+      inventory.selectSlot(0);
+    } else if (e.code === 'Digit2') {
+      inventory.selectSlot(1);
+    } else if (e.code === 'Digit3') {
+      inventory.selectSlot(2);
+    }
+  };
+
+  const onWheel = (e: WheelEvent): void => {
+    if (phase !== 'playing') return;
+    if (Math.abs(e.deltaY) < 4) return;
+    inventory.cycleSlot(e.deltaY > 0 ? 1 : -1);
+  };
+
+  const onCanvasClick = (): void => {
+    if (phase !== 'playing') return;
+    audio.unlock();
+    if (!player.isPointerLocked()) {
+      try {
+        player.requestPointerLock();
+      } catch {
+        // Ignore pointer lock rejection
+      }
+    }
+  };
+
+  const onResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(w, h);
+    player.resize(w, h);
+  };
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('wheel', onWheel, { passive: true });
+  canvas.addEventListener('click', onCanvasClick);
+  window.addEventListener('resize', onResize);
+
+  // Main animation loop
+  let lastTime = performance.now();
+  let rafId = 0;
+
+  const tick = (now: number): void => {
+    rafId = window.requestAnimationFrame(tick);
+    const dt = clamp((now - lastTime) / 1000, 0.001, 0.05);
+    lastTime = now;
+
+    if (phase === 'menu') {
+      menuSwayTime += dt;
+      player.setYawPitch(Math.PI + Math.sin(menuSwayTime * 0.35) * 0.08, -0.04 + Math.cos(menuSwayTime * 0.25) * 0.02);
+      player.update(dt, world, false);
+      world.update(dt);
+      inventory.syncDrawerItems(world.drawers);
+      inventory.update(dt, null);
+    } else if (phase === 'playing') {
+      elapsedSeconds += dt;
+      player.update(dt, world, true);
+      world.update(dt);
+      inventory.syncDrawerItems(world.drawers);
+
+      const playerSnap = player.getSnapshot();
+      player.camera.getWorldDirection(tempCamDir);
+      currentTarget = puzzle.findInteractTarget(playerSnap, world, inventory, {
+        x: tempCamDir.x,
+        y: tempCamDir.y,
+        z: tempCamDir.z,
+      });
+
+      const targetedItemUid = currentTarget?.kind === 'item' ? currentTarget.id : null;
+      inventory.update(dt, targetedItemUid);
+      stalker.update(dt, world, playerSnap, elapsedSeconds);
+    } else if (phase === 'dying') {
+      world.update(dt);
+      const playerSnap = player.getSnapshot();
+      stalker.update(dt, world, playerSnap, elapsedSeconds);
+      player.updateDeathTarget(stalker.getFaceWorldPosition());
+      player.update(dt, world, false);
+    } else {
+      // paused / dead / escaped
+      world.update(dt);
+    }
+
+    noiseAlertLevel = Math.max(0, noiseAlertLevel - dt * 0.72);
+
+    const playerSnap = player.getSnapshot();
+    const stalkerSnap = stalker.getSnapshot();
+    audio.update(dt, playerSnap, stalkerSnap, phase);
+
+    renderer.render(scene, player.camera);
+
+    const hudState: HUDStateSnapshot = {
+      phase,
+      pointerLocked: player.isPointerLocked(),
+      floor: playerSnap.floor,
+      roomName: getRoomLabel(playerSnap.floor, playerSnap.position.x, playerSnap.position.z),
+      stamina: playerSnap.stamina,
+      maxStamina: playerSnap.maxStamina,
+      isCrouching: playerSnap.isCrouching,
+      isHiding: playerSnap.hidingSpotId !== null,
+      hidingType: playerSnap.hidingType,
+      flashlightOn: playerSnap.flashlightOn,
+      inventory: inventory.getSnapshot(),
+      locks: puzzle.getLocks(),
+      fuseInstalled: puzzle.isFuseInstalled(),
+      crateOpened: puzzle.isCrateOpened(),
+      target: phase === 'playing' ? currentTarget : null,
+      stalkerDistance: stalkerSnap.distanceToPlayer,
+      stalkerFloor: stalkerSnap.floor,
+      stalkerState: stalkerSnap.state,
+      noiseAlertLevel,
+      elapsedSeconds,
+      timesSpotted,
+      muted: audio.isMuted(),
+      sensitivity: player.getSensitivity(),
+    };
+    hud.update(hudState);
+  };
+
+  rafId = window.requestAnimationFrame(tick);
+
+  // Inspection & verification bridge for automated browser QA
+  const debugBridge = {
+    getState: () => {
+      const p = player.getSnapshot();
+      const s = stalker.getSnapshot();
+      return {
+        phase,
+        elapsedSeconds,
+        timesSpotted,
+        player: p,
+        stalker: s,
+        inventory: inventory.getSnapshot(),
+        locks: puzzle.getLocks(),
+        fuseInstalled: puzzle.isFuseInstalled(),
+        crateOpened: puzzle.isCrateOpened(),
+        exitOpened: puzzle.isExitOpened(),
+        target: currentTarget
+          ? {
+              kind: currentTarget.kind,
+              id: currentTarget.id,
+              label: currentTarget.label,
+              sublabel: currentTarget.sublabel,
+              canAct: currentTarget.canAct,
+              distance: currentTarget.distance,
+            }
+          : null,
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        shadowLights: scene.children.filter(
+          (c) => (c as THREE.Light).isLight && (c as THREE.Light).castShadow,
+        ).length,
+        flashlightShadowSize: {
+          w: player.flashlight.shadow.mapSize.x,
+          h: player.flashlight.shadow.mapSize.y,
+        },
+        placements: puzzle.getCurrentPlacements(),
+        worldItems: inventory.getWorldItems().map((it) => ({
+          uid: it.uid,
+          itemId: it.itemId,
+          position: it.position,
+          floor: it.floor,
+          pickedUp: it.pickedUp,
+          drawerId: it.drawerId,
+          hiddenInCrate: it.hiddenInCrate,
+        })),
+        doors: world.doors.map((d) => ({
+          id: d.id,
+          floor: d.floor,
+          isOpen: d.isOpen,
+          openProgress: d.openProgress,
+          centerPos: d.centerPos,
+        })),
+        drawers: world.drawers.map((dr) => ({
+          id: dr.id,
+          floor: dr.floor,
+          isOpen: dr.isOpen,
+          openProgress: dr.openProgress,
+          closedPos: dr.closedPos,
+          itemAnchorOpen: dr.itemAnchorOpen,
+        })),
+        hideSpots: world.hideSpots.map((h) => ({
+          id: h.id,
+          type: h.type,
+          floor: h.floor,
+          anchorPos: h.anchorPos,
+          exitPos: h.exitPos,
+          zone: h.zone,
+        })),
+        waypointsCount: world.waypoints.length,
+        breakerPos: world.breakerRig.position,
+        cratePos: world.crateRig.position,
+        exitPos: world.exitRig.position,
+      };
+    },
+    startGame: (seed?: number) => startGame(seed),
+    restartGame: (seed?: number) => startGame(seed),
+    interact: () => tryInteract(),
+    dropItem: () => tryDropItem(),
+    selectSlot: (index: 0 | 1 | 2) => inventory.selectSlot(index),
+    setPlayerPose: (pos: Vec3Like, yaw: number, pitch = 0) => {
+      player.setPositionForTest(pos);
+      player.setYawPitch(yaw, pitch);
+    },
+    setStalkerPose: (pos: Vec3Like, yaw?: number) => {
+      stalker.setPositionForTest(pos, yaw);
+    },
+    emitSound: (type: SoundEvent['type'], pos: Vec3Like, floor: FloorNumber, radius: number) => {
+      emitSound({ type, position: pos, floor, radius, timestamp: performance.now() / 1000 });
+    },
+    setElapsedSeconds: (sec: number) => {
+      elapsedSeconds = sec;
+    },
+    dispose: () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('click', onCanvasClick);
+      window.removeEventListener('resize', onResize);
+      player.dispose();
+      stalker.dispose();
+      inventory.dispose();
+      audio.dispose();
+      hud.dispose();
+      world.dispose();
+      renderer.dispose();
+    },
+  };
+
+  (window as unknown as { __HOLLOW_MANOR__: typeof debugBridge }).__HOLLOW_MANOR__ = debugBridge;
+}
+
+main();
