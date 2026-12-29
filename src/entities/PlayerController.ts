@@ -1,0 +1,989 @@
+import * as THREE from 'three';
+import {
+  FLOOR_HEIGHT,
+  NOISE_RADII,
+  PLAYER_CONFIG,
+} from '../core/constants.ts';
+import {
+  clamp,
+  getFloorFromY,
+  lerp,
+  normalizeAngle,
+} from '../core/math.ts';
+import type {
+  FloorNumber,
+  HideSpot,
+  PlayerSnapshot,
+  SoundEvent,
+  Vec3Like,
+  WorldInstance,
+} from '../core/types.ts';
+import {
+  canStandUpAt,
+  detectUnderFurnitureHideSpot,
+  resolveCylinderCollisions,
+  resolveGroundY,
+} from './collision.ts';
+
+export interface PlayerCallbacks {
+  onFootstep?: (sprinting: boolean) => void;
+  onEmitSound?: (event: SoundEvent) => void;
+  onFlashlightToggle?: (on: boolean) => void;
+  onPointerLockChange?: (locked: boolean) => void;
+}
+
+export interface PlayerControllerOptions {
+  scene: THREE.Scene;
+  domElement: HTMLElement;
+  camera?: THREE.PerspectiveCamera;
+  callbacks?: PlayerCallbacks;
+  sensitivity?: number;
+}
+
+const BASE_FOV = 70;
+const BASE_MOUSE_SENSITIVITY = 0.0022;
+const KEY_LOOK_YAW_SPEED = 1.9;
+const KEY_LOOK_PITCH_SPEED = 1.4;
+const MAX_PITCH = Math.PI * 0.46;
+const WARDROBE_PEEK_YAW = 0.62;
+const WARDROBE_PEEK_PITCH = 0.35;
+const STAIR_STICK_MAX_DROP = 0.45;
+const WALK_STRIDE_DIST = 1.55;
+const SPRINT_STRIDE_DIST = 1.85;
+const MAX_DELTA_TIME = 0.05;
+
+export class PlayerController {
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly flashlight: THREE.SpotLight;
+  public readonly nearFillLight: THREE.PointLight;
+
+  private readonly scene: THREE.Scene;
+  private readonly domElement: HTMLElement;
+  private readonly callbacks: PlayerCallbacks;
+
+  private position: Vec3Like = { ...PLAYER_CONFIG.spawnPosition };
+  private yaw: number = PLAYER_CONFIG.spawnYaw;
+  private pitch: number = PLAYER_CONFIG.spawnPitch;
+  private floor: FloorNumber = 1;
+
+  private velY = 0;
+  private grounded = true;
+  private currentEyeHeight: number = PLAYER_CONFIG.standEyeHeight;
+  private stepSmoothOffset = 0;
+
+  private stamina: number = PLAYER_CONFIG.maxStamina;
+  private staminaExhausted = false;
+
+  private crouchToggled = false;
+  private isCrouching = false;
+  private isSprinting = false;
+  private isMoving = false;
+  private flashlightOn = true;
+
+  private sensitivity: number;
+  private isActive = false;
+  private pointerLocked = false;
+
+  private wardrobeSpot: HideSpot | null = null;
+  private wardrobeCenterYaw = 0;
+  private wardrobeEyePos: Vec3Like | null = null;
+  private wardrobeBlend = 1;
+  private wardrobeStartCamPos = new THREE.Vector3();
+  private underFurnitureSpot: HideSpot | null = null;
+
+  private bobPhase = 0;
+  private bobOffsetY = 0;
+  private bobOffsetX = 0;
+  private stepDistAccum = 0;
+
+  private deathCameraActive = false;
+  private deathTargetPos: Vec3Like | null = null;
+  private deathElapsed = 0;
+  private cameraTrauma = 0;
+
+  private readonly keysDown = new Set<string>();
+  private readonly flashlightDir = new THREE.Vector3(0, 0, 1);
+  private readonly tempForward = new THREE.Vector3();
+  private readonly tempRight = new THREE.Vector3();
+  private readonly tempUp = new THREE.Vector3();
+  private readonly tempCamPos = new THREE.Vector3();
+  private readonly tempTargetPos = new THREE.Vector3();
+
+  private readonly handleKeyDown: (e: KeyboardEvent) => void;
+  private readonly handleKeyUp: (e: KeyboardEvent) => void;
+  private readonly handleMouseMove: (e: MouseEvent) => void;
+  private readonly handlePointerLockChange: () => void;
+  private readonly handleWindowBlur: () => void;
+
+  constructor(options: PlayerControllerOptions) {
+    this.scene = options.scene;
+    this.domElement = options.domElement;
+    this.callbacks = options.callbacks ?? {};
+    this.sensitivity = clamp(options.sensitivity ?? 1.0, 0.2, 3.0);
+
+    const aspect =
+      typeof window !== 'undefined' && window.innerHeight > 0
+        ? window.innerWidth / window.innerHeight
+        : 16 / 9;
+
+    this.camera =
+      options.camera ?? new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.08, 65);
+    this.camera.rotation.order = 'YXZ';
+
+    // Primary flashlight: ONLY shadow-casting light in the game
+    this.flashlight = new THREE.SpotLight(
+      0xfff2da,
+      4.2,
+      24,
+      Math.PI / 5.4,
+      0.55,
+      1.6,
+    );
+    this.flashlight.castShadow = true;
+    this.flashlight.shadow.mapSize.set(1024, 1024);
+    this.flashlight.shadow.bias = -0.0005;
+    this.flashlight.shadow.camera.near = 0.2;
+    this.flashlight.shadow.camera.far = 26;
+    this.scene.add(this.flashlight);
+    this.scene.add(this.flashlight.target);
+
+    // Subtle non-shadow near-range fill light for dark-adapted close vision
+    this.nearFillLight = new THREE.PointLight(0x8899bc, 0.24, 4.4, 1.8);
+    this.nearFillLight.castShadow = false;
+    this.scene.add(this.nearFillLight);
+
+    this.handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        this.isActive &&
+        (e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          e.code === 'ArrowLeft' ||
+          e.code === 'ArrowRight' ||
+          e.code === 'Space')
+      ) {
+        e.preventDefault();
+      }
+
+      this.keysDown.add(e.code);
+
+      if (!this.isActive || this.deathCameraActive || e.repeat) return;
+
+      if (e.code === 'KeyC' && !this.wardrobeSpot) {
+        this.crouchToggled = !this.crouchToggled;
+      } else if (e.code === 'KeyF') {
+        this.toggleFlashlight();
+      }
+    };
+
+    this.handleKeyUp = (e: KeyboardEvent) => {
+      this.keysDown.delete(e.code);
+    };
+
+    this.handleMouseMove = (e: MouseEvent) => {
+      if (!this.isActive || this.deathCameraActive) return;
+      if (document.pointerLockElement !== this.domElement) return;
+
+      const moveX = clamp(e.movementX, -120, 120);
+      const moveY = clamp(e.movementY, -120, 120);
+
+      this.applyLookDelta(
+        -moveX * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+        -moveY * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+      );
+    };
+
+    this.handlePointerLockChange = () => {
+      const locked = document.pointerLockElement === this.domElement;
+      if (locked !== this.pointerLocked) {
+        this.pointerLocked = locked;
+        if (!locked) {
+          this.keysDown.clear();
+        }
+        this.callbacks.onPointerLockChange?.(locked);
+      }
+    };
+
+    this.handleWindowBlur = () => {
+      this.keysDown.clear();
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this.handleKeyDown);
+      window.addEventListener('keyup', this.handleKeyUp);
+      window.addEventListener('blur', this.handleWindowBlur);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('mousemove', this.handleMouseMove);
+      document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    }
+
+    this.reset();
+  }
+
+  public reset(): void {
+    this.position = { ...PLAYER_CONFIG.spawnPosition };
+    this.yaw = PLAYER_CONFIG.spawnYaw;
+    this.pitch = PLAYER_CONFIG.spawnPitch;
+    this.floor = getFloorFromY(this.position.y);
+
+    this.velY = 0;
+    this.grounded = true;
+    this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
+    this.stepSmoothOffset = 0;
+
+    this.stamina = PLAYER_CONFIG.maxStamina;
+    this.staminaExhausted = false;
+
+    this.crouchToggled = false;
+    this.isCrouching = false;
+    this.isSprinting = false;
+    this.isMoving = false;
+    this.flashlightOn = true;
+
+    this.wardrobeSpot = null;
+    this.wardrobeEyePos = null;
+    this.wardrobeBlend = 1;
+    this.underFurnitureSpot = null;
+
+    this.bobPhase = 0;
+    this.bobOffsetY = 0;
+    this.bobOffsetX = 0;
+    this.stepDistAccum = 0;
+
+    this.deathCameraActive = false;
+    this.deathTargetPos = null;
+    this.deathElapsed = 0;
+    this.cameraTrauma = 0;
+
+    this.keysDown.clear();
+
+    this.camera.fov = BASE_FOV;
+    this.camera.rotation.z = 0;
+    this.camera.updateProjectionMatrix();
+
+    this.syncCameraAndLights(0, true);
+  }
+
+  public update(dt: number, world: WorldInstance, active: boolean): void {
+    const safeDt = clamp(dt, 0, MAX_DELTA_TIME);
+
+    if (this.isActive && !active) {
+      this.keysDown.clear();
+      this.isMoving = false;
+      this.isSprinting = false;
+    }
+    this.isActive = active;
+
+    if (this.deathCameraActive) {
+      this.updateDeathCamera(safeDt);
+      return;
+    }
+
+    if (!active) {
+      this.syncCameraAndLights(safeDt, false);
+      return;
+    }
+
+    // Fallback arrow-key camera look (works with or without pointer lock)
+    const yawKeyInput =
+      (this.keysDown.has('ArrowLeft') ? 1 : 0) -
+      (this.keysDown.has('ArrowRight') ? 1 : 0);
+    const pitchKeyInput =
+      (this.keysDown.has('ArrowUp') ? 1 : 0) -
+      (this.keysDown.has('ArrowDown') ? 1 : 0);
+
+    if (yawKeyInput !== 0 || pitchKeyInput !== 0) {
+      const keyScale = clamp(this.sensitivity, 0.5, 2.0);
+      this.applyLookDelta(
+        yawKeyInput * KEY_LOOK_YAW_SPEED * keyScale * safeDt,
+        pitchKeyInput * KEY_LOOK_PITCH_SPEED * keyScale * safeDt,
+      );
+    }
+
+    // Wardrobe hiding mode: movement locked, subtle peeking allowed, stamina regens
+    if (this.wardrobeSpot) {
+      this.isMoving = false;
+      this.isSprinting = false;
+      this.regenerateStamina(safeDt);
+      this.wardrobeBlend = Math.min(1, this.wardrobeBlend + safeDt * 6.5);
+      this.bobOffsetX = lerp(this.bobOffsetX, 0, 1 - Math.exp(-12 * safeDt));
+      this.bobOffsetY = lerp(this.bobOffsetY, 0, 1 - Math.exp(-12 * safeDt));
+      this.syncCameraAndLights(safeDt, false);
+      return;
+    }
+
+    // Crouch resolution with overhead stand-up clearance check
+    const controlHeld =
+      this.keysDown.has('ControlLeft') || this.keysDown.has('ControlRight');
+    const wantsCrouch = this.crouchToggled || controlHeld;
+
+    if (wantsCrouch) {
+      this.isCrouching = true;
+    } else if (this.isCrouching) {
+      if (
+        canStandUpAt(
+          this.position,
+          PLAYER_CONFIG.radius,
+          PLAYER_CONFIG.standHeight,
+          world.colliders,
+        )
+      ) {
+        this.isCrouching = false;
+      }
+    }
+
+    // Horizontal movement input relative to yaw
+    const inputForward =
+      (this.keysDown.has('KeyW') ? 1 : 0) - (this.keysDown.has('KeyS') ? 1 : 0);
+    const inputRight =
+      (this.keysDown.has('KeyD') ? 1 : 0) - (this.keysDown.has('KeyA') ? 1 : 0);
+    const inputLen = Math.hypot(inputForward, inputRight);
+    const hasMoveInput = inputLen > 0.01;
+
+    // Sprint & stamina rules
+    const shiftHeld =
+      this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    const canSprint =
+      hasMoveInput &&
+      shiftHeld &&
+      !this.isCrouching &&
+      !this.staminaExhausted &&
+      this.stamina > 0;
+
+    this.isSprinting = canSprint;
+
+    if (this.isSprinting) {
+      this.stamina = Math.max(
+        0,
+        this.stamina - PLAYER_CONFIG.staminaDrainPerSec * safeDt,
+      );
+      if (this.stamina <= 0) {
+        this.staminaExhausted = true;
+        this.isSprinting = false;
+      }
+    } else {
+      this.regenerateStamina(safeDt);
+    }
+
+    const moveSpeed = this.isCrouching
+      ? PLAYER_CONFIG.crouchSpeed
+      : this.isSprinting
+        ? PLAYER_CONFIG.sprintSpeed
+        : PLAYER_CONFIG.walkSpeed;
+
+    const currentHeight = this.isCrouching
+      ? PLAYER_CONFIG.crouchHeight
+      : PLAYER_CONFIG.standHeight;
+
+    let moveX = 0;
+    let moveZ = 0;
+    if (hasMoveInput) {
+      const normForward = inputForward / inputLen;
+      const normRight = inputRight / inputLen;
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      moveX = (fwdX * normForward + rightX * normRight) * moveSpeed * safeDt;
+      moveZ = (fwdZ * normForward + rightZ * normRight) * moveSpeed * safeDt;
+    }
+
+    const prevX = this.position.x;
+    const prevY = this.position.y;
+    const prevZ = this.position.z;
+
+    // Sub-step horizontal & stair slope physics to eliminate corner tunneling
+    const moveDist = Math.hypot(moveX, moveZ);
+    const maxSubStep = PLAYER_CONFIG.radius * 0.45;
+    const steps = Math.max(1, Math.ceil(moveDist / maxSubStep));
+    const subDt = safeDt / steps;
+    const subMoveX = moveX / steps;
+    const subMoveZ = moveZ / steps;
+
+    for (let s = 0; s < steps; s++) {
+      const candidate: Vec3Like = {
+        x: this.position.x + subMoveX,
+        y: this.position.y,
+        z: this.position.z + subMoveZ,
+      };
+
+      let resolved = resolveCylinderCollisions(
+        candidate,
+        PLAYER_CONFIG.radius,
+        currentHeight,
+        world.colliders,
+      );
+
+      const groundY = resolveGroundY(
+        resolved.x,
+        this.position.y,
+        resolved.z,
+        world.floorSlabs,
+        world.slopes,
+        PLAYER_CONFIG.maxStepUp,
+      );
+
+      let nextY = this.position.y;
+      if (groundY >= nextY) {
+        nextY = groundY;
+        this.velY = 0;
+        this.grounded = true;
+      } else {
+        const drop = nextY - groundY;
+        if (this.grounded && drop <= STAIR_STICK_MAX_DROP) {
+          // Stick cleanly to stair slopes when walking/sprinting downhill
+          nextY = groundY;
+          this.velY = 0;
+        } else {
+          this.velY -= PLAYER_CONFIG.gravity * subDt;
+          nextY += this.velY * subDt;
+          if (nextY <= groundY) {
+            nextY = groundY;
+            this.velY = 0;
+            this.grounded = true;
+          } else {
+            this.grounded = false;
+          }
+        }
+      }
+
+      if (nextY < 0) {
+        nextY = 0;
+        this.velY = 0;
+        this.grounded = true;
+      }
+
+      // If elevation changed noticeably (e.g. stair landing), ensure upper walls don't clip
+      if (Math.abs(nextY - resolved.y) > 0.04) {
+        resolved = resolveCylinderCollisions(
+          { x: resolved.x, y: nextY, z: resolved.z },
+          PLAYER_CONFIG.radius,
+          currentHeight,
+          world.colliders,
+        );
+      }
+
+      this.position.x = resolved.x;
+      this.position.y = nextY;
+      this.position.z = resolved.z;
+    }
+
+    // Smooth large discrete step transitions visually
+    const deltaY = this.position.y - prevY;
+    if (deltaY > 0.08 && deltaY <= PLAYER_CONFIG.maxStepUp) {
+      this.stepSmoothOffset = clamp(this.stepSmoothOffset - deltaY, -0.4, 0.4);
+    }
+    this.stepSmoothOffset = lerp(
+      this.stepSmoothOffset,
+      0,
+      1 - Math.exp(-16 * safeDt),
+    );
+
+    this.floor = getFloorFromY(this.position.y);
+
+    // Smooth eye height transition for crouching/standing
+    const targetEyeHeight = this.isCrouching
+      ? PLAYER_CONFIG.crouchEyeHeight
+      : PLAYER_CONFIG.standEyeHeight;
+    this.currentEyeHeight = lerp(
+      this.currentEyeHeight,
+      targetEyeHeight,
+      1 - Math.exp(-14 * safeDt),
+    );
+
+    // Actual horizontal distance moved this frame
+    const actualHorizMoved = Math.hypot(
+      this.position.x - prevX,
+      this.position.z - prevZ,
+    );
+    this.isMoving = hasMoveInput && actualHorizMoved > 0.002;
+
+    // Head bob & footstep sound emission
+    if (this.isMoving && this.grounded) {
+      const bobFreq = this.isCrouching ? 5.4 : this.isSprinting ? 12.6 : 8.2;
+      const bobAmpY = this.isCrouching ? 0.014 : this.isSprinting ? 0.062 : 0.036;
+      const bobAmpX = this.isCrouching ? 0.008 : this.isSprinting ? 0.03 : 0.018;
+
+      this.bobPhase += bobFreq * safeDt;
+      this.bobOffsetY = lerp(
+        this.bobOffsetY,
+        Math.sin(this.bobPhase) * bobAmpY,
+        1 - Math.exp(-18 * safeDt),
+      );
+      this.bobOffsetX = lerp(
+        this.bobOffsetX,
+        Math.cos(this.bobPhase * 0.5) * bobAmpX,
+        1 - Math.exp(-18 * safeDt),
+      );
+
+      // Crouch walking is silent (NOISE_RADII.crouchStep === 0)
+      if (!this.isCrouching) {
+        this.stepDistAccum += actualHorizMoved;
+        const strideLength = this.isSprinting
+          ? SPRINT_STRIDE_DIST
+          : WALK_STRIDE_DIST;
+
+        if (this.stepDistAccum >= strideLength) {
+          this.stepDistAccum -= strideLength;
+          this.callbacks.onFootstep?.(this.isSprinting);
+
+          const soundEvent: SoundEvent = {
+            type: this.isSprinting ? 'footstep_sprint' : 'footstep_walk',
+            position: { ...this.position },
+            floor: this.floor,
+            radius: this.isSprinting
+              ? NOISE_RADII.sprintStep
+              : NOISE_RADII.walkStep,
+            timestamp:
+              typeof performance !== 'undefined'
+                ? performance.now() / 1000
+                : Date.now() / 1000,
+          };
+          this.callbacks.onEmitSound?.(soundEvent);
+        }
+      }
+    } else {
+      this.bobOffsetY = lerp(this.bobOffsetY, 0, 1 - Math.exp(-10 * safeDt));
+      this.bobOffsetX = lerp(this.bobOffsetX, 0, 1 - Math.exp(-10 * safeDt));
+      if (!hasMoveInput) {
+        this.stepDistAccum = Math.min(this.stepDistAccum, 0.4);
+      }
+    }
+
+    // Under-furniture hiding detection
+    this.underFurnitureSpot = detectUnderFurnitureHideSpot(
+      this.position,
+      this.isCrouching,
+      world.hideSpots,
+    );
+
+    this.syncCameraAndLights(safeDt, false);
+  }
+
+  public enterWardrobe(spot: HideSpot): void {
+    this.wardrobeSpot = spot;
+    this.underFurnitureSpot = null;
+    this.isCrouching = false;
+    this.crouchToggled = false;
+    this.isSprinting = false;
+    this.isMoving = false;
+    this.velY = 0;
+
+    const floorBaseY = (spot.floor - 1) * FLOOR_HEIGHT;
+    const insideRelY = spot.insidePos.y - floorBaseY;
+    if (insideRelY >= 0.7) {
+      // insidePos provided as eye anchor
+      this.position = {
+        x: spot.insidePos.x,
+        y: floorBaseY,
+        z: spot.insidePos.z,
+      };
+      this.wardrobeEyePos = { ...spot.insidePos };
+    } else {
+      // insidePos provided as floor/feet anchor
+      this.position = { ...spot.insidePos };
+      this.wardrobeEyePos = {
+        x: spot.insidePos.x,
+        y: spot.insidePos.y + 1.52,
+        z: spot.insidePos.z,
+      };
+    }
+
+    this.floor = spot.floor;
+    this.wardrobeCenterYaw = normalizeAngle(spot.lookYaw);
+    this.yaw = this.wardrobeCenterYaw;
+    this.pitch = 0;
+
+    this.wardrobeStartCamPos.copy(this.camera.position);
+    this.wardrobeBlend = 0;
+    this.syncCameraAndLights(0, true);
+  }
+
+  public exitWardrobe(): void {
+    if (!this.wardrobeSpot) return;
+    const spot = this.wardrobeSpot;
+    this.wardrobeSpot = null;
+    this.wardrobeEyePos = null;
+    this.wardrobeBlend = 1;
+
+    this.position = { ...spot.exitPos };
+    this.floor = getFloorFromY(this.position.y);
+    this.velY = 0;
+    this.grounded = true;
+    this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
+    this.syncCameraAndLights(0, true);
+  }
+
+  public forcePullOutOfHide(faceTargetPos: Vec3Like): void {
+    if (this.wardrobeSpot) {
+      this.position = { ...this.wardrobeSpot.exitPos };
+      this.wardrobeSpot = null;
+      this.wardrobeEyePos = null;
+      this.wardrobeBlend = 1;
+    } else if (this.underFurnitureSpot) {
+      this.position = { ...this.underFurnitureSpot.exitPos };
+      this.underFurnitureSpot = null;
+    }
+
+    this.isCrouching = false;
+    this.crouchToggled = false;
+    this.isSprinting = false;
+    this.isMoving = false;
+    this.velY = 0;
+    this.grounded = true;
+    this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
+    this.floor = getFloorFromY(this.position.y);
+
+    this.aimCameraAt(faceTargetPos);
+    this.startDeathCamera(faceTargetPos);
+  }
+
+  public startDeathCamera(stalkerFacePos: Vec3Like): void {
+    this.deathCameraActive = true;
+    this.deathTargetPos = { ...stalkerFacePos };
+    this.deathElapsed = 0;
+    this.cameraTrauma = 1.0;
+    this.isMoving = false;
+    this.isSprinting = false;
+    this.keysDown.clear();
+
+    // Ensure flashlight stays lit during jump scare so the Stalker & cleaver are terrifyingly visible
+    this.flashlightOn = true;
+    this.aimCameraAt(stalkerFacePos);
+    this.syncCameraAndLights(0, true);
+  }
+
+  public updateDeathTarget(stalkerFacePos: Vec3Like): void {
+    this.deathTargetPos = { ...stalkerFacePos };
+  }
+
+  public toggleFlashlight(): void {
+    this.setFlashlight(!this.flashlightOn);
+  }
+
+  public setFlashlight(on: boolean): void {
+    if (this.flashlightOn === on) return;
+    this.flashlightOn = on;
+    this.updateFlashlightIntensity(1.0);
+    this.callbacks.onFlashlightToggle?.(this.flashlightOn);
+  }
+
+  public setSensitivity(sensitivity: number): void {
+    this.sensitivity = clamp(sensitivity, 0.2, 3.0);
+  }
+
+  public getSensitivity(): number {
+    return this.sensitivity;
+  }
+
+  public setYawPitch(yaw: number, pitch: number): void {
+    if (this.wardrobeSpot) {
+      const relYaw = clamp(
+        normalizeAngle(yaw - this.wardrobeCenterYaw),
+        -WARDROBE_PEEK_YAW,
+        WARDROBE_PEEK_YAW,
+      );
+      this.yaw = normalizeAngle(this.wardrobeCenterYaw + relYaw);
+      this.pitch = clamp(pitch, -WARDROBE_PEEK_PITCH, WARDROBE_PEEK_PITCH);
+    } else {
+      this.yaw = normalizeAngle(yaw);
+      this.pitch = clamp(pitch, -MAX_PITCH, MAX_PITCH);
+    }
+    this.syncCameraAndLights(0, true);
+  }
+
+  public setPositionForTest(pos: Vec3Like): void {
+    this.wardrobeSpot = null;
+    this.wardrobeEyePos = null;
+    this.underFurnitureSpot = null;
+    this.position = { x: pos.x, y: Math.max(0, pos.y), z: pos.z };
+    this.velY = 0;
+    this.grounded = true;
+    this.floor = getFloorFromY(this.position.y);
+    this.bobOffsetX = 0;
+    this.bobOffsetY = 0;
+    this.stepSmoothOffset = 0;
+    this.syncCameraAndLights(0, true);
+  }
+
+  public resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+  }
+
+  public requestPointerLock(): void {
+    if (typeof this.domElement.requestPointerLock === 'function') {
+      try {
+        const result = this.domElement.requestPointerLock() as unknown;
+        if (
+          result &&
+          typeof (result as Promise<void>).catch === 'function'
+        ) {
+          (result as Promise<void>).catch(() => {
+            // Pointer lock may be blocked in automated/headless environments
+          });
+        }
+      } catch {
+        // Ignore pointer lock rejection
+      }
+    }
+  }
+
+  public exitPointerLock(): void {
+    if (
+      typeof document !== 'undefined' &&
+      document.pointerLockElement === this.domElement &&
+      typeof document.exitPointerLock === 'function'
+    ) {
+      document.exitPointerLock();
+    }
+  }
+
+  public isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  public getSnapshot(): PlayerSnapshot {
+    const eyePos = this.computeEyePosition();
+    const hidingSpotId = this.wardrobeSpot
+      ? this.wardrobeSpot.id
+      : this.underFurnitureSpot
+        ? this.underFurnitureSpot.id
+        : null;
+    const hidingType = this.wardrobeSpot
+      ? 'wardrobe'
+      : this.underFurnitureSpot
+        ? 'under_furniture'
+        : null;
+
+    return {
+      position: { ...this.position },
+      eyePosition: eyePos,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      floor: this.floor,
+      isCrouching: this.isCrouching,
+      isSprinting: this.isSprinting,
+      isMoving: this.isMoving,
+      flashlightOn: this.flashlightOn,
+      stamina: this.stamina,
+      maxStamina: PLAYER_CONFIG.maxStamina,
+      hidingSpotId,
+      hidingType,
+    };
+  }
+
+  public dispose(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.handleKeyDown);
+      window.removeEventListener('keyup', this.handleKeyUp);
+      window.removeEventListener('blur', this.handleWindowBlur);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('mousemove', this.handleMouseMove);
+      document.removeEventListener(
+        'pointerlockchange',
+        this.handlePointerLockChange,
+      );
+    }
+
+    this.scene.remove(this.flashlight);
+    this.scene.remove(this.flashlight.target);
+    this.scene.remove(this.nearFillLight);
+    this.flashlight.dispose();
+    this.nearFillLight.dispose();
+    this.keysDown.clear();
+  }
+
+  private applyLookDelta(deltaYaw: number, deltaPitch: number): void {
+    if (this.wardrobeSpot) {
+      const nextRelYaw = clamp(
+        normalizeAngle(this.yaw + deltaYaw - this.wardrobeCenterYaw),
+        -WARDROBE_PEEK_YAW,
+        WARDROBE_PEEK_YAW,
+      );
+      this.yaw = normalizeAngle(this.wardrobeCenterYaw + nextRelYaw);
+      this.pitch = clamp(
+        this.pitch + deltaPitch,
+        -WARDROBE_PEEK_PITCH,
+        WARDROBE_PEEK_PITCH,
+      );
+    } else {
+      this.yaw = normalizeAngle(this.yaw + deltaYaw);
+      this.pitch = clamp(this.pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
+    }
+  }
+
+  private regenerateStamina(dt: number): void {
+    if (this.stamina < PLAYER_CONFIG.maxStamina) {
+      this.stamina = Math.min(
+        PLAYER_CONFIG.maxStamina,
+        this.stamina + PLAYER_CONFIG.staminaRegenPerSec * dt,
+      );
+    }
+    if (
+      this.staminaExhausted &&
+      this.stamina >= PLAYER_CONFIG.staminaResumeThreshold
+    ) {
+      this.staminaExhausted = false;
+    }
+  }
+
+  private computeEyePosition(): Vec3Like {
+    if (this.wardrobeSpot && this.wardrobeEyePos) {
+      return { ...this.wardrobeEyePos };
+    }
+    return {
+      x: this.position.x,
+      y: this.position.y + this.currentEyeHeight + this.stepSmoothOffset,
+      z: this.position.z,
+    };
+  }
+
+  private aimCameraAt(target: Vec3Like): void {
+    const eye = this.computeEyePosition();
+    const dx = target.x - eye.x;
+    const dy = target.y - eye.y;
+    const dz = target.z - eye.z;
+    const horizDist = Math.hypot(dx, dz);
+
+    this.yaw = Math.atan2(-dx, -dz);
+    this.pitch = clamp(
+      Math.atan2(dy, Math.max(horizDist, 0.001)),
+      -MAX_PITCH,
+      MAX_PITCH,
+    );
+  }
+
+  private updateDeathCamera(dt: number): void {
+    this.deathElapsed += dt;
+    this.cameraTrauma = Math.max(0.25, this.cameraTrauma - dt * 0.65);
+
+    if (this.deathTargetPos) {
+      const eye = this.computeEyePosition();
+      const dx = this.deathTargetPos.x - eye.x;
+      const dy = this.deathTargetPos.y - eye.y;
+      const dz = this.deathTargetPos.z - eye.z;
+      const horizDist = Math.hypot(dx, dz);
+      const targetYaw = Math.atan2(-dx, -dz);
+      const targetPitch = clamp(
+        Math.atan2(dy, Math.max(horizDist, 0.001)),
+        -MAX_PITCH,
+        MAX_PITCH,
+      );
+
+      const blend = 1 - Math.exp(-20 * dt);
+      this.yaw = normalizeAngle(
+        this.yaw + normalizeAngle(targetYaw - this.yaw) * blend,
+      );
+      this.pitch = lerp(this.pitch, targetPitch, blend);
+    }
+
+    const t = this.deathElapsed;
+    const shakeAmt = this.cameraTrauma * this.cameraTrauma;
+    const shakeYaw =
+      (Math.sin(t * 63.0) * 0.045 + Math.cos(t * 41.0) * 0.025) * shakeAmt;
+    const shakePitch =
+      (Math.cos(t * 57.0) * 0.04 + Math.sin(t * 37.0) * 0.02) * shakeAmt;
+    const shakeRoll = Math.sin(t * 49.0) * 0.16 * shakeAmt;
+
+    // Dramatic jump-scare zoom tightening
+    const targetFov = lerp(BASE_FOV, 56, clamp(t / 0.35, 0, 1));
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const eye = this.computeEyePosition();
+    this.camera.position.set(
+      eye.x + Math.sin(t * 71.0) * 0.04 * shakeAmt,
+      eye.y + Math.cos(t * 67.0) * 0.04 * shakeAmt,
+      eye.z + Math.sin(t * 53.0) * 0.04 * shakeAmt,
+    );
+    this.camera.rotation.set(
+      clamp(this.pitch + shakePitch, -MAX_PITCH, MAX_PITCH),
+      this.yaw + shakeYaw,
+      shakeRoll,
+      'YXZ',
+    );
+
+    const flicker = 0.78 + 0.28 * Math.sin(t * 85.0);
+    this.syncFlashlightTransform(dt, true, flicker);
+  }
+
+  private syncCameraAndLights(dt: number, snap: boolean): void {
+    const eye = this.computeEyePosition();
+
+    if (this.wardrobeSpot && this.wardrobeEyePos && this.wardrobeBlend < 1) {
+      const eased = 1 - Math.pow(1 - this.wardrobeBlend, 3);
+      this.tempCamPos.set(
+        lerp(this.wardrobeStartCamPos.x, eye.x, eased),
+        lerp(this.wardrobeStartCamPos.y, eye.y, eased),
+        lerp(this.wardrobeStartCamPos.z, eye.z, eased),
+      );
+      this.camera.position.copy(this.tempCamPos);
+    } else {
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      this.camera.position.set(
+        eye.x + rightX * this.bobOffsetX,
+        eye.y + this.bobOffsetY,
+        eye.z + rightZ * this.bobOffsetX,
+      );
+    }
+
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.syncFlashlightTransform(dt, snap, 1.0);
+  }
+
+  private syncFlashlightTransform(
+    dt: number,
+    snap: boolean,
+    intensityMultiplier: number,
+  ): void {
+    this.camera.updateMatrixWorld();
+
+    this.tempForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    this.tempRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    this.tempUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+
+    if (snap || dt <= 0) {
+      this.flashlightDir.copy(this.tempForward);
+    } else {
+      const followRate = 1 - Math.exp(-16 * dt);
+      this.flashlightDir.lerp(this.tempForward, followRate).normalize();
+    }
+
+    // Keep flashlight origin safely inside the player's collision cylinder (r=0.36)
+    // so it never clips through walls or closed doors.
+    this.flashlight.position
+      .copy(this.camera.position)
+      .addScaledVector(this.tempRight, 0.1)
+      .addScaledVector(this.tempUp, -0.1)
+      .addScaledVector(this.tempForward, 0.03);
+
+    this.tempTargetPos
+      .copy(this.flashlight.position)
+      .addScaledVector(this.flashlightDir, 8.0);
+    this.flashlight.target.position.copy(this.tempTargetPos);
+    this.flashlight.target.updateMatrixWorld();
+
+    this.nearFillLight.position.copy(this.camera.position);
+    this.updateFlashlightIntensity(intensityMultiplier);
+  }
+
+  private updateFlashlightIntensity(multiplier: number): void {
+    if (this.flashlightOn) {
+      this.flashlight.visible = true;
+      this.flashlight.intensity = 4.2 * multiplier;
+      this.nearFillLight.intensity = 0.24;
+      this.nearFillLight.distance = 4.2;
+    } else {
+      this.flashlight.visible = false;
+      this.flashlight.intensity = 0;
+      this.nearFillLight.intensity = 0.45;
+      this.nearFillLight.distance = 4.8;
+    }
+  }
+}

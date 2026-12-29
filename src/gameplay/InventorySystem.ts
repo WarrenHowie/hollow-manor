@@ -1,0 +1,780 @@
+import * as THREE from 'three';
+import { ITEM_METADATA } from '../core/constants.ts';
+import { clamp, lerp } from '../core/math.ts';
+import type {
+  DrawerObject,
+  FloorNumber,
+  InventorySnapshot,
+  ItemId,
+  Vec3Like,
+  WorldItemInstance,
+} from '../core/types.ts';
+import type { ItemPlacement } from './spawnValidator.ts';
+
+export interface PickupResult {
+  ok: boolean;
+  reason?: string;
+  itemId?: ItemId;
+}
+
+interface EmissiveTrack {
+  material: THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+  baseIntensity: number;
+}
+
+interface TrackedWorldItem {
+  instance: WorldItemInstance;
+  pulsePhase: number;
+  emissiveTracks: EmissiveTrack[];
+}
+
+const HIGHLIGHT_TINT = new THREE.Color(0xfff1c4);
+const DRAWER_VISIBLE_THRESHOLD = 0.05;
+export const DRAWER_PICKABLE_THRESHOLD = 0.45;
+
+function enableShadowAndCollectEmissive(root: THREE.Object3D): EmissiveTrack[] {
+  const tracks: EmissiveTrack[] = [];
+  const seen = new Set<THREE.Material>();
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (mat instanceof THREE.MeshStandardMaterial && !seen.has(mat)) {
+        seen.add(mat);
+        tracks.push({
+          material: mat,
+          baseColor: mat.emissive.clone(),
+          baseIntensity: mat.emissiveIntensity,
+        });
+      }
+    }
+  });
+
+  return tracks;
+}
+
+function disposeObject3D(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.geometry) {
+      geometries.add(obj.geometry);
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      materials.add(mat);
+    }
+  });
+
+  for (const geom of geometries) {
+    geom.dispose();
+  }
+  for (const mat of materials) {
+    mat.dispose();
+  }
+}
+
+function createFuseMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_fuse';
+
+  const body = new THREE.Group();
+  body.position.y = 0.044;
+  body.rotation.y = 0.25;
+  group.add(body);
+
+  // Translucent ceramic/glass cartridge tube
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xfff0d4,
+    emissive: 0x402a0c,
+    emissiveIntensity: 0.22,
+    roughness: 0.18,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.56,
+  });
+  const glassTube = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.135, 14), glassMat);
+  glassTube.rotation.z = Math.PI / 2;
+  body.add(glassTube);
+
+  // Glowing amber filament core inside glass
+  const filamentMat = new THREE.MeshStandardMaterial({
+    color: 0xffb838,
+    emissive: 0xff8c1a,
+    emissiveIntensity: 0.85,
+    roughness: 0.25,
+    metalness: 0.2,
+  });
+  const filamentRod = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.01, 0.01, 0.13, 10),
+    filamentMat,
+  );
+  filamentRod.rotation.z = Math.PI / 2;
+  body.add(filamentRod);
+
+  const coilGeo = new THREE.TorusGeometry(0.018, 0.0038, 6, 12);
+  for (const xOffset of [-0.032, 0, 0.032]) {
+    const coil = new THREE.Mesh(coilGeo, filamentMat);
+    coil.position.x = xOffset;
+    coil.rotation.y = Math.PI / 2;
+    body.add(coil);
+  }
+
+  // Heavy machined brass end caps + contact blades
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: ITEM_METADATA.fuse.color,
+    emissive: 0x3b2608,
+    emissiveIntensity: 0.22,
+    metalness: 0.86,
+    roughness: 0.24,
+  });
+  const capGeo = new THREE.CylinderGeometry(0.041, 0.041, 0.046, 14);
+  const bladeGeo = new THREE.BoxGeometry(0.024, 0.016, 0.034);
+
+  for (const side of [-1, 1]) {
+    const cap = new THREE.Mesh(capGeo, brassMat);
+    cap.rotation.z = Math.PI / 2;
+    cap.position.x = side * 0.088;
+    body.add(cap);
+
+    const blade = new THREE.Mesh(bladeGeo, brassMat);
+    blade.position.x = side * 0.12;
+    body.add(blade);
+  }
+
+  return group;
+}
+
+function createBoltCuttersMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_bolt_cutters';
+
+  const body = new THREE.Group();
+  body.position.y = 0.024;
+  body.rotation.y = 0.3;
+  group.add(body);
+
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: ITEM_METADATA.bolt_cutters.color,
+    emissive: 0x3c0c08,
+    emissiveIntensity: 0.26,
+    roughness: 0.62,
+    metalness: 0.1,
+  });
+  const tipRubberMat = new THREE.MeshStandardMaterial({
+    color: 0x202226,
+    emissive: 0x0a0b0d,
+    emissiveIntensity: 0.1,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x454f5d,
+    emissive: 0x141a22,
+    emissiveIntensity: 0.2,
+    metalness: 0.84,
+    roughness: 0.32,
+  });
+  const bladeEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    emissive: 0x222933,
+    emissiveIntensity: 0.22,
+    metalness: 0.9,
+    roughness: 0.2,
+  });
+
+  const shankGeo = new THREE.CylinderGeometry(0.01, 0.01, 0.13, 8);
+  const gripGeo = new THREE.CylinderGeometry(0.016, 0.018, 0.24, 10);
+  const pommelGeo = new THREE.CylinderGeometry(0.02, 0.019, 0.024, 10);
+
+  for (const side of [-1, 1]) {
+    const handleArm = new THREE.Group();
+    handleArm.position.set(0.03, 0, side * 0.022);
+    handleArm.rotation.y = side * 0.17;
+    body.add(handleArm);
+
+    const shank = new THREE.Mesh(shankGeo, steelMat);
+    shank.rotation.z = Math.PI / 2;
+    shank.position.x = -0.065;
+    handleArm.add(shank);
+
+    const grip = new THREE.Mesh(gripGeo, rubberMat);
+    grip.rotation.z = Math.PI / 2;
+    grip.position.x = -0.21;
+    handleArm.add(grip);
+
+    const pommel = new THREE.Mesh(pommelGeo, tipRubberMat);
+    pommel.rotation.z = Math.PI / 2;
+    pommel.position.x = -0.335;
+    handleArm.add(pommel);
+  }
+
+  // Compound hinge plate & bolts
+  const hingePlate = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.024, 0.062), steelMat);
+  hingePlate.position.x = 0.055;
+  body.add(hingePlate);
+
+  const boltGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.032, 6);
+  for (const [bx, bz] of [
+    [0.032, -0.018],
+    [0.032, 0.018],
+    [0.082, 0],
+  ]) {
+    const bolt = new THREE.Mesh(boltGeo, bladeEdgeMat);
+    bolt.position.set(bx, 0, bz);
+    body.add(bolt);
+  }
+
+  // Heavy forged jaw blades meeting at front
+  const jawGeo = new THREE.BoxGeometry(0.115, 0.02, 0.03);
+  const edgeGeo = new THREE.BoxGeometry(0.068, 0.012, 0.01);
+
+  for (const side of [-1, 1]) {
+    const jawPivot = new THREE.Group();
+    jawPivot.position.set(0.088, 0, side * 0.022);
+    jawPivot.rotation.y = -side * 0.24;
+    body.add(jawPivot);
+
+    const jaw = new THREE.Mesh(jawGeo, steelMat);
+    jaw.position.x = 0.048;
+    jawPivot.add(jaw);
+
+    const edge = new THREE.Mesh(edgeGeo, bladeEdgeMat);
+    edge.position.set(0.072, 0, -side * 0.012);
+    jawPivot.add(edge);
+  }
+
+  return group;
+}
+
+function createCrowbarMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_crowbar';
+
+  const body = new THREE.Group();
+  body.position.y = 0.02;
+  body.rotation.y = -0.2;
+  group.add(body);
+
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: ITEM_METADATA.crowbar.color,
+    emissive: 0x182534,
+    emissiveIntensity: 0.25,
+    metalness: 0.8,
+    roughness: 0.34,
+  });
+  const wornEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x9ab0c4,
+    emissive: 0x1e2c3a,
+    emissiveIntensity: 0.24,
+    metalness: 0.88,
+    roughness: 0.24,
+  });
+  const stripeMat = new THREE.MeshStandardMaterial({
+    color: 0x99342a,
+    emissive: 0x2c0d0a,
+    emissiveIntensity: 0.24,
+    metalness: 0.35,
+    roughness: 0.55,
+  });
+
+  // Main hexagonal pry shaft
+  const mainShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.36, 6), steelMat);
+  mainShaft.rotation.z = Math.PI / 2;
+  mainShaft.position.x = -0.02;
+  body.add(mainShaft);
+
+  // Subtle weathered red grip marker stripe so it reads clearly in low light
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0155, 0.055, 6), stripeMat);
+  stripe.rotation.z = Math.PI / 2;
+  stripe.position.x = -0.04;
+  body.add(stripe);
+
+  // Flattened chisel pry blade on negative-X end
+  const chisel = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.009, 0.03), wornEdgeMat);
+  chisel.position.set(-0.23, 0.004, 0);
+  chisel.rotation.z = -0.16;
+  body.add(chisel);
+
+  // Curved gooseneck bend + split forked claw on positive-X end
+  const bend1 = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.014, 0.068, 6), steelMat);
+  bend1.position.set(0.18, 0, 0.02);
+  bend1.rotation.z = Math.PI / 2;
+  bend1.rotation.y = -0.58;
+  body.add(bend1);
+
+  const bend2 = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.0135, 0.064, 6), steelMat);
+  bend2.position.set(0.205, 0, 0.068);
+  bend2.rotation.z = Math.PI / 2;
+  bend2.rotation.y = -1.32;
+  body.add(bend2);
+
+  // Split nail-puller claw prongs with distinct V-notch
+  const clawBase = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.011, 0.042), wornEdgeMat);
+  clawBase.position.set(0.19, 0, 0.105);
+  clawBase.rotation.y = 0.25;
+  body.add(clawBase);
+
+  const prongGeo = new THREE.BoxGeometry(0.042, 0.008, 0.012);
+  for (const side of [-1, 1]) {
+    const prong = new THREE.Mesh(prongGeo, wornEdgeMat);
+    prong.position.set(0.158, 0, 0.114 + side * 0.013);
+    prong.rotation.y = 0.25 + side * 0.12;
+    body.add(prong);
+  }
+
+  return group;
+}
+
+function createExitKeyMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_exit_key';
+
+  const body = new THREE.Group();
+  body.position.y = 0.016;
+  body.rotation.y = 0.35;
+  group.add(body);
+
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: ITEM_METADATA.exit_key.color,
+    emissive: 0x6b4f12,
+    emissiveIntensity: 0.42,
+    metalness: 0.88,
+    roughness: 0.22,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: 0xf6de8d,
+    emissive: 0x7d5d18,
+    emissiveIntensity: 0.48,
+    metalness: 0.92,
+    roughness: 0.18,
+  });
+
+  // Ornate bow ring
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.009, 8, 20), goldMat);
+  bow.rotation.x = Math.PI / 2;
+  bow.position.x = -0.088;
+  body.add(bow);
+
+  // Inner filigree cross & central boss inside bow
+  const crossA = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.009, 0.011), accentMat);
+  crossA.position.x = -0.088;
+  body.add(crossA);
+
+  const crossB = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.009, 0.072), accentMat);
+  crossB.position.x = -0.088;
+  body.add(crossB);
+
+  const boss = new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 8), accentMat);
+  boss.position.x = -0.088;
+  body.add(boss);
+
+  // Key shaft
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.008, 0.165, 10), goldMat);
+  shaft.rotation.z = Math.PI / 2;
+  shaft.position.x = 0.036;
+  body.add(shaft);
+
+  // Decorative collar rings
+  const collarGeo = new THREE.TorusGeometry(0.013, 0.004, 6, 12);
+  for (const xOffset of [-0.035, 0.008]) {
+    const collar = new THREE.Mesh(collarGeo, accentMat);
+    collar.rotation.y = Math.PI / 2;
+    collar.position.x = xOffset;
+    body.add(collar);
+  }
+
+  // Ornate asymmetric key teeth (bit)
+  const bitSpecs: Array<[number, number, number]> = [
+    [0.072, 0.022, 0.013],
+    [0.092, 0.034, 0.012],
+    [0.11, 0.028, 0.014],
+  ];
+  for (const [bx, toothDepth, toothWidth] of bitSpecs) {
+    const tooth = new THREE.Mesh(
+      new THREE.BoxGeometry(toothWidth, 0.01, toothDepth),
+      accentMat,
+    );
+    tooth.position.set(bx, 0, toothDepth * 0.5 + 0.004);
+    body.add(tooth);
+  }
+
+  return group;
+}
+
+function createProceduralItemMesh(itemId: ItemId): THREE.Group {
+  switch (itemId) {
+    case 'fuse':
+      return createFuseMesh();
+    case 'bolt_cutters':
+      return createBoltCuttersMesh();
+    case 'crowbar':
+      return createCrowbarMesh();
+    case 'exit_key':
+      return createExitKeyMesh();
+  }
+}
+
+export class InventorySystem {
+  private readonly parentScene: THREE.Object3D;
+  private readonly itemsGroup: THREE.Group;
+  private readonly slots: [ItemId | null, ItemId | null, ItemId | null] = [null, null, null];
+  private selectedIndex: 0 | 1 | 2 = 0;
+  private trackedItems: TrackedWorldItem[] = [];
+  private highlightedUid: string | null = null;
+  private elapsed = 0;
+
+  constructor(scene: THREE.Object3D) {
+    this.parentScene = scene;
+    this.itemsGroup = new THREE.Group();
+    this.itemsGroup.name = 'world_items_group';
+    this.parentScene.add(this.itemsGroup);
+  }
+
+  /**
+   * Clears previous world item meshes and player inventory slots, then spawns fresh
+   * procedural 3D meshes for each validated item placement.
+   */
+  spawnItems(placements: ItemPlacement[]): void {
+    this.clearWorldItems();
+    this.clearInventory();
+    this.highlightedUid = null;
+
+    placements.forEach((placement, index) => {
+      const uid = `item_${placement.itemId}_${placement.spotId}`;
+      const mesh = createProceduralItemMesh(placement.itemId);
+      mesh.position.set(placement.position.x, placement.position.y, placement.position.z);
+      mesh.userData.itemUid = uid;
+      mesh.userData.itemId = placement.itemId;
+      mesh.userData.isWorldItemMesh = true;
+
+      // Items inside a sealed crate or closed drawer start hidden until revealed/opened.
+      mesh.visible = !placement.hiddenInCrate && placement.drawerId === undefined;
+
+      const emissiveTracks = enableShadowAndCollectEmissive(mesh);
+      this.itemsGroup.add(mesh);
+
+      const instance: WorldItemInstance = {
+        uid,
+        itemId: placement.itemId,
+        position: {
+          x: placement.position.x,
+          y: placement.position.y,
+          z: placement.position.z,
+        },
+        floor: placement.floor,
+        mesh,
+        pickedUp: false,
+        hiddenInCrate: placement.hiddenInCrate,
+      };
+      if (placement.drawerId !== undefined) {
+        instance.drawerId = placement.drawerId;
+      }
+
+      this.trackedItems.push({
+        instance,
+        pulsePhase: index * 1.45,
+        emissiveTracks,
+      });
+    });
+  }
+
+  /**
+   * Empties all 3 player inventory slots and resets selection to slot 0.
+   */
+  clearInventory(): void {
+    this.slots[0] = null;
+    this.slots[1] = null;
+    this.slots[2] = null;
+    this.selectedIndex = 0;
+  }
+
+  selectSlot(index: 0 | 1 | 2): void {
+    if (index === 0 || index === 1 || index === 2) {
+      this.selectedIndex = index;
+    }
+  }
+
+  cycleSlot(delta: number): void {
+    if (!Number.isFinite(delta) || delta === 0) return;
+    const step = Math.abs(delta) <= 2 ? Math.trunc(delta) : Math.sign(delta);
+    if (step === 0) return;
+    const next = (((this.selectedIndex + step) % 3) + 3) % 3;
+    this.selectedIndex = next as 0 | 1 | 2;
+  }
+
+  hasEmptySlot(): boolean {
+    return this.slots[0] === null || this.slots[1] === null || this.slots[2] === null;
+  }
+
+  hasItem(itemId: ItemId): boolean {
+    return this.slots[0] === itemId || this.slots[1] === itemId || this.slots[2] === itemId;
+  }
+
+  getSelectedItem(): ItemId | null {
+    return this.slots[this.selectedIndex];
+  }
+
+  /**
+   * Checks whether a world item is currently visible and pickable (not picked up,
+   * not sealed in crate, and if inside a drawer, drawer is open past 0.45).
+   */
+  isItemPickable(item: WorldItemInstance, drawers?: DrawerObject[]): boolean {
+    if (item.pickedUp || item.hiddenInCrate) {
+      return false;
+    }
+    if (item.drawerId !== undefined) {
+      if (!drawers) {
+        return false;
+      }
+      const drawer = drawers.find((d) => d.id === item.drawerId);
+      if (!drawer || drawer.openProgress <= DRAWER_PICKABLE_THRESHOLD) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Picks up a world item by uid into the active empty slot or first available empty slot.
+   */
+  pickupItem(uid: string): PickupResult {
+    const tracked = this.trackedItems.find((entry) => entry.instance.uid === uid);
+    if (!tracked) {
+      return { ok: false, reason: '找不到该物品' };
+    }
+    const { instance } = tracked;
+    if (instance.pickedUp || instance.hiddenInCrate) {
+      return { ok: false, reason: '该物品当前无法拾取' };
+    }
+
+    let targetSlot: 0 | 1 | 2 | -1 = -1;
+    if (this.slots[this.selectedIndex] === null) {
+      targetSlot = this.selectedIndex;
+    } else {
+      for (let i = 0; i < 3; i += 1) {
+        if (this.slots[i] === null) {
+          targetSlot = i as 0 | 1 | 2;
+          break;
+        }
+      }
+    }
+
+    if (targetSlot === -1) {
+      return { ok: false, reason: '背包已满（按 G 丢弃当前物品）' };
+    }
+
+    this.slots[targetSlot] = instance.itemId;
+    instance.pickedUp = true;
+    instance.drawerId = undefined;
+    instance.hiddenInCrate = false;
+    instance.mesh.visible = false;
+
+    if (this.highlightedUid === instance.uid) {
+      this.highlightedUid = null;
+    }
+
+    return { ok: true, itemId: instance.itemId };
+  }
+
+  /**
+   * Consumes the required item from the player's inventory.
+   * Prioritizes the currently selected slot, and falls back to any other slot
+   * carrying the item so puzzle interactions feel smooth and frustration-free.
+   */
+  consumeItem(itemId: ItemId): boolean {
+    if (this.slots[this.selectedIndex] === itemId) {
+      this.slots[this.selectedIndex] = null;
+      return true;
+    }
+    for (let i = 0; i < 3; i += 1) {
+      if (this.slots[i] === itemId) {
+        this.slots[i] = null;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Consumes the expected item, prioritizing the active slot and seamlessly
+   * auto-using it if held in another inventory slot.
+   */
+  consumeSelectedItem(expectedId: ItemId): boolean {
+    return this.consumeItem(expectedId);
+  }
+
+  /**
+   * Drops the currently selected item onto the ground at `dropPos` on `floor`,
+   * returning the re-placed WorldItemInstance so callers can emit `item_drop` sound.
+   */
+  dropSelectedItem(dropPos: Vec3Like, floor: FloorNumber): WorldItemInstance | null {
+    const itemId = this.slots[this.selectedIndex];
+    if (itemId === null) {
+      return null;
+    }
+
+    this.slots[this.selectedIndex] = null;
+
+    let tracked = this.trackedItems.find(
+      (entry) => entry.instance.itemId === itemId && entry.instance.pickedUp,
+    );
+
+    if (!tracked) {
+      // Defensive fallback if an item was ever added outside spawnItems.
+      const uid = `item_${itemId}_dropped_${Date.now()}`;
+      const mesh = createProceduralItemMesh(itemId);
+      mesh.userData.itemUid = uid;
+      mesh.userData.itemId = itemId;
+      mesh.userData.isWorldItemMesh = true;
+      const emissiveTracks = enableShadowAndCollectEmissive(mesh);
+      this.itemsGroup.add(mesh);
+      tracked = {
+        instance: {
+          uid,
+          itemId,
+          position: { x: dropPos.x, y: dropPos.y, z: dropPos.z },
+          floor,
+          mesh,
+          pickedUp: true,
+          hiddenInCrate: false,
+        },
+        pulsePhase: 0,
+        emissiveTracks,
+      };
+      this.trackedItems.push(tracked);
+    }
+
+    const { instance } = tracked;
+    instance.pickedUp = false;
+    instance.drawerId = undefined;
+    instance.hiddenInCrate = false;
+    instance.floor = floor;
+    instance.position = { x: dropPos.x, y: dropPos.y, z: dropPos.z };
+    instance.mesh.position.set(dropPos.x, dropPos.y, dropPos.z);
+    instance.mesh.visible = true;
+
+    return instance;
+  }
+
+  /**
+   * Synchronizes unpicked drawer items with their host drawer's open/close lerp position.
+   */
+  syncDrawerItems(drawers: DrawerObject[]): void {
+    if (drawers.length === 0) return;
+
+    const drawerById = new Map<string, DrawerObject>();
+    for (const drawer of drawers) {
+      drawerById.set(drawer.id, drawer);
+    }
+
+    for (const { instance } of this.trackedItems) {
+      if (instance.pickedUp || instance.drawerId === undefined) {
+        continue;
+      }
+      const drawer = drawerById.get(instance.drawerId);
+      if (!drawer) {
+        continue;
+      }
+
+      const t = clamp(drawer.openProgress, 0, 1);
+      const x = lerp(drawer.itemAnchorClosed.x, drawer.itemAnchorOpen.x, t);
+      const y = lerp(drawer.itemAnchorClosed.y, drawer.itemAnchorOpen.y, t);
+      const z = lerp(drawer.itemAnchorClosed.z, drawer.itemAnchorOpen.z, t);
+
+      instance.position.x = x;
+      instance.position.y = y;
+      instance.position.z = z;
+      instance.mesh.position.set(x, y, z);
+      instance.mesh.visible = !instance.hiddenInCrate && t > DRAWER_VISIBLE_THRESHOLD;
+    }
+  }
+
+  /**
+   * Reveals items sealed inside the 2F Study crate once pried open with the crowbar.
+   */
+  revealCrateItems(): void {
+    for (const { instance } of this.trackedItems) {
+      if (instance.hiddenInCrate) {
+        instance.hiddenInCrate = false;
+        if (!instance.pickedUp) {
+          instance.mesh.visible = true;
+        }
+      }
+    }
+  }
+
+  /**
+   * Sets which unpicked world item (if any) currently receives the aimed highlight boost.
+   */
+  setHighlightedItem(uid: string | null): void {
+    this.highlightedUid = uid;
+  }
+
+  /**
+   * Animates subtle ambient glint/pulse on all visible unpicked world items and boosts
+   * emissive illumination when targeted by the player's crosshair.
+   */
+  update(dt: number, targetedItemUid?: string | null): void {
+    if (targetedItemUid !== undefined) {
+      this.highlightedUid = targetedItemUid;
+    }
+
+    this.elapsed += Math.max(0, dt);
+
+    for (const tracked of this.trackedItems) {
+      const { instance, emissiveTracks, pulsePhase } = tracked;
+      if (instance.pickedUp || !instance.mesh.visible) {
+        continue;
+      }
+
+      const isTargeted = this.highlightedUid === instance.uid;
+      const glint = 0.5 + 0.5 * Math.sin(this.elapsed * 2.6 + pulsePhase);
+      const intensityBoost = isTargeted ? 0.42 + 0.1 * glint : 0.14 * glint;
+      const tintLerp = isTargeted ? 0.35 : 0.08 * glint;
+
+      for (const track of emissiveTracks) {
+        track.material.emissive.copy(track.baseColor).lerp(HIGHLIGHT_TINT, tintLerp);
+        track.material.emissiveIntensity = track.baseIntensity + intensityBoost;
+      }
+    }
+  }
+
+  getWorldItems(): WorldItemInstance[] {
+    return this.trackedItems.map((entry) => entry.instance);
+  }
+
+  getItemByUid(uid: string): WorldItemInstance | null {
+    const found = this.trackedItems.find((entry) => entry.instance.uid === uid);
+    return found ? found.instance : null;
+  }
+
+  getSnapshot(): InventorySnapshot {
+    return {
+      slots: [this.slots[0], this.slots[1], this.slots[2]],
+      selectedIndex: this.selectedIndex,
+      selectedItem: this.slots[this.selectedIndex],
+    };
+  }
+
+  dispose(): void {
+    this.clearWorldItems();
+    this.clearInventory();
+    this.highlightedUid = null;
+    this.parentScene.remove(this.itemsGroup);
+  }
+
+  private clearWorldItems(): void {
+    for (const tracked of this.trackedItems) {
+      this.itemsGroup.remove(tracked.instance.mesh);
+      disposeObject3D(tracked.instance.mesh);
+    }
+    this.trackedItems = [];
+  }
+}
