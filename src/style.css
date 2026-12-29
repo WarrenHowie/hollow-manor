@@ -35,21 +35,31 @@ body {
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100%;
+  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--hm-ink);
   color: var(--hm-bone);
   font-family: var(--hm-font-sans);
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 #game-root {
   position: relative;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: #040507;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #game-canvas {
@@ -90,8 +100,8 @@ body {
   background:
     radial-gradient(
       ellipse at center,
-      rgba(0, 0, 0, 0) 48%,
-      rgba(0, 0, 0, 0.52) 100%
+      rgba(0, 0, 0, 0) 60%,
+      rgba(0, 0, 0, 0.28) 100%
     );
 }
 
@@ -108,11 +118,10 @@ body {
   background:
     radial-gradient(
       ellipse at center,
-      rgba(130, 8, 16, 0) 36%,
-      rgba(145, 12, 22, 0.42) 76%,
-      rgba(165, 10, 20, 0.82) 100%
+      rgba(0, 0, 0, 0) 56%,
+      rgba(125, 10, 12, 0.42) 84%,
+      rgba(165, 12, 16, 0.78) 100%
     );
-  box-shadow: inset 0 0 90px rgba(175, 14, 24, 0.72);
 }
 
 .hm-danger-vignette.is-chase::after {
@@ -345,6 +354,7 @@ body {
   position: absolute;
   top: 20px;
   left: 20px;
+  z-index: 10;
   min-width: 244px;
   max-width: 288px;
   padding: 13px 15px 14px;
@@ -486,6 +496,7 @@ body {
   top: 18px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 14;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -555,6 +566,7 @@ body {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+  z-index: 18;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -637,6 +649,7 @@ body {
   position: absolute;
   left: 20px;
   bottom: 20px;
+  z-index: 10;
   width: 248px;
   padding: 12px 14px;
   border-radius: 6px;
@@ -785,6 +798,7 @@ body {
   left: 50%;
   bottom: 20px;
   transform: translateX(-50%);
+  z-index: 22;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -838,6 +852,7 @@ body {
 
 .hm-inv-slot {
   pointer-events: auto;
+  touch-action: manipulation;
   position: relative;
   width: 92px;
   height: 76px;
@@ -915,12 +930,19 @@ body {
 .hm-overlay {
   position: absolute;
   inset: 0;
+  height: 100vh;
+  height: 100dvh;
   z-index: 40;
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
   pointer-events: auto;
+  touch-action: pan-y;
 }
 
 .hm-overlay.is-visible {
@@ -947,10 +969,14 @@ body {
 }
 
 .hm-menu-card {
-  width: min(860px, 95vw);
-  max-height: calc(100vh - 32px);
+  width: min(860px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
-  padding: 30px 36px 28px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 28px 34px 26px;
   border-radius: 10px;
   background: rgba(10, 11, 15, 0.86);
   border: 1px solid rgba(217, 155, 56, 0.24);
@@ -971,7 +997,7 @@ body {
 .hm-title {
   margin: 0;
   font-family: var(--hm-font-serif);
-  font-size: clamp(34px, 5vw, 52px);
+  font-size: clamp(32px, 5vw, 52px);
   font-weight: 700;
   letter-spacing: 0.2em;
   text-indent: 0.2em;
@@ -991,11 +1017,21 @@ body {
 }
 
 .hm-intro {
-  margin: 14px auto 22px;
-  max-width: 620px;
+  margin: 14px auto 7px;
+  max-width: 740px;
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.6;
   color: #cfc5b6;
+  text-wrap: balance;
+}
+
+.hm-device-note {
+  margin: 0 auto 20px;
+  max-width: 680px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #b4a792;
+  text-wrap: balance;
 }
 
 .hm-briefing-grid {
@@ -1003,7 +1039,7 @@ body {
   grid-template-columns: 1.05fr 0.95fr;
   gap: 16px;
   text-align: left;
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 
 .hm-briefing-box {
@@ -1075,6 +1111,7 @@ body {
   font-family: var(--hm-font-mono);
   font-size: 11px;
   text-align: center;
+  flex-shrink: 0;
 }
 
 .hm-menu-actions {
@@ -1084,8 +1121,14 @@ body {
 
 /* Shared Modal Card (Pause, Death, Victory) */
 .hm-modal-card {
-  width: min(460px, 92vw);
-  padding: 30px 32px;
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 28px 30px;
   border-radius: 10px;
   background: var(--hm-panel-strong);
   border: 1px solid var(--hm-border);
@@ -1107,14 +1150,20 @@ body {
 }
 
 .hm-modal-sub {
-  margin: 0 0 22px;
+  margin: 0 0 20px;
   font-size: 13px;
   color: var(--hm-muted);
 }
 
 .hm-setting-group {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
   text-align: left;
+}
+
+.hm-setting-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .hm-setting-row {
@@ -1136,13 +1185,14 @@ body {
   width: 100%;
   accent-color: var(--hm-amber);
   cursor: pointer;
+  touch-action: pan-x;
 }
 
 .hm-modal-actions {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 22px;
+  margin-top: 20px;
 }
 
 /* Death Screen */
@@ -1175,7 +1225,7 @@ body {
 }
 
 .hm-dead-cause {
-  margin: 0 0 22px;
+  margin: 0 0 20px;
   font-size: 14px;
   color: #cfb7b9;
 }
@@ -1211,7 +1261,7 @@ body {
 }
 
 .hm-win-desc {
-  margin: 0 0 22px;
+  margin: 0 0 20px;
   font-size: 13.5px;
   line-height: 1.6;
   color: #b4c8de;
@@ -1275,6 +1325,7 @@ body {
   font-weight: 600;
   letter-spacing: 0.12em;
   cursor: pointer;
+  touch-action: manipulation;
   transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
@@ -1330,6 +1381,12 @@ body {
   color: #f4b2b7;
 }
 
+.hm-btn-ghost.is-active {
+  border-color: rgba(217, 155, 56, 0.54);
+  background: rgba(217, 155, 56, 0.16);
+  color: #f6d492;
+}
+
 .hm-btn-danger {
   background: linear-gradient(180deg, #b8242e, #7d131b);
   border-color: rgba(255, 134, 142, 0.42);
@@ -1355,33 +1412,996 @@ body {
 }
 
 /* ==========================================================================
-   Compact Viewport Adjustments
+   Mobile Multi-Touch Controls Layer
    ========================================================================== */
 
+.hm-touch-layer {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+.hm-touch-layer.is-visible {
+  display: block;
+}
+
+/* Right-side transparent look surface (layered behind buttons, prompt & inventory) */
+.hm-touch-look-zone {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 58%;
+  z-index: 2;
+  pointer-events: auto;
+  touch-action: none;
+  background: transparent;
+}
+
+/* Top-Right Pause Pill */
+.hm-touch-pause {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 26;
+  pointer-events: auto;
+  touch-action: manipulation;
+  min-height: 40px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(11, 12, 16, 0.82);
+  border: 1px solid rgba(214, 196, 170, 0.3);
+  color: var(--hm-bone);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.hm-touch-pause:active {
+  transform: scale(0.95);
+  border-color: rgba(217, 155, 56, 0.65);
+  background: rgba(26, 23, 20, 0.9);
+}
+
+.hm-touch-pause-icon {
+  font-size: 12px;
+  line-height: 1;
+  color: var(--hm-amber);
+}
+
+/* Left-Bottom Virtual Joystick */
+.hm-touch-joystick {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: 128px;
+  height: 128px;
+  z-index: 25;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(
+      circle at center,
+      rgba(16, 17, 23, 0.24) 0%,
+      rgba(9, 10, 14, 0.62) 76%,
+      rgba(214, 196, 170, 0.09) 100%
+    );
+  border: 1.5px solid rgba(214, 196, 170, 0.28);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.52),
+    inset 0 0 18px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.2s ease;
+}
+
+.hm-touch-joystick::before {
+  content: "";
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed rgba(214, 196, 170, 0.15);
+  pointer-events: none;
+}
+
+.hm-touch-joystick.is-active {
+  border-color: rgba(217, 155, 56, 0.66);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.6),
+    0 0 18px rgba(217, 155, 56, 0.22),
+    inset 0 0 18px rgba(217, 155, 56, 0.12);
+}
+
+.hm-touch-joystick.is-disabled {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.hm-joy-tick {
+  position: absolute;
+  background: rgba(236, 228, 216, 0.36);
+  border-radius: 2px;
+  pointer-events: none;
+  transition: background 0.16s ease;
+}
+
+.hm-touch-joystick.is-active .hm-joy-tick {
+  background: rgba(217, 155, 56, 0.68);
+}
+
+.hm-joy-tick-n {
+  top: 7px;
+  left: 50%;
+  width: 2px;
+  height: 8px;
+  transform: translateX(-50%);
+}
+
+.hm-joy-tick-s {
+  bottom: 7px;
+  left: 50%;
+  width: 2px;
+  height: 8px;
+  transform: translateX(-50%);
+}
+
+.hm-joy-tick-w {
+  left: 7px;
+  top: 50%;
+  width: 8px;
+  height: 2px;
+  transform: translateY(-50%);
+}
+
+.hm-joy-tick-e {
+  right: 7px;
+  top: 50%;
+  width: 8px;
+  height: 2px;
+  transform: translateY(-50%);
+}
+
+.hm-touch-joystick-knob {
+  position: relative;
+  z-index: 2;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 34% 30%, rgba(74, 62, 48, 0.92), rgba(18, 17, 21, 0.96) 72%);
+  border: 2px solid rgba(217, 155, 56, 0.84);
+  box-shadow:
+    0 5px 14px rgba(0, 0, 0, 0.65),
+    0 0 12px rgba(217, 155, 56, 0.24),
+    inset 0 1px 2px rgba(255, 232, 188, 0.34);
+  will-change: transform;
+}
+
+/* Right-Bottom Ergonomic Action Cluster */
+.hm-touch-actions {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: 132px;
+  height: 190px;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.hm-touch-btn {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: manipulation;
+  border-radius: 50%;
+  border: 1.5px solid rgba(214, 196, 170, 0.28);
+  background: rgba(12, 13, 18, 0.74);
+  color: #dfd6c7;
+  font-family: inherit;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 240, 214, 0.08);
+  transition:
+    transform 0.1s ease,
+    border-color 0.16s ease,
+    background 0.16s ease,
+    box-shadow 0.16s ease,
+    color 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.hm-touch-btn:active {
+  transform: scale(0.92);
+}
+
+.hm-touch-btn-icon {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.hm-touch-btn-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.hm-touch-btn-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+/* Primary Interact Button (66px) */
+.hm-touch-interact {
+  right: 0;
+  bottom: 0;
+  width: 66px;
+  height: 66px;
+  border-color: rgba(217, 155, 56, 0.54);
+  background: radial-gradient(circle at 38% 30%, rgba(44, 34, 22, 0.88), rgba(14, 13, 16, 0.88));
+  color: #f3d7a3;
+}
+
+.hm-touch-interact .hm-touch-btn-icon,
+.hm-touch-interact .hm-touch-btn-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.hm-touch-interact .hm-touch-btn-label {
+  font-size: 12px;
+}
+
+.hm-touch-interact.is-ready {
+  border-color: #f5c465;
+  background: radial-gradient(circle at 38% 28%, rgba(217, 155, 56, 0.92), rgba(145, 88, 18, 0.94));
+  color: #160e05;
+  box-shadow:
+    0 0 22px rgba(217, 155, 56, 0.62),
+    0 8px 22px rgba(0, 0, 0, 0.62);
+  animation: hm-touch-ready-pulse 1.25s ease-in-out infinite;
+}
+
+.hm-touch-interact.is-blocked {
+  border-color: rgba(196, 120, 108, 0.58);
+  color: #d6b6ae;
+}
+
+@keyframes hm-touch-ready-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 18px rgba(217, 155, 56, 0.52),
+      0 8px 20px rgba(0, 0, 0, 0.58);
+  }
+  50% {
+    box-shadow:
+      0 0 30px rgba(245, 196, 101, 0.88),
+      0 8px 24px rgba(0, 0, 0, 0.65);
+  }
+}
+
+/* Crouch Toggle Button (52px) */
+.hm-touch-crouch {
+  right: 78px;
+  bottom: 6px;
+  width: 52px;
+  height: 52px;
+}
+
+.hm-touch-crouch.is-active {
+  border-color: rgba(111, 184, 157, 0.82);
+  background: rgba(34, 86, 68, 0.82);
+  color: #ccf4e4;
+  box-shadow:
+    0 0 16px rgba(111, 184, 157, 0.42),
+    0 6px 18px rgba(0, 0, 0, 0.56);
+}
+
+/* Sprint Toggle Button (52px) */
+.hm-touch-sprint {
+  right: 78px;
+  bottom: 68px;
+  width: 52px;
+  height: 52px;
+}
+
+.hm-touch-sprint.is-active {
+  border-color: rgba(240, 186, 86, 0.86);
+  background: rgba(154, 98, 22, 0.84);
+  color: #fff0cf;
+  box-shadow:
+    0 0 16px rgba(217, 155, 56, 0.5),
+    0 6px 18px rgba(0, 0, 0, 0.56);
+}
+
+/* Flashlight Toggle Button (52px) */
+.hm-touch-flashlight {
+  right: 7px;
+  bottom: 78px;
+  width: 52px;
+  height: 52px;
+}
+
+.hm-touch-flashlight.is-active {
+  border-color: rgba(245, 200, 105, 0.78);
+  background: rgba(128, 92, 30, 0.74);
+  color: #fbe3ad;
+  box-shadow:
+    0 0 16px rgba(245, 200, 105, 0.36),
+    0 6px 18px rgba(0, 0, 0, 0.56);
+}
+
+/* Drop Item Button (48px visual circle, 52px touch hit pad) */
+.hm-touch-drop {
+  right: 9px;
+  bottom: 140px;
+  width: 48px;
+  height: 48px;
+}
+
+.hm-touch-drop::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+}
+
+.hm-touch-drop .hm-touch-btn-icon,
+.hm-touch-drop .hm-touch-btn-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.hm-touch-drop .hm-touch-btn-label {
+  font-size: 10px;
+}
+
+.hm-touch-drop.is-ready {
+  opacity: 1;
+  border-color: rgba(217, 155, 56, 0.62);
+  color: #f3ce88;
+}
+
+.hm-touch-drop.is-empty {
+  opacity: 0.42;
+  color: var(--hm-dim);
+}
+
+/* Touch Mode Global HUD Adjustments (Desktop Toggle & Mobile) */
+.hm-ui-root.is-touch-mode .hm-pointer-pill {
+  display: none !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-interact-prompt.is-visible {
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hm-ui-root.is-touch-mode .hm-interact-prompt.is-visible:active {
+  transform: translateX(-50%) scale(0.96);
+}
+
+.hm-ui-root.is-touch-mode .hm-status-panel {
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+}
+
+.hm-ui-root.is-touch-mode .hm-vitals-panel {
+  top: max(14px, env(safe-area-inset-top));
+  left: calc(max(14px, env(safe-area-inset-left)) + 258px);
+  bottom: auto;
+  width: 184px;
+  padding: 9px 11px;
+  gap: 6px;
+}
+
+.hm-ui-root.is-touch-mode .hm-flashlight-badge,
+.hm-ui-root.is-touch-mode .hm-drop-hint {
+  display: none;
+}
+
+.hm-ui-root.is-touch-mode .hm-inventory-wrap {
+  bottom: max(14px, env(safe-area-inset-bottom));
+  gap: 5px;
+}
+
+.hm-ui-root.is-touch-mode .hm-inventory-bar {
+  gap: 6px;
+  padding: 5px;
+}
+
+.hm-ui-root.is-touch-mode .hm-inv-slot {
+  width: 64px;
+  height: 58px;
+  padding: 5px 4px 4px;
+  gap: 2px;
+}
+
+.hm-ui-root.is-touch-mode .hm-slot-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.hm-ui-root.is-touch-mode .hm-slot-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.hm-ui-root.is-touch-mode .hm-slot-name {
+  font-size: 11px;
+}
+
+.hm-ui-root.is-touch-mode .hm-selected-hint {
+  font-size: 11px;
+  padding: 3px 10px;
+}
+
+/* ==========================================================================
+   Responsive Breakpoints (Mobile Portrait 390x844 & Landscape 844x390)
+   ========================================================================== */
+
+/* Tablets & Landscape Phones (e.g. 844x390) */
+@media (max-width: 900px), (max-height: 520px) {
+  .hm-status-panel {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    min-width: 188px;
+    max-width: 204px;
+    padding: 8px 10px 9px;
+  }
+
+  .hm-location-row {
+    gap: 6px;
+    margin-bottom: 6px;
+    padding-bottom: 6px;
+  }
+
+  .hm-floor-badge {
+    padding: 1px 6px;
+    font-size: 11px;
+  }
+
+  .hm-room-label {
+    font-size: 12.5px;
+  }
+
+  .hm-checklist-header {
+    margin-bottom: 5px;
+    font-size: 10px;
+  }
+
+  .hm-lock-list {
+    gap: 4px;
+  }
+
+  .hm-lock-item {
+    gap: 6px;
+    font-size: 11.5px;
+  }
+
+  .hm-lock-mark {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 13px;
+  }
+
+  .hm-lock-item.is-done .hm-lock-mark::after {
+    left: 3px;
+    top: 1px;
+    width: 4px;
+    height: 7px;
+  }
+
+  .hm-lock-note {
+    font-size: 10px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-status-panel {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    width: 196px;
+    min-width: 0;
+    max-width: 196px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-vitals-panel {
+    top: max(10px, env(safe-area-inset-top));
+    left: calc(max(12px, env(safe-area-inset-left)) + 206px);
+    width: 162px;
+    padding: 7px 10px;
+    gap: 5px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-top-center {
+    top: calc(max(10px, env(safe-area-inset-top)) + 66px);
+    max-width: min(74vw, 420px);
+  }
+
+  .hm-toast {
+    padding: 6px 13px;
+    font-size: 12px;
+  }
+
+  .hm-interact-prompt {
+    top: 18px;
+    padding: 5px 11px;
+    max-width: min(82vw, 300px);
+  }
+
+  .hm-interact-label {
+    font-size: 12.5px;
+  }
+
+  .hm-interact-sublabel {
+    font-size: 11px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-inv-slot {
+    width: 54px;
+    height: 52px;
+    padding: 4px 3px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-slot-key {
+    top: 3px;
+    left: 5px;
+    font-size: 9.5px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-slot-icon,
+  .hm-ui-root.is-touch-mode .hm-slot-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-slot-name {
+    font-size: 10px;
+  }
+
+  .hm-touch-pause {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    min-height: 36px;
+    padding: 5px 12px;
+    font-size: 12px;
+  }
+
+  .hm-touch-joystick {
+    left: max(16px, env(safe-area-inset-left));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    width: 116px;
+    height: 116px;
+  }
+
+  .hm-touch-joystick-knob {
+    width: 46px;
+    height: 46px;
+  }
+
+  .hm-touch-actions {
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+}
+
+/* Narrow / Portrait Viewports Modals */
 @media (max-width: 760px) {
   .hm-briefing-grid {
     grid-template-columns: 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
   }
 
   .hm-menu-card {
-    padding: 22px 20px;
+    padding: 18px 16px 16px;
   }
 
-  .hm-status-panel {
-    top: 12px;
-    left: 12px;
-    min-width: 210px;
-    padding: 10px 12px;
+  .hm-menu-eyebrow {
+    font-size: 10.5px;
+    letter-spacing: 0.18em;
+    margin-bottom: 4px;
+  }
+
+  .hm-title {
+    font-size: clamp(28px, 8vw, 38px);
+  }
+
+  .hm-subtitle {
+    font-size: 11px;
+    letter-spacing: 0.34em;
+    text-indent: 0.34em;
+  }
+
+  .hm-intro {
+    margin: 10px auto 5px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .hm-device-note {
+    margin: 0 auto 14px;
+    font-size: 11.5px;
+  }
+
+  .hm-briefing-box {
+    padding: 11px 13px;
+  }
+
+  .hm-briefing-heading {
+    margin-bottom: 8px;
+    padding-bottom: 5px;
+    font-size: 12px;
+  }
+
+  .hm-objective-list {
+    gap: 7px;
+    font-size: 12.5px;
+  }
+
+  .hm-objective-list span {
+    font-size: 11.5px;
+  }
+
+  .hm-controls-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+  }
+
+  .hm-ctrl-row {
+    justify-content: flex-start;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+
+  .hm-ctrl-row kbd {
+    min-width: 54px;
+    padding: 2px 5px;
+    font-size: 10px;
+  }
+
+  .hm-modal-card {
+    padding: 20px 18px;
+  }
+
+  .hm-modal-title,
+  .hm-dead-title,
+  .hm-win-title {
+    font-size: 24px;
   }
 
   .hm-vitals-panel {
     left: 12px;
     bottom: 12px;
-    width: 210px;
+    width: 204px;
+    padding: 9px 11px;
+    gap: 7px;
   }
 
   .hm-inv-slot {
-    width: 78px;
-    height: 68px;
+    width: 72px;
+    height: 64px;
+  }
+}
+
+/* Portrait Phones (390x844, 375x667): Zero-Overlap Touch HUD Layout */
+@media (max-width: 560px) {
+  .hm-status-panel,
+  .hm-ui-root.is-touch-mode .hm-status-panel {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+    width: 184px;
+    min-width: 0;
+    max-width: 184px;
+    padding: 7px 9px;
+  }
+
+  .hm-location-row {
+    margin-bottom: 5px;
+    padding-bottom: 5px;
+  }
+
+  .hm-room-label {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hm-lock-item {
+    font-size: 11px;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .hm-lock-note {
+    font-size: 9.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Move vitals cleanly under status panel on portrait touch screens */
+  .hm-ui-root.is-touch-mode .hm-vitals-panel {
+    top: calc(max(10px, env(safe-area-inset-top)) + 128px);
+    left: max(10px, env(safe-area-inset-left));
+    bottom: auto;
+    width: 184px;
+    padding: 7px 9px;
+    gap: 5px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-stamina-head {
+    margin-bottom: 4px;
+    font-size: 10.5px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-badge {
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+
+  /* Move 3-slot inventory to top-right below Pause button so bottom thumb zones never collide */
+  .hm-ui-root.is-touch-mode .hm-inventory-wrap {
+    top: calc(max(10px, env(safe-area-inset-top)) + 48px);
+    right: max(10px, env(safe-area-inset-right));
+    left: auto;
+    bottom: auto;
+    transform: none;
+    align-items: flex-end;
+    flex-direction: column-reverse;
+    gap: 4px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-inventory-bar {
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-inv-slot {
+    width: 50px;
+    height: 52px;
+    padding: 4px 2px 3px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-selected-hint {
+    max-width: 174px;
+    font-size: 10px;
+    padding: 3px 8px;
+    text-align: right;
+    border-radius: 6px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-top-center {
+    top: calc(max(10px, env(safe-area-inset-top)) + 206px);
+    max-width: calc(100vw - 24px);
+  }
+
+  .hm-touch-pause {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+  }
+
+  .hm-touch-joystick {
+    left: max(14px, env(safe-area-inset-left));
+    bottom: max(18px, env(safe-area-inset-bottom));
+    width: 112px;
+    height: 112px;
+  }
+
+  .hm-touch-joystick-knob {
+    width: 46px;
+    height: 46px;
+  }
+
+  .hm-touch-actions {
+    right: max(14px, env(safe-area-inset-right));
+    bottom: max(18px, env(safe-area-inset-bottom));
+  }
+}
+
+/* Extra-Narrow Portrait Phones (<= 380px) */
+@media (max-width: 380px) {
+  .hm-status-panel,
+  .hm-ui-root.is-touch-mode .hm-status-panel,
+  .hm-ui-root.is-touch-mode .hm-vitals-panel {
+    width: 168px;
+    max-width: 168px;
+  }
+
+  .hm-ui-root.is-touch-mode .hm-inv-slot {
+    width: 46px;
+    height: 48px;
+  }
+
+  .hm-controls-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Short Landscape Phones (e.g. 844x390): Keep All Modal Actions Immediately Visible */
+@media (max-height: 520px) {
+  .hm-menu-card {
+    width: min(820px, calc(100vw - 24px));
+    padding: 12px 18px 12px;
+  }
+
+  .hm-menu-eyebrow {
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    margin-bottom: 2px;
+  }
+
+  .hm-title {
+    font-size: 24px;
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
+  }
+
+  .hm-subtitle {
+    margin-top: 1px;
+    font-size: 10px;
+    letter-spacing: 0.32em;
+    text-indent: 0.32em;
+  }
+
+  .hm-intro {
+    margin: 5px auto 2px;
+    font-size: 12px;
+    line-height: 1.38;
+  }
+
+  .hm-device-note {
+    margin: 0 auto 8px;
+    font-size: 11px;
+    line-height: 1.32;
+  }
+
+  .hm-briefing-grid {
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+
+  .hm-briefing-box {
+    padding: 8px 11px;
+  }
+
+  .hm-briefing-heading {
+    margin-bottom: 6px;
+    padding-bottom: 4px;
+    font-size: 11px;
+  }
+
+  .hm-objective-list {
+    gap: 4px;
+    font-size: 11.5px;
+    padding-left: 16px;
+  }
+
+  .hm-objective-list li {
+    line-height: 1.3;
+  }
+
+  .hm-objective-list span {
+    font-size: 10.5px;
+  }
+
+  .hm-controls-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+  }
+
+  .hm-ctrl-row {
+    justify-content: flex-start;
+    gap: 6px;
+    font-size: 11px;
+  }
+
+  .hm-ctrl-row kbd {
+    min-width: 50px;
+    padding: 1px 4px;
+    font-size: 10px;
+  }
+
+  .hm-modal-card {
+    width: min(500px, calc(100vw - 24px));
+    padding: 14px 18px;
+  }
+
+  .hm-modal-title,
+  .hm-dead-title,
+  .hm-win-title {
+    font-size: 21px;
+    margin-bottom: 4px;
+  }
+
+  .hm-dead-eyebrow,
+  .hm-win-eyebrow {
+    font-size: 10px;
+    margin-bottom: 3px;
+  }
+
+  .hm-modal-sub,
+  .hm-dead-cause,
+  .hm-win-desc {
+    margin-bottom: 10px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .hm-setting-group {
+    margin-bottom: 10px;
+  }
+
+  .hm-setting-row {
+    margin-bottom: 4px;
+    font-size: 12.5px;
+  }
+
+  .hm-setting-toggles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .hm-stats-grid {
+    padding: 9px 10px;
+    gap: 8px;
+  }
+
+  .hm-stat-label {
+    font-size: 10.5px;
+  }
+
+  .hm-stat-value {
+    font-size: 15px;
+  }
+
+  .hm-modal-actions {
+    margin-top: 12px;
+    gap: 8px;
+  }
+
+  .hm-pause-card .hm-modal-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .hm-btn {
+    padding: 9px 16px;
+    font-size: 13.5px;
+  }
+
+  .hm-btn-ghost {
+    padding: 8px 10px;
+    font-size: 12px;
   }
 }

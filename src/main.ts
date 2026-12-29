@@ -38,7 +38,7 @@ function main(): void {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.24;
 
   const scene = new THREE.Scene();
   const world = createManorWorld(scene);
@@ -165,10 +165,12 @@ function main(): void {
     resetRun(seed);
     phase = 'playing';
     hud.showToast('解除 1F 大门上的 3 道锁即可逃生。尽量保持安静！', 'info');
-    try {
-      player.requestPointerLock();
-    } catch {
-      // Headless or restricted environments may decline pointer lock; Arrow keys still work.
+    if (!hud.isTouchMode()) {
+      try {
+        player.requestPointerLock();
+      } catch {
+        // Headless or restricted environments may decline pointer lock; Arrow keys & drag still work.
+      }
     }
   };
 
@@ -176,17 +178,28 @@ function main(): void {
     if (phase !== 'paused') return;
     audio.unlock();
     phase = 'playing';
-    try {
-      player.requestPointerLock();
-    } catch {
-      // Fallback gracefully
+    if (!hud.isTouchMode()) {
+      try {
+        player.requestPointerLock();
+      } catch {
+        // Fallback gracefully
+      }
     }
+  };
+
+  const pauseGame = (): void => {
+    if (phase !== 'playing') return;
+    phase = 'paused';
+    player.setVirtualMove(0, 0);
+    player.setVirtualSprint(false);
+    player.exitPointerLock();
   };
 
   const hud = new HUDManager(uiLayer, {
     onStartGame: () => startGame(),
     onResumeGame: () => resumeGame(),
     onRestartGame: () => startGame(),
+    onPauseGame: () => pauseGame(),
     onSensitivityChange: (value: number) => {
       player.setSensitivity(value);
     },
@@ -197,6 +210,43 @@ function main(): void {
       if (phase === 'playing') {
         inventory.selectSlot(index);
       }
+    },
+    onTouchMove: (x: number, y: number) => {
+      if (phase === 'playing') {
+        audio.unlock();
+        player.setVirtualMove(x, y);
+      } else {
+        player.setVirtualMove(0, 0);
+      }
+    },
+    onTouchLook: (deltaYaw: number, deltaPitch: number) => {
+      if (phase === 'playing') {
+        audio.unlock();
+        player.applyLookDelta(deltaYaw, deltaPitch);
+      }
+    },
+    onTouchInteract: () => {
+      audio.unlock();
+      tryInteract();
+    },
+    onTouchSprint: (active: boolean) => {
+      player.setVirtualSprint(phase === 'playing' && active);
+    },
+    onTouchCrouch: () => {
+      if (phase === 'playing') {
+        audio.unlock();
+        player.toggleCrouch();
+      }
+    },
+    onTouchFlashlight: () => {
+      if (phase === 'playing') {
+        audio.unlock();
+        player.toggleFlashlight();
+      }
+    },
+    onTouchDrop: () => {
+      audio.unlock();
+      tryDropItem();
     },
   });
 
@@ -238,8 +288,7 @@ function main(): void {
 
     if (e.code === 'Escape') {
       if (phase === 'playing') {
-        phase = 'paused';
-        player.exitPointerLock();
+        pauseGame();
       } else if (phase === 'paused') {
         resumeGame();
       }
@@ -272,7 +321,7 @@ function main(): void {
   const onCanvasClick = (): void => {
     if (phase !== 'playing') return;
     audio.unlock();
-    if (!player.isPointerLocked()) {
+    if (!hud.isTouchMode() && !player.isPointerLocked()) {
       try {
         player.requestPointerLock();
       } catch {
@@ -468,6 +517,10 @@ function main(): void {
     setElapsedSeconds: (sec: number) => {
       elapsedSeconds = sec;
     },
+    setTouchMode: (enabled: boolean) => {
+      hud.setTouchMode(enabled);
+    },
+    isTouchMode: () => hud.isTouchMode(),
     dispose: () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyDown);

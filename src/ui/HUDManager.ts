@@ -1,6 +1,12 @@
 import { ITEM_METADATA } from '../core/constants.ts';
 import { clamp } from '../core/math.ts';
-import type { GamePhase, HUDStateSnapshot, ItemId, UICallbacks } from '../core/types.ts';
+import type {
+  GamePhase,
+  HUDStateSnapshot,
+  InteractTarget,
+  ItemId,
+  UICallbacks,
+} from '../core/types.ts';
 
 export type ToastTone = 'info' | 'warn' | 'danger' | 'success';
 
@@ -33,6 +39,62 @@ const ITEM_SVG_ICONS: Record<ItemId, string> = {
     <path d="M16 16 L27 16 M22 16 L22 20.5 M25.5 16 L25.5 19.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
   </svg>`,
 };
+
+const TOUCH_BTN_ICONS = {
+  interact: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 3.5V11M8.5 6.5V12M15.5 6.5V12.5M6 10.5V14.5C6 18 8.4 20.5 12 20.5C15.6 20.5 18 18 18 14.5V10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  sprint: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M6.5 6L12.5 12L6.5 18M12.5 6L18.5 12L12.5 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  crouch: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="13" cy="6.5" r="2.2" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M7 18.5H17M9.5 18.5L11 13.5L14.5 15L15.5 18.5M10 13L13 10.5L16.5 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  flashlight: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M6 16.5L12.5 10L15 12.5L8.5 19L6 16.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M12.5 10L15.5 7L18 9.5L15 12.5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M17.5 4.5L19 3M20 7.5H22M19.5 11.5L21 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+  </svg>`,
+  drop: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 4.5V15.5M8 12L12 16L16 12M6 19.5H18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+};
+
+function detectInitialTouchMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const maxPoints =
+    typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number'
+      ? navigator.maxTouchPoints
+      : 0;
+  return coarse || maxPoints > 0;
+}
+
+function getTouchInteractLabel(target: InteractTarget | null): string {
+  if (!target) return '交互';
+  switch (target.kind) {
+    case 'item':
+      return '拾取';
+    case 'door':
+      return target.label.includes('关') ? '关门' : '开门';
+    case 'drawer':
+      return '抽屉';
+    case 'wardrobe':
+      return target.label.includes('走出') ? '走出' : '躲藏';
+    case 'crate':
+      return '撬箱';
+    case 'breaker':
+      return '配电';
+    case 'exit':
+      if (target.label.includes('逃生') || target.label.includes('推开')) {
+        return '逃生';
+      }
+      return '解锁';
+  }
+}
 
 function formatDuration(seconds: number): string {
   const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
@@ -113,6 +175,20 @@ export class HUDManager {
   private readonly sensitivitySlider: HTMLInputElement;
   private readonly sensitivityValue: HTMLSpanElement;
   private readonly muteButton: HTMLButtonElement;
+  private readonly touchToggleButton: HTMLButtonElement;
+
+  // Touch controls layer
+  private readonly touchLayer: HTMLDivElement;
+  private readonly touchLookZone: HTMLDivElement;
+  private readonly touchJoystick: HTMLDivElement;
+  private readonly touchJoystickKnob: HTMLDivElement;
+  private readonly btnTouchPause: HTMLButtonElement;
+  private readonly btnTouchInteract: HTMLButtonElement;
+  private readonly touchInteractLabel: HTMLSpanElement;
+  private readonly btnTouchSprint: HTMLButtonElement;
+  private readonly btnTouchCrouch: HTMLButtonElement;
+  private readonly btnTouchFlashlight: HTMLButtonElement;
+  private readonly btnTouchDrop: HTMLButtonElement;
 
   // Death & Win stat values
   private readonly deathTimeVal: HTMLElement;
@@ -128,6 +204,18 @@ export class HUDManager {
   private jumpScareTimer: number | null = null;
   private manualJumpScareActive = false;
   private sliderDragging = false;
+  private touchMode = false;
+  private currentSensitivity = 1.0;
+  private joyPointerId: number | null = null;
+  private lookPointerId: number | null = null;
+  private lookLastX = 0;
+  private lookLastY = 0;
+  private touchSprintActive = false;
+  private lastIsHiding = false;
+  private lastIsWardrobeHiding = false;
+  private lastIsCrouching = false;
+  private lastPointerLocked = false;
+  private readonly touchClickTimers = new Set<number>();
 
   constructor(container: HTMLElement, callbacks: UICallbacks) {
     this.container = container;
@@ -198,6 +286,21 @@ export class HUDManager {
     this.sensitivitySlider = this.mustQuery<HTMLInputElement>('#slider-sensitivity');
     this.sensitivityValue = this.mustQuery<HTMLSpanElement>('[data-hm="sensitivity-value"]');
     this.muteButton = this.mustQuery<HTMLButtonElement>('#btn-mute');
+    this.touchToggleButton = this.mustQuery<HTMLButtonElement>('#btn-touch-toggle');
+
+    this.touchLayer = this.mustQuery<HTMLDivElement>('#touch-controls-layer');
+    this.touchLookZone = this.mustQuery<HTMLDivElement>('#touch-look-zone');
+    this.touchJoystick = this.mustQuery<HTMLDivElement>('#touch-joystick');
+    this.touchJoystickKnob = this.mustQuery<HTMLDivElement>('#touch-joystick-knob');
+    this.btnTouchPause = this.mustQuery<HTMLButtonElement>('#btn-touch-pause');
+    this.btnTouchInteract = this.mustQuery<HTMLButtonElement>('#btn-touch-interact');
+    this.touchInteractLabel = this.mustQuery<HTMLSpanElement>(
+      '[data-hm="touch-interact-label"]',
+    );
+    this.btnTouchSprint = this.mustQuery<HTMLButtonElement>('#btn-touch-sprint');
+    this.btnTouchCrouch = this.mustQuery<HTMLButtonElement>('#btn-touch-crouch');
+    this.btnTouchFlashlight = this.mustQuery<HTMLButtonElement>('#btn-touch-flashlight');
+    this.btnTouchDrop = this.mustQuery<HTMLButtonElement>('#btn-touch-drop');
 
     this.deathTimeVal = this.mustQuery<HTMLElement>('[data-hm="death-time"]');
     this.deathLocksVal = this.mustQuery<HTMLElement>('[data-hm="death-locks"]');
@@ -208,9 +311,34 @@ export class HUDManager {
 
     this.bindEvents();
     this.applyPhaseVisibility('menu');
+    this.setTouchMode(detectInitialTouchMode());
+  }
+
+  public setTouchMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    this.touchMode = next;
+    this.root.classList.toggle('is-touch-mode', next);
+    this.syncTouchToggleButton();
+    this.syncTouchLayerVisibility();
+    this.pointerPill.classList.toggle(
+      'is-visible',
+      this.currentPhase === 'playing' && !this.lastPointerLocked && !this.touchMode,
+    );
+    if (!next) {
+      this.resetTouchInputs();
+    }
+  }
+
+  public isTouchMode(): boolean {
+    return this.touchMode;
   }
 
   public update(state: HUDStateSnapshot): void {
+    this.currentSensitivity = clamp(state.sensitivity, 0.3, 2.5);
+    this.lastPointerLocked = state.pointerLocked;
+    this.lastIsHiding = state.isHiding;
+    this.lastIsCrouching = state.isCrouching;
+
     const prevPhase = this.currentPhase;
     if (prevPhase !== state.phase) {
       this.applyPhaseVisibility(state.phase);
@@ -230,8 +358,18 @@ export class HUDManager {
     const isPlaying = state.phase === 'playing';
     const showWardrobe = isPlaying && state.isHiding && state.hidingType === 'wardrobe';
     const showUnderHide = isPlaying && state.isHiding && state.hidingType === 'under_furniture';
+    this.lastIsWardrobeHiding = showWardrobe;
     this.wardrobeOverlay.classList.toggle('is-active', showWardrobe);
     this.underHideOverlay.classList.toggle('is-active', showUnderHide);
+
+    if (showWardrobe) {
+      this.resetJoystick();
+    }
+    this.touchJoystick.classList.toggle('is-disabled', showWardrobe);
+
+    if ((!isPlaying || state.isHiding || state.isCrouching) && this.touchSprintActive) {
+      this.setTouchSprint(false);
+    }
 
     if (isPlaying) {
       const floorGap =
@@ -301,8 +439,11 @@ export class HUDManager {
         this.lockMainNote.textContent = mainNote;
       }
 
-      // Pointer-Lock reminder pill
-      this.pointerPill.classList.toggle('is-visible', isPlaying && !state.pointerLocked);
+      // Pointer-Lock reminder pill (hidden whenever touchMode is enabled)
+      this.pointerPill.classList.toggle(
+        'is-visible',
+        isPlaying && !state.pointerLocked && !this.touchMode,
+      );
 
       // Center crosshair & interact prompt
       const target = isPlaying ? state.target : null;
@@ -323,6 +464,24 @@ export class HUDManager {
       } else {
         this.interactPrompt.classList.remove('is-visible', 'is-blocked');
       }
+
+      // Touch Action Cluster dynamic labels & state highlights
+      const touchInteractText = getTouchInteractLabel(target);
+      if (this.touchInteractLabel.textContent !== touchInteractText) {
+        this.touchInteractLabel.textContent = touchInteractText;
+      }
+      this.btnTouchInteract.classList.toggle('is-ready', Boolean(target?.canAct));
+      this.btnTouchInteract.classList.toggle('is-blocked', Boolean(target && !target.canAct));
+
+      this.btnTouchCrouch.classList.toggle('is-active', state.isCrouching);
+      this.btnTouchCrouch.setAttribute('aria-pressed', String(state.isCrouching));
+
+      this.btnTouchFlashlight.classList.toggle('is-active', state.flashlightOn);
+      this.btnTouchFlashlight.setAttribute('aria-pressed', String(state.flashlightOn));
+
+      const hasSelectedItem = state.inventory.selectedItem !== null;
+      this.btnTouchDrop.classList.toggle('is-ready', hasSelectedItem);
+      this.btnTouchDrop.classList.toggle('is-empty', !hasSelectedItem);
 
       // Vitals: Stamina
       const staminaPct =
@@ -426,6 +585,8 @@ export class HUDManager {
       }
       this.muteButton.classList.toggle('is-muted', state.muted);
       this.muteButton.setAttribute('aria-pressed', String(state.muted));
+
+      this.syncTouchToggleButton();
     }
 
     // Update Death Screen stats
@@ -477,6 +638,7 @@ export class HUDManager {
   }
 
   public dispose(): void {
+    this.resetTouchInputs();
     this.abortController.abort();
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
@@ -486,6 +648,10 @@ export class HUDManager {
       window.clearTimeout(this.jumpScareTimer);
       this.jumpScareTimer = null;
     }
+    for (const timerId of this.touchClickTimers) {
+      window.clearTimeout(timerId);
+    }
+    this.touchClickTimers.clear();
     this.container.replaceChildren();
   }
 
@@ -531,6 +697,159 @@ export class HUDManager {
     if (phase !== 'dying' && !this.manualJumpScareActive) {
       this.jumpScareOverlay.classList.remove('is-active');
     }
+
+    this.syncTouchLayerVisibility();
+  }
+
+  private syncTouchToggleButton(): void {
+    const label = this.touchMode ? '触控按键: 开启' : '触控按键: 关闭';
+    if (this.touchToggleButton.textContent !== label) {
+      this.touchToggleButton.textContent = label;
+    }
+    this.touchToggleButton.classList.toggle('is-active', this.touchMode);
+    this.touchToggleButton.setAttribute('aria-pressed', String(this.touchMode));
+  }
+
+  private syncTouchLayerVisibility(): void {
+    const show = this.touchMode && this.currentPhase === 'playing';
+    this.touchLayer.classList.toggle('is-visible', show);
+    if (!show) {
+      this.resetTouchInputs();
+    }
+  }
+
+  private setTouchSprint(active: boolean): void {
+    const changed = this.touchSprintActive !== active;
+    this.touchSprintActive = active;
+    this.btnTouchSprint.classList.toggle('is-active', active);
+    this.btnTouchSprint.setAttribute('aria-pressed', String(active));
+    if (changed) {
+      this.callbacks.onTouchSprint?.(active);
+    }
+  }
+
+  private resetJoystick(): void {
+    const wasActive =
+      this.joyPointerId !== null || this.touchJoystick.classList.contains('is-active');
+    if (this.joyPointerId !== null) {
+      try {
+        if (this.touchJoystick.hasPointerCapture(this.joyPointerId)) {
+          this.touchJoystick.releasePointerCapture(this.joyPointerId);
+        }
+      } catch {
+        // Ignore capture release errors on synthetic or disconnected pointers
+      }
+    }
+    this.joyPointerId = null;
+    this.touchJoystick.classList.remove('is-active');
+    this.touchJoystickKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+    if (wasActive) {
+      this.callbacks.onTouchMove?.(0, 0);
+    }
+  }
+
+  private resetLook(): void {
+    if (this.lookPointerId !== null) {
+      try {
+        if (this.touchLookZone.hasPointerCapture(this.lookPointerId)) {
+          this.touchLookZone.releasePointerCapture(this.lookPointerId);
+        }
+      } catch {
+        // Ignore capture release errors on synthetic or disconnected pointers
+      }
+    }
+    this.lookPointerId = null;
+  }
+
+  private resetTouchInputs(): void {
+    this.resetJoystick();
+    this.resetLook();
+    this.setTouchSprint(false);
+  }
+
+  private updateJoystickFromClientPoint(clientX: number, clientY: number): void {
+    const rect = this.touchJoystick.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const maxRadius =
+      rect.width > 0 ? Math.max(24, Math.min(46, rect.width * 0.36)) : 46;
+
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius && dist > 1e-4) {
+      const scale = maxRadius / dist;
+      dx *= scale;
+      dy *= scale;
+    }
+
+    this.touchJoystickKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
+
+    let nx = dx / maxRadius;
+    let ny = dy / maxRadius;
+    const mag = Math.hypot(nx, ny);
+    const deadzone = 0.12;
+
+    if (mag < deadzone) {
+      nx = 0;
+      ny = 0;
+    } else {
+      const rescaled = clamp((mag - deadzone) / (1 - deadzone), 0, 1);
+      nx = (nx / mag) * rescaled;
+      ny = (ny / mag) * rescaled;
+    }
+
+    // Screen down (+dy) maps to backward (-y); screen up (-dy) maps to forward (+y)
+    this.callbacks.onTouchMove?.(nx, -ny);
+  }
+
+  private bindTouchAction(element: HTMLElement, handler: () => void): void {
+    const { signal } = this.abortController;
+    let ignoreNextClick = false;
+    let resetTimer: number | null = null;
+
+    element.addEventListener(
+      'pointerdown',
+      (ev) => {
+        ev.stopPropagation();
+        ignoreNextClick = true;
+        if (resetTimer !== null) {
+          window.clearTimeout(resetTimer);
+          this.touchClickTimers.delete(resetTimer);
+        }
+        resetTimer = window.setTimeout(() => {
+          ignoreNextClick = false;
+          if (resetTimer !== null) {
+            this.touchClickTimers.delete(resetTimer);
+            resetTimer = null;
+          }
+        }, 420);
+        this.touchClickTimers.add(resetTimer);
+        handler();
+      },
+      { signal },
+    );
+
+    element.addEventListener(
+      'click',
+      (ev) => {
+        ev.stopPropagation();
+        if (element instanceof HTMLButtonElement) {
+          element.blur();
+        }
+        if (ignoreNextClick) {
+          ignoreNextClick = false;
+          if (resetTimer !== null) {
+            window.clearTimeout(resetTimer);
+            this.touchClickTimers.delete(resetTimer);
+            resetTimer = null;
+          }
+          return;
+        }
+        handler();
+      },
+      { signal },
+    );
   }
 
   private bindEvents(): void {
@@ -583,6 +902,15 @@ export class HUDManager {
       { signal },
     );
 
+    this.touchToggleButton.addEventListener(
+      'click',
+      () => {
+        this.touchToggleButton.blur();
+        this.setTouchMode(!this.touchMode);
+      },
+      { signal },
+    );
+
     this.sensitivitySlider.addEventListener(
       'pointerdown',
       () => {
@@ -604,6 +932,7 @@ export class HUDManager {
       () => {
         const raw = Number.parseFloat(this.sensitivitySlider.value);
         const value = clamp(Number.isFinite(raw) ? raw : 1.0, 0.3, 2.5);
+        this.currentSensitivity = value;
         this.sensitivityValue.textContent = `${value.toFixed(2)}×`;
         this.callbacks.onSensitivityChange(value);
       },
@@ -613,16 +942,179 @@ export class HUDManager {
     for (let i = 0; i < 3; i++) {
       const slotIndex = i as 0 | 1 | 2;
       const btn = this.slots[slotIndex].button;
-      btn.addEventListener(
-        'click',
-        (ev) => {
-          ev.stopPropagation();
-          btn.blur();
-          this.callbacks.onSelectSlot(slotIndex);
-        },
-        { signal },
-      );
+      this.bindTouchAction(btn, () => {
+        this.callbacks.onSelectSlot(slotIndex);
+      });
     }
+
+    // Center interact prompt tap support in touch mode
+    this.bindTouchAction(this.interactPrompt, () => {
+      if (
+        this.touchMode &&
+        this.currentPhase === 'playing' &&
+        this.interactPrompt.classList.contains('is-visible')
+      ) {
+        this.callbacks.onTouchInteract?.();
+      }
+    });
+
+    // Touch action cluster & pause button
+    this.bindTouchAction(this.btnTouchPause, () => {
+      if (this.currentPhase === 'playing') {
+        this.resetTouchInputs();
+        this.callbacks.onPauseGame?.();
+      }
+    });
+
+    this.bindTouchAction(this.btnTouchInteract, () => {
+      if (this.currentPhase === 'playing') {
+        this.callbacks.onTouchInteract?.();
+      }
+    });
+
+    this.bindTouchAction(this.btnTouchSprint, () => {
+      if (this.currentPhase !== 'playing') return;
+      if (this.lastIsHiding || this.lastIsCrouching) {
+        this.setTouchSprint(false);
+        return;
+      }
+      this.setTouchSprint(!this.touchSprintActive);
+    });
+
+    this.bindTouchAction(this.btnTouchCrouch, () => {
+      if (this.currentPhase === 'playing') {
+        this.callbacks.onTouchCrouch?.();
+      }
+    });
+
+    this.bindTouchAction(this.btnTouchFlashlight, () => {
+      if (this.currentPhase === 'playing') {
+        this.callbacks.onTouchFlashlight?.();
+      }
+    });
+
+    this.bindTouchAction(this.btnTouchDrop, () => {
+      if (this.currentPhase === 'playing') {
+        this.callbacks.onTouchDrop?.();
+      }
+    });
+
+    // Independent Left-Bottom Virtual Joystick multi-touch pointer handling
+    this.touchJoystick.addEventListener(
+      'pointerdown',
+      (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        if (this.currentPhase !== 'playing' || !this.touchMode || this.lastIsWardrobeHiding) {
+          return;
+        }
+        if (this.joyPointerId !== null) return;
+
+        this.joyPointerId = ev.pointerId;
+        this.touchJoystick.classList.add('is-active');
+        try {
+          this.touchJoystick.setPointerCapture(ev.pointerId);
+        } catch {
+          // Ignore pointer capture rejection
+        }
+        this.updateJoystickFromClientPoint(ev.clientX, ev.clientY);
+      },
+      { signal },
+    );
+
+    this.touchJoystick.addEventListener(
+      'pointermove',
+      (ev) => {
+        if (ev.pointerId !== this.joyPointerId) return;
+        ev.stopPropagation();
+        if (this.currentPhase !== 'playing' || !this.touchMode || this.lastIsWardrobeHiding) {
+          this.resetJoystick();
+          return;
+        }
+        this.updateJoystickFromClientPoint(ev.clientX, ev.clientY);
+      },
+      { signal },
+    );
+
+    const onJoystickRelease = (ev: PointerEvent): void => {
+      if (ev.pointerId !== this.joyPointerId) return;
+      ev.stopPropagation();
+      this.resetJoystick();
+    };
+    this.touchJoystick.addEventListener('pointerup', onJoystickRelease, { signal });
+    this.touchJoystick.addEventListener('pointercancel', onJoystickRelease, { signal });
+    this.touchJoystick.addEventListener('lostpointercapture', onJoystickRelease, { signal });
+
+    // Independent Right-Side Touch Look surface multi-touch pointer handling
+    this.touchLookZone.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (this.currentPhase !== 'playing' || !this.touchMode) return;
+        if (this.lookPointerId !== null) return;
+        ev.preventDefault();
+
+        this.lookPointerId = ev.pointerId;
+        this.lookLastX = ev.clientX;
+        this.lookLastY = ev.clientY;
+        try {
+          this.touchLookZone.setPointerCapture(ev.pointerId);
+        } catch {
+          // Ignore pointer capture rejection
+        }
+      },
+      { signal },
+    );
+
+    this.touchLookZone.addEventListener(
+      'pointermove',
+      (ev) => {
+        if (ev.pointerId !== this.lookPointerId) return;
+        if (this.currentPhase !== 'playing' || !this.touchMode) {
+          this.resetLook();
+          return;
+        }
+
+        const dx = clamp(ev.clientX - this.lookLastX, -80, 80);
+        const dy = clamp(ev.clientY - this.lookLastY, -80, 80);
+        this.lookLastX = ev.clientX;
+        this.lookLastY = ev.clientY;
+
+        if (dx !== 0 || dy !== 0) {
+          this.callbacks.onTouchLook?.(
+            -dx * 0.0052 * this.currentSensitivity,
+            -dy * 0.0046 * this.currentSensitivity,
+          );
+        }
+      },
+      { signal },
+    );
+
+    const onLookRelease = (ev: PointerEvent): void => {
+      if (ev.pointerId !== this.lookPointerId) return;
+      this.resetLook();
+    };
+    this.touchLookZone.addEventListener('pointerup', onLookRelease, { signal });
+    this.touchLookZone.addEventListener('pointercancel', onLookRelease, { signal });
+    this.touchLookZone.addEventListener('lostpointercapture', onLookRelease, { signal });
+
+    // Clear stuck touch inputs if window loses focus or tab goes background
+    window.addEventListener(
+      'blur',
+      () => {
+        this.resetTouchInputs();
+      },
+      { signal },
+    );
+
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) {
+          this.resetTouchInputs();
+        }
+      },
+      { signal },
+    );
   }
 
   private mustQuery<T extends Element>(selector: string): T {
@@ -669,6 +1161,70 @@ export class HUDManager {
 
       <!-- In-Game HUD -->
       <section class="hm-hud" aria-label="游戏状态栏">
+        <!-- Mobile Multi-Touch Controls Layer -->
+        <div id="touch-controls-layer" class="hm-touch-layer" aria-label="触控操作区">
+          <div id="touch-look-zone" class="hm-touch-look-zone" aria-hidden="true"></div>
+
+          <button id="btn-touch-pause" type="button" class="hm-touch-pause" aria-label="暂停游戏">
+            <span class="hm-touch-pause-icon" aria-hidden="true">⏸</span>
+            <span>暂停</span>
+          </button>
+
+          <div id="touch-joystick" class="hm-touch-joystick" role="application" aria-label="移动摇杆">
+            <span class="hm-joy-tick hm-joy-tick-n" aria-hidden="true"></span>
+            <span class="hm-joy-tick hm-joy-tick-s" aria-hidden="true"></span>
+            <span class="hm-joy-tick hm-joy-tick-w" aria-hidden="true"></span>
+            <span class="hm-joy-tick hm-joy-tick-e" aria-hidden="true"></span>
+            <div id="touch-joystick-knob" class="hm-touch-joystick-knob" aria-hidden="true"></div>
+          </div>
+
+          <div class="hm-touch-actions" role="group" aria-label="动作按键">
+            <button id="btn-touch-interact" type="button" class="hm-touch-btn hm-touch-interact">
+              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.interact}</span>
+              <span class="hm-touch-btn-label" data-hm="touch-interact-label">交互</span>
+            </button>
+
+            <button
+              id="btn-touch-sprint"
+              type="button"
+              class="hm-touch-btn hm-touch-sprint"
+              aria-pressed="false"
+            >
+              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.sprint}</span>
+              <span class="hm-touch-btn-label">奔跑</span>
+            </button>
+
+            <button
+              id="btn-touch-crouch"
+              type="button"
+              class="hm-touch-btn hm-touch-crouch"
+              aria-pressed="false"
+            >
+              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.crouch}</span>
+              <span class="hm-touch-btn-label">蹲伏</span>
+            </button>
+
+            <button
+              id="btn-touch-flashlight"
+              type="button"
+              class="hm-touch-btn hm-touch-flashlight is-active"
+              aria-pressed="true"
+            >
+              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.flashlight}</span>
+              <span class="hm-touch-btn-label">手电</span>
+            </button>
+
+            <button
+              id="btn-touch-drop"
+              type="button"
+              class="hm-touch-btn hm-touch-drop is-empty"
+            >
+              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.drop}</span>
+              <span class="hm-touch-btn-label">丢弃</span>
+            </button>
+          </div>
+        </div>
+
         <div class="hm-status-panel">
           <div class="hm-location-row">
             <span class="hm-floor-badge" data-hm="floor-badge">1F</span>
@@ -765,7 +1321,10 @@ export class HUDManager {
           <h1 class="hm-title">空宅逃生</h1>
           <div class="hm-subtitle">HOLLOW MANOR</div>
           <p class="hm-intro">
-            楼上的木地板正在吱呀作响——在提刀的追猎者循声而来之前，破解一楼大门的三重封锁并逃出生天。
+            楼上木地板正吱呀作响——在提刀追猎者循声而来之前，破解一楼大门的三重封锁，逃出生天。
+          </p>
+          <p class="hm-device-note">
+            支持键鼠与移动端触控：左手摇杆移动，右手划屏转向，轻点按键潜行与交互。
           </p>
 
           <div class="hm-briefing-grid">
@@ -806,7 +1365,7 @@ export class HUDManager {
 
           <div class="hm-setting-group">
             <div class="hm-setting-row">
-              <label for="slider-sensitivity">鼠标灵敏度</label>
+              <label for="slider-sensitivity">视角灵敏度</label>
               <span class="hm-setting-val" data-hm="sensitivity-value">1.00×</span>
             </div>
             <input
@@ -820,9 +1379,12 @@ export class HUDManager {
             />
           </div>
 
-          <div class="hm-setting-group">
+          <div class="hm-setting-group hm-setting-toggles">
             <button id="btn-mute" type="button" class="hm-btn hm-btn-ghost" aria-pressed="false">
               音效：已开启（点击静音）
+            </button>
+            <button id="btn-touch-toggle" type="button" class="hm-btn hm-btn-ghost" aria-pressed="false">
+              触控按键: 关闭
             </button>
           </div>
 

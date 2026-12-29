@@ -92,8 +92,8 @@ function createFuseMesh(): THREE.Group {
   // Translucent ceramic/glass cartridge tube
   const glassMat = new THREE.MeshStandardMaterial({
     color: 0xfff0d4,
-    emissive: 0x402a0c,
-    emissiveIntensity: 0.22,
+    emissive: 0x5c3e14,
+    emissiveIntensity: 0.38,
     roughness: 0.18,
     metalness: 0.1,
     transparent: true,
@@ -106,8 +106,8 @@ function createFuseMesh(): THREE.Group {
   // Glowing amber filament core inside glass
   const filamentMat = new THREE.MeshStandardMaterial({
     color: 0xffb838,
-    emissive: 0xff8c1a,
-    emissiveIntensity: 0.85,
+    emissive: 0xff9422,
+    emissiveIntensity: 0.95,
     roughness: 0.25,
     metalness: 0.2,
   });
@@ -129,8 +129,8 @@ function createFuseMesh(): THREE.Group {
   // Heavy machined brass end caps + contact blades
   const brassMat = new THREE.MeshStandardMaterial({
     color: ITEM_METADATA.fuse.color,
-    emissive: 0x3b2608,
-    emissiveIntensity: 0.22,
+    emissive: 0x5a3b0e,
+    emissiveIntensity: 0.38,
     metalness: 0.86,
     roughness: 0.24,
   });
@@ -162,29 +162,29 @@ function createBoltCuttersMesh(): THREE.Group {
 
   const rubberMat = new THREE.MeshStandardMaterial({
     color: ITEM_METADATA.bolt_cutters.color,
-    emissive: 0x3c0c08,
-    emissiveIntensity: 0.26,
+    emissive: 0x5c140e,
+    emissiveIntensity: 0.38,
     roughness: 0.62,
     metalness: 0.1,
   });
   const tipRubberMat = new THREE.MeshStandardMaterial({
     color: 0x202226,
-    emissive: 0x0a0b0d,
-    emissiveIntensity: 0.1,
+    emissive: 0x1c2026,
+    emissiveIntensity: 0.38,
     roughness: 0.78,
     metalness: 0.08,
   });
   const steelMat = new THREE.MeshStandardMaterial({
     color: 0x454f5d,
-    emissive: 0x141a22,
-    emissiveIntensity: 0.2,
+    emissive: 0x263240,
+    emissiveIntensity: 0.38,
     metalness: 0.84,
     roughness: 0.32,
   });
   const bladeEdgeMat = new THREE.MeshStandardMaterial({
     color: 0xcbd5e1,
-    emissive: 0x222933,
-    emissiveIntensity: 0.22,
+    emissive: 0x3b4858,
+    emissiveIntensity: 0.38,
     metalness: 0.9,
     roughness: 0.2,
   });
@@ -264,22 +264,22 @@ function createCrowbarMesh(): THREE.Group {
 
   const steelMat = new THREE.MeshStandardMaterial({
     color: ITEM_METADATA.crowbar.color,
-    emissive: 0x182534,
-    emissiveIntensity: 0.25,
+    emissive: 0x26394e,
+    emissiveIntensity: 0.38,
     metalness: 0.8,
     roughness: 0.34,
   });
   const wornEdgeMat = new THREE.MeshStandardMaterial({
     color: 0x9ab0c4,
-    emissive: 0x1e2c3a,
-    emissiveIntensity: 0.24,
+    emissive: 0x344a60,
+    emissiveIntensity: 0.38,
     metalness: 0.88,
     roughness: 0.24,
   });
   const stripeMat = new THREE.MeshStandardMaterial({
     color: 0x99342a,
-    emissive: 0x2c0d0a,
-    emissiveIntensity: 0.24,
+    emissive: 0x4c1610,
+    emissiveIntensity: 0.38,
     metalness: 0.35,
     roughness: 0.55,
   });
@@ -343,15 +343,15 @@ function createExitKeyMesh(): THREE.Group {
 
   const goldMat = new THREE.MeshStandardMaterial({
     color: ITEM_METADATA.exit_key.color,
-    emissive: 0x6b4f12,
+    emissive: 0x7c5c16,
     emissiveIntensity: 0.42,
     metalness: 0.88,
     roughness: 0.22,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: 0xf6de8d,
-    emissive: 0x7d5d18,
-    emissiveIntensity: 0.48,
+    emissive: 0x926e1d,
+    emissiveIntensity: 0.46,
     metalness: 0.92,
     roughness: 0.18,
   });
@@ -736,12 +736,23 @@ export class InventorySystem {
 
       const isTargeted = this.highlightedUid === instance.uid;
       const glint = 0.5 + 0.5 * Math.sin(this.elapsed * 2.6 + pulsePhase);
-      const intensityBoost = isTargeted ? 0.42 + 0.1 * glint : 0.14 * glint;
-      const tintLerp = isTargeted ? 0.35 : 0.08 * glint;
+      const idleShimmer = 0.38 + 0.24 * glint;
+      const targetedIntensity = 0.88 + 0.18 * glint;
+      const tintLerp = isTargeted ? 0.42 + 0.08 * glint : 0.12 + 0.12 * glint;
 
       for (const track of emissiveTracks) {
         track.material.emissive.copy(track.baseColor).lerp(HIGHLIGHT_TINT, tintLerp);
-        track.material.emissiveIntensity = track.baseIntensity + intensityBoost;
+        if (isTargeted) {
+          track.material.emissiveIntensity = Math.max(
+            track.baseIntensity + 0.38,
+            targetedIntensity,
+          );
+        } else {
+          track.material.emissiveIntensity =
+            track.baseIntensity > 0.62
+              ? track.baseIntensity + 0.18 * glint
+              : Math.max(track.baseIntensity, idleShimmer);
+        }
       }
     }
   }

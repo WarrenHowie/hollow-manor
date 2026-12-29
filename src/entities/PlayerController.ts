@@ -42,8 +42,9 @@ export interface PlayerControllerOptions {
 
 const BASE_FOV = 70;
 const BASE_MOUSE_SENSITIVITY = 0.0022;
-const KEY_LOOK_YAW_SPEED = 1.9;
-const KEY_LOOK_PITCH_SPEED = 1.4;
+const DRAG_LOOK_SENSITIVITY_MULT = 1.3;
+const KEY_LOOK_YAW_SPEED = 2.85;
+const KEY_LOOK_PITCH_SPEED = 1.95;
 const MAX_PITCH = Math.PI * 0.46;
 const WARDROBE_PEEK_YAW = 0.62;
 const WARDROBE_PEEK_PITCH = 0.35;
@@ -84,6 +85,13 @@ export class PlayerController {
   private isActive = false;
   private pointerLocked = false;
 
+  private virtualMoveX = 0;
+  private virtualMoveY = 0;
+  private virtualSprint = false;
+  private mouseDragLooking = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
+
   private wardrobeSpot: HideSpot | null = null;
   private wardrobeCenterYaw = 0;
   private wardrobeEyePos: Vec3Like | null = null;
@@ -111,6 +119,8 @@ export class PlayerController {
 
   private readonly handleKeyDown: (e: KeyboardEvent) => void;
   private readonly handleKeyUp: (e: KeyboardEvent) => void;
+  private readonly handleMouseDown: (e: MouseEvent) => void;
+  private readonly handleMouseUp: (e: MouseEvent) => void;
   private readonly handleMouseMove: (e: MouseEvent) => void;
   private readonly handlePointerLockChange: () => void;
   private readonly handleWindowBlur: () => void;
@@ -130,25 +140,25 @@ export class PlayerController {
       options.camera ?? new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.08, 65);
     this.camera.rotation.order = 'YXZ';
 
-    // Primary flashlight: ONLY shadow-casting light in the game
+    // Primary flashlight: ONLY shadow-casting light in the game (calibrated for Three.js r172 physical units)
     this.flashlight = new THREE.SpotLight(
-      0xfff2da,
-      4.2,
-      24,
-      Math.PI / 5.4,
-      0.55,
-      1.6,
+      0xfff5e4,
+      54,
+      34,
+      Math.PI / 3.7,
+      0.65,
+      1.15,
     );
     this.flashlight.castShadow = true;
     this.flashlight.shadow.mapSize.set(1024, 1024);
     this.flashlight.shadow.bias = -0.0005;
-    this.flashlight.shadow.camera.near = 0.2;
-    this.flashlight.shadow.camera.far = 26;
+    this.flashlight.shadow.camera.near = 0.25;
+    this.flashlight.shadow.camera.far = 34;
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlight.target);
 
-    // Subtle non-shadow near-range fill light for dark-adapted close vision
-    this.nearFillLight = new THREE.PointLight(0x8899bc, 0.24, 4.4, 1.8);
+    // Non-shadow bounce/spill light: warm indoor wall bounce when ON, subtle cool night-vision fill when OFF
+    this.nearFillLight = new THREE.PointLight(0xe2d0b4, 6.5, 12.5, 1.35);
     this.nearFillLight.castShadow = false;
     this.scene.add(this.nearFillLight);
 
@@ -168,8 +178,8 @@ export class PlayerController {
 
       if (!this.isActive || this.deathCameraActive || e.repeat) return;
 
-      if (e.code === 'KeyC' && !this.wardrobeSpot) {
-        this.crouchToggled = !this.crouchToggled;
+      if (e.code === 'KeyC') {
+        this.toggleCrouch();
       } else if (e.code === 'KeyF') {
         this.toggleFlashlight();
       }
@@ -179,21 +189,63 @@ export class PlayerController {
       this.keysDown.delete(e.code);
     };
 
+    this.handleMouseDown = (e: MouseEvent) => {
+      if (!this.isActive || this.deathCameraActive || this.pointerLocked) return;
+      if (e.button !== 0) return;
+      this.mouseDragLooking = true;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+    };
+
+    this.handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) {
+        this.mouseDragLooking = false;
+      }
+    };
+
     this.handleMouseMove = (e: MouseEvent) => {
       if (!this.isActive || this.deathCameraActive) return;
-      if (document.pointerLockElement !== this.domElement) return;
 
-      const moveX = clamp(e.movementX, -120, 120);
-      const moveY = clamp(e.movementY, -120, 120);
+      const isLocked =
+        typeof document !== 'undefined' &&
+        document.pointerLockElement === this.domElement;
+
+      if (isLocked) {
+        this.mouseDragLooking = false;
+        const moveX = clamp(e.movementX, -120, 120);
+        const moveY = clamp(e.movementY, -120, 120);
+
+        this.applyLookDelta(
+          -moveX * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+          -moveY * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+        );
+        return;
+      }
+
+      if (!this.mouseDragLooking) return;
+      if (e.isTrusted && (e.buttons & 1) === 0) {
+        this.mouseDragLooking = false;
+        return;
+      }
+
+      const rawDx = e.clientX - this.lastDragX;
+      const rawDy = e.clientY - this.lastDragY;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+
+      const hasClientDelta = rawDx !== 0 || rawDy !== 0;
+      const moveX = clamp(hasClientDelta ? rawDx : e.movementX, -120, 120);
+      const moveY = clamp(hasClientDelta ? rawDy : e.movementY, -120, 120);
 
       this.applyLookDelta(
-        -moveX * BASE_MOUSE_SENSITIVITY * this.sensitivity,
-        -moveY * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+        -moveX * BASE_MOUSE_SENSITIVITY * DRAG_LOOK_SENSITIVITY_MULT * this.sensitivity,
+        -moveY * BASE_MOUSE_SENSITIVITY * DRAG_LOOK_SENSITIVITY_MULT * this.sensitivity,
       );
     };
 
     this.handlePointerLockChange = () => {
       const locked = document.pointerLockElement === this.domElement;
+      this.mouseDragLooking = false;
       if (locked !== this.pointerLocked) {
         this.pointerLocked = locked;
         if (!locked) {
@@ -205,12 +257,20 @@ export class PlayerController {
 
     this.handleWindowBlur = () => {
       this.keysDown.clear();
+      this.mouseDragLooking = false;
+      this.virtualMoveX = 0;
+      this.virtualMoveY = 0;
+      this.virtualSprint = false;
     };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', this.handleKeyDown);
       window.addEventListener('keyup', this.handleKeyUp);
+      window.addEventListener('mouseup', this.handleMouseUp);
       window.addEventListener('blur', this.handleWindowBlur);
+    }
+    if (typeof this.domElement?.addEventListener === 'function') {
+      this.domElement.addEventListener('mousedown', this.handleMouseDown);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('mousemove', this.handleMouseMove);
@@ -240,6 +300,11 @@ export class PlayerController {
     this.isMoving = false;
     this.flashlightOn = true;
 
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
+    this.mouseDragLooking = false;
+
     this.wardrobeSpot = null;
     this.wardrobeEyePos = null;
     this.wardrobeBlend = 1;
@@ -267,10 +332,16 @@ export class PlayerController {
   public update(dt: number, world: WorldInstance, active: boolean): void {
     const safeDt = clamp(dt, 0, MAX_DELTA_TIME);
 
-    if (this.isActive && !active) {
-      this.keysDown.clear();
-      this.isMoving = false;
-      this.isSprinting = false;
+    if (!active) {
+      if (this.isActive) {
+        this.keysDown.clear();
+        this.isMoving = false;
+        this.isSprinting = false;
+      }
+      this.virtualMoveX = 0;
+      this.virtualMoveY = 0;
+      this.virtualSprint = false;
+      this.mouseDragLooking = false;
     }
     this.isActive = active;
 
@@ -332,20 +403,29 @@ export class PlayerController {
       }
     }
 
-    // Horizontal movement input relative to yaw
-    const inputForward =
+    // Horizontal movement input relative to yaw (keyboard WASD + virtual stick, clamped to magnitude <= 1)
+    const keyForward =
       (this.keysDown.has('KeyW') ? 1 : 0) - (this.keysDown.has('KeyS') ? 1 : 0);
-    const inputRight =
+    const keyRight =
       (this.keysDown.has('KeyD') ? 1 : 0) - (this.keysDown.has('KeyA') ? 1 : 0);
-    const inputLen = Math.hypot(inputForward, inputRight);
+    let inputForward = keyForward + this.virtualMoveY;
+    let inputRight = keyRight + this.virtualMoveX;
+    let inputLen = Math.hypot(inputForward, inputRight);
+    if (inputLen > 1) {
+      inputForward /= inputLen;
+      inputRight /= inputLen;
+      inputLen = 1;
+    }
     const hasMoveInput = inputLen > 0.01;
 
     // Sprint & stamina rules
-    const shiftHeld =
-      this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    const sprintHeld =
+      this.keysDown.has('ShiftLeft') ||
+      this.keysDown.has('ShiftRight') ||
+      this.virtualSprint;
     const canSprint =
       hasMoveInput &&
-      shiftHeld &&
+      sprintHeld &&
       !this.isCrouching &&
       !this.staminaExhausted &&
       this.stamina > 0;
@@ -378,14 +458,12 @@ export class PlayerController {
     let moveX = 0;
     let moveZ = 0;
     if (hasMoveInput) {
-      const normForward = inputForward / inputLen;
-      const normRight = inputRight / inputLen;
       const fwdX = -Math.sin(this.yaw);
       const fwdZ = -Math.cos(this.yaw);
       const rightX = Math.cos(this.yaw);
       const rightZ = -Math.sin(this.yaw);
-      moveX = (fwdX * normForward + rightX * normRight) * moveSpeed * safeDt;
-      moveZ = (fwdZ * normForward + rightZ * normRight) * moveSpeed * safeDt;
+      moveX = (fwdX * inputForward + rightX * inputRight) * moveSpeed * safeDt;
+      moveZ = (fwdZ * inputForward + rightZ * inputRight) * moveSpeed * safeDt;
     }
 
     const prevX = this.position.x;
@@ -646,6 +724,10 @@ export class PlayerController {
     this.isMoving = false;
     this.isSprinting = false;
     this.keysDown.clear();
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
+    this.mouseDragLooking = false;
 
     // Ensure flashlight stays lit during jump scare so the Stalker & cleaver are terrifyingly visible
     this.flashlightOn = true;
@@ -664,8 +746,54 @@ export class PlayerController {
   public setFlashlight(on: boolean): void {
     if (this.flashlightOn === on) return;
     this.flashlightOn = on;
+    this.tempForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    this.updateNearFillPosition();
     this.updateFlashlightIntensity(1.0);
     this.callbacks.onFlashlightToggle?.(this.flashlightOn);
+  }
+
+  public setVirtualMove(x: number, y: number): void {
+    const safeX = Number.isFinite(x) ? clamp(x, -1, 1) : 0;
+    const safeY = Number.isFinite(y) ? clamp(y, -1, 1) : 0;
+    const len = Math.hypot(safeX, safeY);
+    if (len > 1) {
+      this.virtualMoveX = safeX / len;
+      this.virtualMoveY = safeY / len;
+    } else {
+      this.virtualMoveX = safeX;
+      this.virtualMoveY = safeY;
+    }
+  }
+
+  public setVirtualSprint(active: boolean): void {
+    this.virtualSprint = Boolean(active);
+  }
+
+  public toggleCrouch(): void {
+    if (this.deathCameraActive || this.wardrobeSpot) return;
+    this.crouchToggled = !this.crouchToggled;
+  }
+
+  public applyLookDelta(deltaYaw: number, deltaPitch: number): void {
+    if (!this.isActive || this.deathCameraActive) return;
+    if (!Number.isFinite(deltaYaw) || !Number.isFinite(deltaPitch)) return;
+
+    if (this.wardrobeSpot) {
+      const nextRelYaw = clamp(
+        normalizeAngle(this.yaw + deltaYaw - this.wardrobeCenterYaw),
+        -WARDROBE_PEEK_YAW,
+        WARDROBE_PEEK_YAW,
+      );
+      this.yaw = normalizeAngle(this.wardrobeCenterYaw + nextRelYaw);
+      this.pitch = clamp(
+        this.pitch + deltaPitch,
+        -WARDROBE_PEEK_PITCH,
+        WARDROBE_PEEK_PITCH,
+      );
+    } else {
+      this.yaw = normalizeAngle(this.yaw + deltaYaw);
+      this.pitch = clamp(this.pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
+    }
   }
 
   public setSensitivity(sensitivity: number): void {
@@ -778,7 +906,11 @@ export class PlayerController {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleKeyDown);
       window.removeEventListener('keyup', this.handleKeyUp);
+      window.removeEventListener('mouseup', this.handleMouseUp);
       window.removeEventListener('blur', this.handleWindowBlur);
+    }
+    if (typeof this.domElement?.removeEventListener === 'function') {
+      this.domElement.removeEventListener('mousedown', this.handleMouseDown);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('mousemove', this.handleMouseMove);
@@ -794,25 +926,10 @@ export class PlayerController {
     this.flashlight.dispose();
     this.nearFillLight.dispose();
     this.keysDown.clear();
-  }
-
-  private applyLookDelta(deltaYaw: number, deltaPitch: number): void {
-    if (this.wardrobeSpot) {
-      const nextRelYaw = clamp(
-        normalizeAngle(this.yaw + deltaYaw - this.wardrobeCenterYaw),
-        -WARDROBE_PEEK_YAW,
-        WARDROBE_PEEK_YAW,
-      );
-      this.yaw = normalizeAngle(this.wardrobeCenterYaw + nextRelYaw);
-      this.pitch = clamp(
-        this.pitch + deltaPitch,
-        -WARDROBE_PEEK_PITCH,
-        WARDROBE_PEEK_PITCH,
-      );
-    } else {
-      this.yaw = normalizeAngle(this.yaw + deltaYaw);
-      this.pitch = clamp(this.pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
-    }
+    this.mouseDragLooking = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
   }
 
   private regenerateStamina(dt: number): void {
@@ -969,21 +1086,35 @@ export class PlayerController {
     this.flashlight.target.position.copy(this.tempTargetPos);
     this.flashlight.target.updateMatrixWorld();
 
-    this.nearFillLight.position.copy(this.camera.position);
+    this.updateNearFillPosition();
     this.updateFlashlightIntensity(intensityMultiplier);
+  }
+
+  private updateNearFillPosition(): void {
+    if (this.flashlightOn) {
+      this.nearFillLight.position
+        .copy(this.camera.position)
+        .addScaledVector(this.tempForward, 0.45);
+    } else {
+      this.nearFillLight.position.copy(this.camera.position);
+    }
   }
 
   private updateFlashlightIntensity(multiplier: number): void {
     if (this.flashlightOn) {
       this.flashlight.visible = true;
-      this.flashlight.intensity = 4.2 * multiplier;
-      this.nearFillLight.intensity = 0.24;
-      this.nearFillLight.distance = 4.2;
+      this.flashlight.intensity = 42 * multiplier;
+      this.nearFillLight.color.setHex(0xe2d0b4);
+      this.nearFillLight.intensity = 5.2 * multiplier;
+      this.nearFillLight.distance = 12.5;
+      this.nearFillLight.decay = 1.35;
     } else {
       this.flashlight.visible = false;
       this.flashlight.intensity = 0;
-      this.nearFillLight.intensity = 0.45;
-      this.nearFillLight.distance = 4.8;
+      this.nearFillLight.color.setHex(0x647ca8);
+      this.nearFillLight.intensity = 2.6;
+      this.nearFillLight.distance = 9.5;
+      this.nearFillLight.decay = 1.45;
     }
   }
 }

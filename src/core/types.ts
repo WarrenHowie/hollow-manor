@@ -321,4 +321,12 @@ export interface UICallbacks {
   onSensitivityChange: (value: number) => void;
   onToggleMute: () => void;
   onSelectSlot: (index: 0 | 1 | 2) => void;
+  onPauseGame?: () => void;
+  onTouchMove?: (x: number, y: number) => void;
+  onTouchLook?: (deltaYaw: number, deltaPitch: number) => void;
+  onTouchInteract?: () => void;
+  onTouchSprint?: (active: boolean) => void;
+  onTouchCrouch?: () => void;
+  onTouchFlashlight?: () => void;
+  onTouchDrop?: () => void;
 }

@@ -959,7 +959,7 @@ function buildBreakerBoxRig(
   ledMesh.position.set(0, 0.32, 0.075);
   group.add(ledMesh);
 
-  const indicatorLight = new THREE.PointLight(0xff2626, 0.9, 6.5, 1.8);
+  const indicatorLight = new THREE.PointLight(0xff2626, 10.0, 13, 1.4);
   indicatorLight.castShadow = false;
   indicatorLight.position.set(0, 0.25, 0.35);
   group.add(indicatorLight);
@@ -1061,52 +1061,218 @@ function buildSealedCrateRig(
 function addAtmosphericLights(
   root: THREE.Group,
   materials: ManorMaterialSet
-): { foyerLight: THREE.PointLight; foyerBulbMat: THREE.MeshStandardMaterial } {
-  // Dim atmospheric hemisphere fill (zero shadows)
-  const hemi = new THREE.HemisphereLight(0x2b344a, 0x0b0908, 0.3);
+): {
+  foyerLight: THREE.PointLight;
+  foyerBulbMat: THREE.MeshStandardMaterial;
+  extraMaterials: THREE.Material[];
+} {
+  const extraMaterials: THREE.Material[] = [];
+
+  // Cool gothic moonlight Hemisphere + Ambient fill (Three.js r172 calibrated, zero shadows)
+  const hemi = new THREE.HemisphereLight(0x7086b0, 0x2c2520, 0.92);
   root.add(hemi);
 
-  // 1. Overhead dim flickering warm foyer bulb directly illuminating the Main Exit Door from spawn
-  const foyerFixture = new THREE.Group();
-  foyerFixture.position.set(0.0, 3.8, 8.15);
+  const ambient = new THREE.AmbientLight(0x2c364c, 0.38);
+  root.add(ambient);
 
-  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.55, 6), materials.rustedIron);
-  cord.position.y = -0.275;
-  foyerFixture.add(cord);
+  const addCeilingLamp = (
+    name: string,
+    x: number,
+    ceilingY: number,
+    lightY: number,
+    z: number,
+    lightColor: number,
+    intensity: number,
+    distance: number,
+    decay: number,
+    bulbColor: number,
+    bulbEmissive: number,
+    withShade: boolean
+  ): { light: THREE.PointLight; bulbMat: THREE.MeshStandardMaterial } => {
+    const fixture = new THREE.Group();
+    fixture.name = name;
+    fixture.position.set(x, ceilingY, z);
 
-  const shade = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.14, 10, 1, true), materials.rustedIron);
-  shade.position.y = -0.54;
-  foyerFixture.add(shade);
+    const drop = Math.max(0.24, ceilingY - lightY);
+    const cordLen = Math.max(0.12, drop - 0.12);
 
-  const foyerBulbMat = new THREE.MeshStandardMaterial({
-    color: 0xffd39a,
-    emissive: new THREE.Color(0xffa952),
-    emissiveIntensity: 1.8,
-    roughness: 0.2,
-  });
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), foyerBulbMat);
-  bulb.position.y = -0.6;
-  foyerFixture.add(bulb);
+    const cord = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, cordLen, 6),
+      materials.rustedIron
+    );
+    cord.position.y = -cordLen * 0.5;
+    fixture.add(cord);
 
-  const foyerLight = new THREE.PointLight(0xffb870, 1.2, 9.5, 1.75);
-  foyerLight.castShadow = false;
-  foyerLight.position.set(0.0, -0.68, 0.0);
-  foyerFixture.add(foyerLight);
-  root.add(foyerFixture);
+    if (withShade) {
+      const shade = new THREE.Mesh(
+        new THREE.ConeGeometry(0.24, 0.14, 10, 1, true),
+        materials.rustedIron
+      );
+      shade.position.y = -cordLen + 0.01;
+      fixture.add(shade);
+    }
 
-  // 2. Dim amber stairwell sconce on 1F->2F main staircase
-  const stairLight1 = new THREE.PointLight(0xd98a4a, 0.78, 9.5, 1.8);
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: bulbColor,
+      emissive: new THREE.Color(bulbEmissive),
+      emissiveIntensity: 2.0,
+      roughness: 0.2,
+    });
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), bulbMat);
+    bulb.position.y = -cordLen - 0.05;
+    fixture.add(bulb);
+
+    const light = new THREE.PointLight(lightColor, intensity, distance, decay);
+    light.castShadow = false;
+    light.position.set(0.0, -(ceilingY - lightY), 0.0);
+    fixture.add(light);
+    root.add(fixture);
+
+    return { light, bulbMat };
+  };
+
+  const addWallSconceVisual = (
+    name: string,
+    wallX: number,
+    y: number,
+    z: number,
+    inwardSign: 1 | -1,
+    glassColor: number,
+    glassEmissive: number
+  ): void => {
+    const sconce = new THREE.Group();
+    sconce.name = name;
+    sconce.position.set(wallX, y, z);
+
+    // Iron wall mounting plate
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.28, 0.14), materials.rustedIron);
+    sconce.add(plate);
+
+    // Short iron bracket arm projecting into stairwell
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, 0.04), materials.rustedIron);
+    arm.position.set(inwardSign * 0.07, -0.02, 0);
+    sconce.add(arm);
+
+    // Visible glowing amber sconce glass globe
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: glassColor,
+      emissive: new THREE.Color(glassEmissive),
+      emissiveIntensity: 2.2,
+      roughness: 0.22,
+    });
+    extraMaterials.push(glassMat);
+
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.048, 0.18, 10), glassMat);
+    glass.position.set(inwardSign * 0.12, 0.06, 0);
+    sconce.add(glass);
+
+    // Iron top cap on sconce lantern
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.055, 8), materials.rustedIron);
+    cap.position.set(inwardSign * 0.12, 0.175, 0);
+    sconce.add(cap);
+
+    root.add(sconce);
+  };
+
+  // 1. 1F Foyer overhead flickering warm bulb over Main Exit at (0, 3.12, 8.15)
+  const { light: foyerLight, bulbMat: foyerBulbMat } = addCeilingLamp(
+    'lamp_1f_foyer',
+    0.0,
+    3.8,
+    3.12,
+    8.15,
+    0xffb870,
+    10.5,
+    16,
+    1.4,
+    0xffd39a,
+    0xffa952,
+    true
+  );
+
+  // 2. 1F Central Hall dim chandelier/ceiling lamp at (0, 3.3, -1.8)
+  const hallLamp = addCeilingLamp(
+    'lamp_1f_central_hall',
+    0.0,
+    3.8,
+    3.3,
+    -1.8,
+    0xdd9f60,
+    10.0,
+    15,
+    1.4,
+    0xf2c995,
+    0xdd9f60,
+    true
+  );
+  extraMaterials.push(hallLamp.bulbMat);
+
+  // 3. 1F Kitchen dim overhead bulb at (-8.0, 3.3, 4.0)
+  const kitchenLamp = addCeilingLamp(
+    'lamp_1f_kitchen',
+    -8.0,
+    3.8,
+    3.3,
+    4.0,
+    0xd8a872,
+    9.5,
+    14,
+    1.4,
+    0xf0cca0,
+    0xd8a872,
+    true
+  );
+  extraMaterials.push(kitchenLamp.bulbMat);
+
+  // 4. 1F->2F Stairwell amber sconce at (6.5, 3.25, -1.2) + visible glowing sconce glass on east stairwell wall
+  const stairLight1 = new THREE.PointLight(0xe89b52, 13.0, 16, 1.4);
   stairLight1.castShadow = false;
-  stairLight1.position.set(6.5, 3.25, -2.5);
+  stairLight1.position.set(6.5, 3.25, -1.2);
   root.add(stairLight1);
+  addWallSconceVisual('sconce_1f_2f_stair', 7.86, 3.2, -1.2, -1, 0xffd29a, 0xe89b52);
 
-  // 3. Dim amber attic stairwell sconce on 2F->3F staircase
-  const stairLight2 = new THREE.PointLight(0xc98b5a, 0.72, 9.5, 1.8);
+  // 5. 2F->3F Stairwell amber sconce at (-6.5, 7.2, -2.2) + visible glowing sconce glass on west stairwell wall
+  const stairLight2 = new THREE.PointLight(0xe09658, 13.0, 16, 1.4);
   stairLight2.castShadow = false;
-  stairLight2.position.set(-6.5, 7.2, -3.0);
+  stairLight2.position.set(-6.5, 7.2, -2.2);
   root.add(stairLight2);
+  addWallSconceVisual('sconce_2f_3f_stair', -7.86, 7.2, -2.2, 1, 0xffcc94, 0xe09658);
 
-  return { foyerLight, foyerBulbMat };
+  // 6. 2F Central Gallery cool moonlit lamp at (0, 7.2, 2.0)
+  const galleryLamp = addCeilingLamp(
+    'lamp_2f_gallery',
+    0.0,
+    7.8,
+    7.2,
+    2.0,
+    0x7d96c4,
+    10.5,
+    16,
+    1.4,
+    0xc4d8fa,
+    0x7d96c4,
+    false
+  );
+  extraMaterials.push(galleryLamp.bulbMat);
+
+  // 7. 3F Attic Tool Area warm worklamp at (8.2, 10.8, 5.5)
+  const atticLamp = addCeilingLamp(
+    'lamp_3f_attic_worklamp',
+    8.2,
+    11.6,
+    10.8,
+    5.5,
+    0xe0a862,
+    11.5,
+    15,
+    1.4,
+    0xf5d09c,
+    0xe0a862,
+    true
+  );
+  extraMaterials.push(atticLamp.bulbMat);
+
+  return { foyerLight, foyerBulbMat, extraMaterials };
 }
 
 export class ManorWorld implements WorldInstance {
@@ -1131,6 +1297,7 @@ export class ManorWorld implements WorldInstance {
 
   private readonly foyerLight: THREE.PointLight;
   private readonly foyerBulbMat: THREE.MeshStandardMaterial;
+  private readonly fixtureMaterials: THREE.Material[];
 
   private elapsedTime = 0;
   private crateOpened = false;
@@ -1210,15 +1377,19 @@ export class ManorWorld implements WorldInstance {
     );
     this.root.add(this.crateRig.group);
 
-    // Atmospheric lighting (hemisphere + 3 non-shadow point lights + breaker indicator light = 4 point lights total)
-    const { foyerLight, foyerBulbMat } = addAtmosphericLights(this.root, this.materials);
+    // Atmospheric lighting (hemisphere + ambient + calibrated non-shadow landmark point lights)
+    const { foyerLight, foyerBulbMat, extraMaterials } = addAtmosphericLights(
+      this.root,
+      this.materials
+    );
     this.foyerLight = foyerLight;
     this.foyerBulbMat = foyerBulbMat;
+    this.fixtureMaterials = extraMaterials;
 
     // Configure dark atmospheric fog & background on target scene
     if (scene) {
-      scene.background = new THREE.Color(0x050608);
-      scene.fog = new THREE.FogExp2(0x050608, 0.082);
+      scene.background = new THREE.Color(0x0a0e16);
+      scene.fog = new THREE.FogExp2(0x0a0e16, 0.040);
       scene.add(this.root);
     }
   }
@@ -1227,7 +1398,7 @@ export class ManorWorld implements WorldInstance {
     const step = clamp(dt, 0, 0.1);
     this.elapsedTime += step;
 
-    // 1. Subtle eerie flickering on the 1F Foyer overhead bulb
+    // 1. Subtle eerie flickering on the 1F Foyer overhead bulb (calibrated around 10.5)
     const t = this.elapsedTime;
     const flickerWave =
       0.86 +
@@ -1235,7 +1406,7 @@ export class ManorWorld implements WorldInstance {
       0.06 * Math.sin(t * 23.7) +
       (Math.sin(t * 3.1) > 0.96 ? -0.38 : 0);
     const bulbScale = clamp(flickerWave, 0.45, 1.08);
-    this.foyerLight.intensity = 1.2 * bulbScale;
+    this.foyerLight.intensity = 10.5 * bulbScale;
     this.foyerBulbMat.emissiveIntensity = 1.8 * bulbScale;
 
     // 2. Smooth interior door swing animations & dynamic collider sync
@@ -1371,17 +1542,17 @@ export class ManorWorld implements WorldInstance {
       this.breakerRig.statusLightMat.color.setHex(0x28e868);
       this.breakerRig.statusLightMat.emissive.setHex(0x22e864);
       this.breakerRig.indicatorLight.color.setHex(0x2ae86a);
-      this.breakerRig.indicatorLight.intensity = 1.1;
+      this.breakerRig.indicatorLight.intensity = 10.0;
     } else if (fuseInstalled) {
       this.breakerRig.statusLightMat.color.setHex(0xf0b830);
       this.breakerRig.statusLightMat.emissive.setHex(0xeeaa22);
       this.breakerRig.indicatorLight.color.setHex(0xf0a828);
-      this.breakerRig.indicatorLight.intensity = 0.95;
+      this.breakerRig.indicatorLight.intensity = 10.0;
     } else {
       this.breakerRig.statusLightMat.color.setHex(0xff2626);
       this.breakerRig.statusLightMat.emissive.setHex(0xff2222);
       this.breakerRig.indicatorLight.color.setHex(0xff2626);
-      this.breakerRig.indicatorLight.intensity = 0.9;
+      this.breakerRig.indicatorLight.intensity = 10.0;
     }
   }
 
@@ -1469,6 +1640,9 @@ export class ManorWorld implements WorldInstance {
     this.exitRig.lockLightMat.dispose();
     this.breakerRig.statusLightMat.dispose();
     this.foyerBulbMat.dispose();
+    for (const mat of this.fixtureMaterials) {
+      mat.dispose();
+    }
     this.materials.dispose();
     this.textures.dispose();
   }

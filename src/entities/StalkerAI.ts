@@ -84,31 +84,35 @@ function buildStalkerModel(): { root: THREE.Group; rig: StalkerRig } {
 
   const coatMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1c1c21,
-      roughness: 0.94,
-      metalness: 0.04,
+      color: 0x2a2c32,
+      emissive: 0x0b0d12,
+      emissiveIntensity: 0.55,
+      roughness: 0.86,
+      metalness: 0.08,
       side: THREE.DoubleSide,
     }),
   );
   const darkClothMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x131317,
-      roughness: 0.96,
-      metalness: 0.02,
+      color: 0x1c1d22,
+      roughness: 0.94,
+      metalness: 0.03,
       side: THREE.DoubleSide,
     }),
   );
   const leatherMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x241914,
-      roughness: 0.85,
-      metalness: 0.1,
+      color: 0x34241c,
+      roughness: 0.82,
+      metalness: 0.12,
     }),
   );
   const skinMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xa69e94,
-      roughness: 0.84,
+      color: 0xaba398,
+      emissive: 0x161411,
+      emissiveIntensity: 0.35,
+      roughness: 0.8,
       metalness: 0.02,
     }),
   );
@@ -120,33 +124,36 @@ function buildStalkerModel(): { root: THREE.Group; rig: StalkerRig } {
   );
   const eyeMaterial = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xff5a22,
-      emissive: 0xcc2211,
-      emissiveIntensity: 1.9,
-      roughness: 0.25,
-      metalness: 0.1,
+      color: 0xff3b24,
+      emissive: 0xff2614,
+      emissiveIntensity: 2.6,
+      roughness: 0.2,
+      metalness: 0.08,
     }),
   );
   const woodMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x3b2618,
-      roughness: 0.9,
+      color: 0x4e3422,
+      roughness: 0.88,
       metalness: 0.05,
     }),
   );
   const rustedSteelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x5c4f49,
-      roughness: 0.56,
-      metalness: 0.68,
+      color: 0x9aa4ae,
+      emissive: 0x181c20,
+      emissiveIntensity: 0.35,
+      roughness: 0.32,
+      metalness: 0.78,
     }),
   );
   const bloodEdgeMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x730e0e,
-      emissive: 0x1a0202,
-      roughness: 0.34,
-      metalness: 0.28,
+      color: 0x961414,
+      emissive: 0x360606,
+      emissiveIntensity: 0.75,
+      roughness: 0.28,
+      metalness: 0.24,
     }),
   );
 
@@ -1370,7 +1377,7 @@ export class StalkerAI {
         1,
       );
 
-      rig.eyeMaterial.emissiveIntensity = 3.2;
+      rig.eyeMaterial.emissiveIntensity = 3.8;
       rig.leftLegPivot.rotation.x = -0.22;
       rig.rightLegPivot.rotation.x = 0.28;
 
@@ -1522,13 +1529,13 @@ export class StalkerAI {
       blend,
     );
 
-    // Eye glow intensity scales with threat state
+    // Eye glow intensity scales with threat state (vivid crimson >= 2.6 even in patrol)
     const targetEmissive =
       this.state === 'chase'
-        ? 2.65
+        ? 3.3
         : this.state === 'investigate' || this.state === 'search'
-          ? 2.15
-          : 1.65;
+          ? 2.9
+          : 2.6;
     rig.eyeMaterial.emissiveIntensity = lerp(
       rig.eyeMaterial.emissiveIntensity,
       targetEmissive,

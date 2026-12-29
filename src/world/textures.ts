@@ -92,7 +92,7 @@ function createWoodFloorTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(size, size);
   const rng = createRng(104729);
 
-  ctx.fillStyle = '#2d2017';
+  ctx.fillStyle = '#3e2c20';
   ctx.fillRect(0, 0, size, size);
 
   const plankCount = 8;
@@ -108,10 +108,10 @@ function createWoodFloorTexture(): THREE.CanvasTexture {
 
     for (const seg of segments) {
       if (seg.w <= 0) continue;
-      const tone = Math.floor(rng() * 18) - 9;
-      const r = 56 + tone;
-      const g = 39 + Math.floor(tone * 0.75);
-      const b = 27 + Math.floor(tone * 0.55);
+      const tone = Math.floor(rng() * 20) - 10;
+      const r = 78 + tone;
+      const g = 55 + Math.floor(tone * 0.75);
+      const b = 39 + Math.floor(tone * 0.55);
       ctx.fillStyle = `rgb(${r},${g},${b})`;
       ctx.fillRect(seg.x, y0 + 1, seg.w, plankH - 2);
 
@@ -120,8 +120,8 @@ function createWoodFloorTexture(): THREE.CanvasTexture {
         const sy = y0 + 2 + rng() * (plankH - 4);
         const dark = rng() > 0.35;
         ctx.strokeStyle = dark
-          ? `rgba(18, 11, 7, ${(0.14 + rng() * 0.24).toFixed(2)})`
-          : `rgba(98, 72, 48, ${(0.08 + rng() * 0.14).toFixed(2)})`;
+          ? `rgba(26, 16, 10, ${(0.14 + rng() * 0.22).toFixed(2)})`
+          : `rgba(134, 100, 68, ${(0.10 + rng() * 0.16).toFixed(2)})`;
         ctx.lineWidth = 0.8 + rng() * 1.6;
         ctx.beginPath();
         ctx.moveTo(seg.x, sy);
@@ -140,7 +140,7 @@ function createWoodFloorTexture(): THREE.CanvasTexture {
       if (rng() > 0.62 && seg.w > 48) {
         const kx = seg.x + 20 + rng() * (seg.w - 40);
         const ky = y0 + 12 + rng() * (plankH - 24);
-        ctx.fillStyle = 'rgba(14, 9, 6, 0.72)';
+        ctx.fillStyle = 'rgba(22, 14, 9, 0.68)';
         ctx.beginPath();
         ctx.ellipse(kx, ky, 5 + rng() * 5, 2.5 + rng() * 2.5, (rng() - 0.5) * 0.3, 0, Math.PI * 2);
         ctx.fill();
@@ -148,14 +148,14 @@ function createWoodFloorTexture(): THREE.CanvasTexture {
     }
 
     // Horizontal dark seam between planks
-    ctx.fillStyle = '#120b07';
+    ctx.fillStyle = '#1c120b';
     ctx.fillRect(0, y0, size, 2.5);
 
     // Vertical end joint + rusty nail heads
-    ctx.fillStyle = '#110a06';
+    ctx.fillStyle = '#1a110a';
     ctx.fillRect(jointX - 1, y0, 2.5, plankH);
     for (const ny of [y0 + 11, y0 + plankH - 11]) {
-      ctx.fillStyle = '#1b1410';
+      ctx.fillStyle = '#291f18';
       ctx.beginPath();
       ctx.arc((jointX + 7) % size, ny, 2.2, 0, Math.PI * 2);
       ctx.arc((jointX - 7 + size) % size, ny, 2.2, 0, Math.PI * 2);
@@ -164,8 +164,8 @@ function createWoodFloorTexture(): THREE.CanvasTexture {
   }
 
   // Rotten water & grime stains
-  addGrimeBlotches(ctx, size, size, rng, 18, '12, 10, 7', 0.36);
-  addGrimeBlotches(ctx, size, size, rng, 8, '35, 38, 22', 0.16);
+  addGrimeBlotches(ctx, size, size, rng, 18, '18, 14, 10', 0.30);
+  addGrimeBlotches(ctx, size, size, rng, 8, '48, 52, 32', 0.16);
 
   return finalizeTexture(canvas);
 }
@@ -176,17 +176,17 @@ function createWallpaperTexture(): THREE.CanvasTexture {
   const rng = createRng(223007);
 
   // Decayed damp sage-sepia plaster base
-  ctx.fillStyle = '#3c3c33';
+  ctx.fillStyle = '#535346';
   ctx.fillRect(0, 0, size, size);
 
   // Victorian vertical damask stripes
   const stripeW = 32;
   for (let x = 0; x < size; x += stripeW) {
-    ctx.fillStyle = (x / stripeW) % 2 === 0 ? 'rgba(46, 52, 42, 0.75)' : 'rgba(63, 60, 48, 0.65)';
+    ctx.fillStyle = (x / stripeW) % 2 === 0 ? 'rgba(64, 72, 58, 0.78)' : 'rgba(88, 84, 67, 0.72)';
     ctx.fillRect(x, 0, stripeW, size);
 
     // Subtle faded ornamental diamond motif
-    ctx.strokeStyle = 'rgba(28, 30, 22, 0.38)';
+    ctx.strokeStyle = 'rgba(42, 45, 34, 0.42)';
     ctx.lineWidth = 1.4;
     for (let y = 16; y < size; y += 64) {
       const cx = x + stripeW * 0.5;
@@ -207,7 +207,7 @@ function createWallpaperTexture(): THREE.CanvasTexture {
     const pw = 14 + rng() * 34;
     const ph = 42 + rng() * 115;
 
-    ctx.fillStyle = '#25211c';
+    ctx.fillStyle = '#363029';
     ctx.beginPath();
     ctx.moveTo(px, py);
     ctx.lineTo(px + pw, py + 8);
@@ -217,7 +217,7 @@ function createWallpaperTexture(): THREE.CanvasTexture {
     ctx.fill();
 
     // Curled lighter paper lip
-    ctx.strokeStyle = 'rgba(116, 108, 92, 0.45)';
+    ctx.strokeStyle = 'rgba(154, 144, 124, 0.50)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(px + pw, py + 8);
@@ -231,20 +231,20 @@ function createWallpaperTexture(): THREE.CanvasTexture {
     const dy = rng() * size * 0.5;
     const dl = 60 + rng() * 190;
     const grad = ctx.createLinearGradient(dx, dy, dx, dy + dl);
-    grad.addColorStop(0, 'rgba(18, 16, 12, 0.34)');
-    grad.addColorStop(1, 'rgba(18, 16, 12, 0)');
+    grad.addColorStop(0, 'rgba(26, 23, 18, 0.30)');
+    grad.addColorStop(1, 'rgba(26, 23, 18, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(dx, dy, 2 + rng() * 5, dl);
   }
 
   // Lower wainscot darkening & mildew blotches
   const bottomGrad = ctx.createLinearGradient(0, size * 0.72, 0, size);
-  bottomGrad.addColorStop(0, 'rgba(16, 14, 10, 0)');
-  bottomGrad.addColorStop(1, 'rgba(16, 13, 9, 0.55)');
+  bottomGrad.addColorStop(0, 'rgba(24, 20, 15, 0)');
+  bottomGrad.addColorStop(1, 'rgba(24, 20, 15, 0.44)');
   ctx.fillStyle = bottomGrad;
   ctx.fillRect(0, size * 0.72, size, size * 0.28);
 
-  addGrimeBlotches(ctx, size, size, rng, 20, '20, 22, 15', 0.30);
+  addGrimeBlotches(ctx, size, size, rng, 20, '28, 30, 22', 0.26);
 
   return finalizeTexture(canvas);
 }
@@ -254,24 +254,24 @@ function createPlasterCeilingTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(size, size);
   const rng = createRng(339211);
 
-  ctx.fillStyle = '#3c3a35';
+  ctx.fillStyle = '#535049';
   ctx.fillRect(0, 0, size, size);
 
   // Subtle plaster grain
   for (let i = 0; i < 1600; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const shade = 45 + Math.floor(rng() * 30);
+    const shade = 64 + Math.floor(rng() * 38);
     ctx.fillStyle = `rgba(${shade}, ${shade - 2}, ${shade - 5}, 0.25)`;
     ctx.fillRect(x, y, 2, 2);
   }
 
   // Damp water-ring stains
-  addGrimeBlotches(ctx, size, size, rng, 14, '34, 27, 19', 0.38);
-  addGrimeBlotches(ctx, size, size, rng, 8, '15, 16, 14', 0.32);
+  addGrimeBlotches(ctx, size, size, rng, 14, '46, 38, 28', 0.32);
+  addGrimeBlotches(ctx, size, size, rng, 8, '24, 25, 22', 0.26);
 
   // Hairline plaster cracks
-  ctx.strokeStyle = 'rgba(16, 14, 12, 0.65)';
+  ctx.strokeStyle = 'rgba(24, 21, 18, 0.60)';
   ctx.lineWidth = 1.2;
   for (let c = 0; c < 8; c++) {
     let x = rng() * size;
@@ -294,24 +294,24 @@ function createRustedIronTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(size, size);
   const rng = createRng(448813);
 
-  ctx.fillStyle = '#2d3033';
+  ctx.fillStyle = '#3f4347';
   ctx.fillRect(0, 0, size, size);
 
   // Horizontal brushed/corrugated metal bands
   for (let y = 0; y < size; y += 16) {
-    ctx.fillStyle = 'rgba(10, 12, 14, 0.38)';
+    ctx.fillStyle = 'rgba(18, 21, 24, 0.36)';
     ctx.fillRect(0, y, size, 3);
-    ctx.fillStyle = 'rgba(92, 98, 104, 0.16)';
+    ctx.fillStyle = 'rgba(128, 136, 144, 0.22)';
     ctx.fillRect(0, y + 3, size, 2);
   }
 
   // Oxidized rust patches
-  addGrimeBlotches(ctx, size, size, rng, 22, '106, 48, 22', 0.48);
-  addGrimeBlotches(ctx, size, size, rng, 16, '66, 30, 16', 0.42);
-  addGrimeBlotches(ctx, size, size, rng, 12, '18, 20, 22', 0.36);
+  addGrimeBlotches(ctx, size, size, rng, 22, '138, 66, 32', 0.46);
+  addGrimeBlotches(ctx, size, size, rng, 16, '92, 44, 24', 0.40);
+  addGrimeBlotches(ctx, size, size, rng, 12, '28, 31, 34', 0.30);
 
   // Scratches
-  ctx.strokeStyle = 'rgba(140, 145, 150, 0.22)';
+  ctx.strokeStyle = 'rgba(180, 186, 192, 0.28)';
   ctx.lineWidth = 1;
   for (let i = 0; i < 24; i++) {
     const x = rng() * size;
@@ -325,11 +325,11 @@ function createRustedIronTexture(): THREE.CanvasTexture {
   // Rivets along seams
   for (let x = 16; x < size; x += 48) {
     for (let y = 16; y < size; y += 64) {
-      ctx.fillStyle = '#181a1c';
+      ctx.fillStyle = '#24282c';
       ctx.beginPath();
       ctx.arc(x, y, 3.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(130, 90, 62, 0.45)';
+      ctx.fillStyle = 'rgba(168, 118, 82, 0.52)';
       ctx.beginPath();
       ctx.arc(x - 0.8, y - 0.8, 1.4, 0, Math.PI * 2);
       ctx.fill();
@@ -344,7 +344,7 @@ function createDarkOakTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(size, size);
   const rng = createRng(559103);
 
-  ctx.fillStyle = '#332016';
+  ctx.fillStyle = '#472d1f';
   ctx.fillRect(0, 0, size, size);
 
   // Rich vertical antique oak grain
@@ -352,8 +352,8 @@ function createDarkOakTexture(): THREE.CanvasTexture {
     const x = rng() * size;
     ctx.strokeStyle =
       rng() > 0.3
-        ? `rgba(19, 11, 7, ${(0.18 + rng() * 0.25).toFixed(2)})`
-        : `rgba(82, 54, 34, ${(0.10 + rng() * 0.16).toFixed(2)})`;
+        ? `rgba(30, 18, 11, ${(0.18 + rng() * 0.24).toFixed(2)})`
+        : `rgba(116, 78, 50, ${(0.12 + rng() * 0.18).toFixed(2)})`;
     ctx.lineWidth = 1 + rng() * 2.2;
     ctx.beginPath();
     ctx.moveTo(x, 0);
@@ -369,14 +369,14 @@ function createDarkOakTexture(): THREE.CanvasTexture {
   }
 
   // Subtle recessed panel trim border
-  ctx.strokeStyle = 'rgba(16, 9, 5, 0.52)';
+  ctx.strokeStyle = 'rgba(26, 15, 9, 0.50)';
   ctx.lineWidth = 4;
   ctx.strokeRect(10, 10, size - 20, size - 20);
-  ctx.strokeStyle = 'rgba(92, 62, 42, 0.22)';
+  ctx.strokeStyle = 'rgba(130, 90, 60, 0.28)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(14, 14, size - 28, size - 28);
 
-  addGrimeBlotches(ctx, size, size, rng, 10, '14, 9, 6', 0.28);
+  addGrimeBlotches(ctx, size, size, rng, 10, '22, 14, 9', 0.24);
 
   return finalizeTexture(canvas);
 }
@@ -437,7 +437,7 @@ function createAtticPlanksTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(size, size);
   const rng = createRng(771527);
 
-  ctx.fillStyle = '#251e18';
+  ctx.fillStyle = '#332921';
   ctx.fillRect(0, 0, size, size);
 
   const plankCount = 7;
@@ -446,9 +446,9 @@ function createAtticPlanksTexture(): THREE.CanvasTexture {
   for (let row = 0; row < plankCount; row++) {
     const y0 = row * plankH;
     const tone = Math.floor(rng() * 20) - 10;
-    const r = 68 + tone;
-    const g = 55 + Math.floor(tone * 0.8);
-    const b = 42 + Math.floor(tone * 0.7);
+    const r = 92 + tone;
+    const g = 75 + Math.floor(tone * 0.8);
+    const b = 58 + Math.floor(tone * 0.7);
     ctx.fillStyle = `rgb(${r},${g},${b})`;
     ctx.fillRect(0, y0 + 2, size, plankH - 4);
 
@@ -457,8 +457,8 @@ function createAtticPlanksTexture(): THREE.CanvasTexture {
       const sy = y0 + 3 + rng() * (plankH - 6);
       ctx.strokeStyle =
         rng() > 0.4
-          ? `rgba(22, 17, 12, ${(0.18 + rng() * 0.25).toFixed(2)})`
-          : `rgba(116, 102, 84, ${(0.12 + rng() * 0.16).toFixed(2)})`;
+          ? `rgba(32, 25, 18, ${(0.18 + rng() * 0.24).toFixed(2)})`
+          : `rgba(154, 136, 112, ${(0.14 + rng() * 0.16).toFixed(2)})`;
       ctx.lineWidth = 1 + rng() * 1.8;
       ctx.beginPath();
       ctx.moveTo(0, sy);
@@ -467,13 +467,13 @@ function createAtticPlanksTexture(): THREE.CanvasTexture {
     }
 
     // Wide dark gap between rough boards
-    ctx.fillStyle = '#120e0a';
+    ctx.fillStyle = '#1d1711';
     ctx.fillRect(0, y0, size, 3.5);
   }
 
   // Dusty cobwebby patches
-  addGrimeBlotches(ctx, size, size, rng, 18, '94, 90, 82', 0.18);
-  addGrimeBlotches(ctx, size, size, rng, 14, '16, 13, 10', 0.34);
+  addGrimeBlotches(ctx, size, size, rng, 18, '124, 118, 108', 0.20);
+  addGrimeBlotches(ctx, size, size, rng, 14, '24, 20, 15', 0.28);
 
   return finalizeTexture(canvas);
 }
@@ -483,7 +483,7 @@ function createCrateWoodTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(size, size);
   const rng = createRng(884209);
 
-  ctx.fillStyle = '#4e3924';
+  ctx.fillStyle = '#694d31';
   ctx.fillRect(0, 0, size, size);
 
   const slats = 5;
@@ -491,14 +491,14 @@ function createCrateWoodTexture(): THREE.CanvasTexture {
   for (let i = 0; i < slats; i++) {
     const y0 = i * slatH;
     const delta = Math.floor(rng() * 16) - 8;
-    ctx.fillStyle = `rgb(${84 + delta}, ${63 + delta}, ${40 + delta})`;
+    ctx.fillStyle = `rgb(${113 + delta}, ${85 + delta}, ${55 + delta})`;
     ctx.fillRect(0, y0 + 1, size, slatH - 2);
-    ctx.fillStyle = '#1d140c';
+    ctx.fillStyle = '#2c1f13';
     ctx.fillRect(0, y0, size, 2.5);
   }
 
   // Diagonal shipping crate bracing bars
-  ctx.strokeStyle = 'rgba(54, 38, 22, 0.72)';
+  ctx.strokeStyle = 'rgba(74, 53, 32, 0.70)';
   ctx.lineWidth = 18;
   ctx.strokeRect(9, 9, size - 18, size - 18);
   ctx.beginPath();
@@ -506,7 +506,7 @@ function createCrateWoodTexture(): THREE.CanvasTexture {
   ctx.lineTo(size - 14, size - 14);
   ctx.stroke();
 
-  addGrimeBlotches(ctx, size, size, rng, 12, '20, 15, 10', 0.30);
+  addGrimeBlotches(ctx, size, size, rng, 12, '28, 21, 14', 0.26);
 
   return finalizeTexture(canvas);
 }
@@ -516,14 +516,14 @@ function createCarpetTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(size, size);
   const rng = createRng(991231);
 
-  ctx.fillStyle = '#42171b';
+  ctx.fillStyle = '#5b2025';
   ctx.fillRect(0, 0, size, size);
 
   // Ornate faded gold border lines
-  ctx.strokeStyle = 'rgba(138, 108, 56, 0.55)';
+  ctx.strokeStyle = 'rgba(178, 142, 76, 0.62)';
   ctx.lineWidth = 6;
   ctx.strokeRect(14, 6, size - 28, size - 12);
-  ctx.strokeStyle = 'rgba(112, 84, 42, 0.42)';
+  ctx.strokeStyle = 'rgba(148, 114, 58, 0.48)';
   ctx.lineWidth = 2;
   ctx.strokeRect(24, 12, size - 48, size - 24);
 
@@ -531,11 +531,11 @@ function createCarpetTexture(): THREE.CanvasTexture {
   for (let i = 0; i < 1800; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(92, 28, 32, 0.28)' : 'rgba(28, 10, 12, 0.34)';
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(126, 40, 46, 0.30)' : 'rgba(42, 15, 18, 0.32)';
     ctx.fillRect(x, y, 2, 2);
   }
 
-  addGrimeBlotches(ctx, size, size, rng, 14, '16, 8, 8', 0.40);
+  addGrimeBlotches(ctx, size, size, rng, 14, '24, 12, 12', 0.32);
 
   return finalizeTexture(canvas);
 }
@@ -634,8 +634,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
 
   const rustedIron = new THREE.MeshStandardMaterial({
     map: textures.rustedIron,
-    roughness: 0.62,
-    metalness: 0.68,
+    roughness: 0.56,
+    metalness: 0.55,
   });
 
   const crateWood = new THREE.MeshStandardMaterial({
@@ -645,9 +645,11 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
   });
 
   const brass = new THREE.MeshStandardMaterial({
-    color: 0xb38a3c,
-    roughness: 0.36,
-    metalness: 0.82,
+    color: 0xc89a42,
+    emissive: new THREE.Color(0x3a2a10),
+    emissiveIntensity: 0.35,
+    roughness: 0.38,
+    metalness: 0.72,
   });
 
   const carpet = new THREE.MeshStandardMaterial({
@@ -657,7 +659,7 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
   });
 
   const mattress = new THREE.MeshStandardMaterial({
-    color: 0x5c5348,
+    color: 0x786d5f,
     roughness: 0.94,
     metalness: 0.0,
   });
