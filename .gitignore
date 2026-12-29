@@ -1,0 +1,23 @@
+# macOS / OS
+.DS_Store
+._*
+Thumbs.db
+
+# Dependencies & Build
+node_modules/
+dist/
+build/
+
+# Dev & Debug
+.devtools/
+*.log
+*.tmp
+*.bak
+
+# Env & Secrets
+.env
+.env.*
+
+# Editor
+.vscode/
+.idea/
