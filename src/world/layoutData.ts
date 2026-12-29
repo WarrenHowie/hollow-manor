@@ -81,7 +81,7 @@ export interface DrawerDef {
 export interface HideSpotDef {
   id: string;
   name: string;
-  type: 'wardrobe' | 'under_furniture';
+  type: 'wardrobe' | 'bed' | 'under_furniture';
   floor: FloorNumber;
   room: string;
   anchorPos: Vec3Like;
@@ -442,22 +442,21 @@ function createHideSpotDefs(): HideSpotDef[] {
     // 2F Hiding Spots (3)
     {
       id: 'hide_2f_bed_bedroom',
-      name: '2F 主卧室木床下',
-      type: 'under_furniture',
+      name: '2F 主卧室古木床',
+      type: 'bed',
       floor: 2,
       room: '2F 主卧室',
-      anchorPos: { x: -8.5, y: 4.65, z: 7.5 },
-      insidePos: { x: -8.5, y: 4.0, z: 7.5 },
+      anchorPos: { x: -8.5, y: 4.55, z: 7.7 },
+      insidePos: { x: -8.5, y: 4.26, z: 7.05 },
       lookYaw: 0,
-      exitPos: { x: -8.5, y: 4.0, z: 5.4 },
-      zone: { minX: -9.8, maxX: -7.2, minZ: 6.5, maxZ: 8.5 },
+      exitPos: { x: -8.5, y: 4.0, z: 5.55 },
       furnitureBox: {
-        minX: -10.1,
-        maxX: -6.9,
-        minY: 5.16,
-        maxY: 5.65,
-        minZ: 6.3,
-        maxZ: 8.7,
+        minX: -9.85,
+        maxX: -7.15,
+        minY: 4.46,
+        maxY: 4.86,
+        minZ: 6.45,
+        maxZ: 8.95,
       },
     },
     {
@@ -2045,6 +2044,21 @@ export function buildManorLayoutData(): ManorLayoutData {
         blocksVision: true,
         enabled: true,
         tag: 'wardrobe',
+      });
+    } else if (h.type === 'bed' && h.furnitureBox) {
+      const b = h.furnitureBox;
+      const floorY = Math.floor(h.insidePos.y / 4.0) * 4.0;
+      staticColliders.push({
+        id: `col_${h.id}_body`,
+        minX: b.minX,
+        maxX: b.maxX,
+        minY: floorY,
+        maxY: b.maxY + 0.32,
+        minZ: b.minZ,
+        maxZ: b.maxZ,
+        blocksVision: true,
+        enabled: true,
+        tag: 'furniture',
       });
     } else if (h.type === 'under_furniture' && h.furnitureBox) {
       const b = h.furnitureBox;

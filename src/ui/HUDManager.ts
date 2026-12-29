@@ -62,6 +62,48 @@ const TOUCH_BTN_ICONS = {
   </svg>`,
 };
 
+const MENU_SVG_ICONS = {
+  crest: `<svg viewBox="0 0 56 56" fill="none" aria-hidden="true">
+    <path d="M28 4C18 4 11 11.8 11 21.5C11 28.4 14.3 33.4 18.8 36.2L17.6 43.2H38.4L37.2 36.2C41.7 33.4 45 28.4 45 21.5C45 11.8 38 4 28 4Z" stroke="currentColor" stroke-width="2" fill="rgba(16,8,10,0.72)"/>
+    <ellipse cx="21.5" cy="22.5" rx="3.8" ry="4.4" fill="#c92a35"/>
+    <ellipse cx="34.5" cy="22.5" rx="3.8" ry="4.4" fill="#c92a35"/>
+    <path d="M28 27L25.6 32H30.4L28 27Z" fill="currentColor" opacity="0.88"/>
+    <path d="M21 39V43M25.5 39V43M30.5 39V43M35 39V43" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M28 45.5C28 45.5 25.2 49.4 25.2 51.3C25.2 52.8 26.5 54 28 54C29.5 54 30.8 52.8 30.8 51.3C30.8 49.4 28 45.5 28 45.5Z" fill="#c92a35"/>
+  </svg>`,
+  standard: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M14.8 3.2L16.8 5.2L8.6 13.4L6.2 11L14.8 3.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M6.2 11L3.5 16.5L9 13.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12.2 5.8L14.2 7.8" stroke="currentColor" stroke-width="1.5"/>
+  </svg>`,
+  free: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M10 3.2C8.4 5.2 7.5 6.8 7.5 8.4C7.5 9.8 8.6 10.9 10 10.9C11.4 10.9 12.5 9.8 12.5 8.4C12.5 6.8 11.6 5.2 10 3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    <rect x="6.2" y="11" width="7.6" height="5.2" rx="1.4" stroke="currentColor" stroke-width="1.5"/>
+    <path d="M5 16.5H15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+  </svg>`,
+  guide: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M3.5 4.5C3.5 3.9 4 3.5 4.6 3.5H8.5C9.4 3.5 10 4.1 10 5V16C10 15.2 9.3 14.6 8.4 14.6H4.6C4 14.6 3.5 14.2 3.5 13.6V4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M16.5 4.5C16.5 3.9 16 3.5 15.4 3.5H11.5C10.6 3.5 10 4.1 10 5V16C10 15.2 10.7 14.6 11.6 14.6H15.4C16 14.6 16.5 14.2 16.5 13.6V4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  </svg>`,
+  playKey: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <circle cx="7" cy="10" r="3.4" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M10.4 10H17.2M14.4 10V13M16.6 10V12.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`,
+  touch: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <rect x="5.2" y="2.5" width="9.6" height="15" rx="2" stroke="currentColor" stroke-width="1.5"/>
+    <circle cx="10" cy="14.6" r="1" fill="currentColor"/>
+    <path d="M8 5.2H12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  </svg>`,
+  soundOn: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M3.8 8H6.8L10.8 4.6V15.4L6.8 12H3.8V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M13.5 7.2C14.7 8.4 14.7 11.6 13.5 12.8M15.6 5.2C17.8 7.5 17.8 12.5 15.6 14.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+  </svg>`,
+  soundOff: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M3.8 8H6.8L10.8 4.6V15.4L6.8 12H3.8V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M13.5 7.5L17.2 12.5M17.2 7.5L13.5 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>`,
+};
+
 function detectInitialTouchMode(): boolean {
   if (typeof window === 'undefined') return false;
   const coarse =
@@ -85,6 +127,8 @@ function getTouchInteractLabel(target: InteractTarget | null): string {
       return '抽屉';
     case 'wardrobe':
       return target.label.includes('走出') ? '走出' : '躲藏';
+    case 'bed':
+      return target.label.includes('爬出') ? '爬出' : '躲藏';
     case 'crate':
       return '撬箱';
     case 'breaker':
@@ -177,6 +221,17 @@ export class HUDManager {
   private readonly btnModeStandard: HTMLButtonElement;
   private readonly btnModeFree: HTMLButtonElement;
   private readonly btnStart: HTMLButtonElement;
+  private readonly btnStartLabel: HTMLSpanElement;
+  private readonly menuModeHint: HTMLSpanElement;
+  private readonly menuTopModeChip: HTMLSpanElement;
+  private readonly btnMenuGuideTop: HTMLButtonElement;
+  private readonly btnMenuGuide: HTMLButtonElement;
+  private readonly btnMenuMute: HTMLButtonElement;
+  private readonly btnMenuTouch: HTMLButtonElement;
+  private readonly btnMenuTouchLabel: HTMLSpanElement;
+  private readonly menuGuideModal: HTMLDivElement;
+  private readonly btnGuideClose: HTMLButtonElement;
+  private lastMenuMuted: boolean | null = null;
 
   // Pause controls
   private readonly pauseSubEl: HTMLElement;
@@ -302,6 +357,16 @@ export class HUDManager {
     this.btnModeStandard = this.mustQuery<HTMLButtonElement>('#btn-mode-standard');
     this.btnModeFree = this.mustQuery<HTMLButtonElement>('#btn-mode-free');
     this.btnStart = this.mustQuery<HTMLButtonElement>('#btn-start');
+    this.btnStartLabel = this.mustQuery<HTMLSpanElement>('[data-hm="btn-start-label"]');
+    this.menuModeHint = this.mustQuery<HTMLSpanElement>('[data-hm="menu-mode-hint"]');
+    this.menuTopModeChip = this.mustQuery<HTMLSpanElement>('[data-hm="menu-top-mode"]');
+    this.btnMenuGuideTop = this.mustQuery<HTMLButtonElement>('#btn-menu-guide-top');
+    this.btnMenuGuide = this.mustQuery<HTMLButtonElement>('#btn-menu-guide');
+    this.btnMenuMute = this.mustQuery<HTMLButtonElement>('#btn-menu-mute');
+    this.btnMenuTouch = this.mustQuery<HTMLButtonElement>('#btn-menu-touch');
+    this.btnMenuTouchLabel = this.mustQuery<HTMLSpanElement>('[data-hm="menu-touch-label"]');
+    this.menuGuideModal = this.mustQuery<HTMLDivElement>('#menu-guide-modal');
+    this.btnGuideClose = this.mustQuery<HTMLButtonElement>('#btn-guide-close');
 
     this.pauseSubEl = this.mustQuery<HTMLElement>('[data-hm="pause-sub"]');
     this.sensitivitySlider = this.mustQuery<HTMLInputElement>('#slider-sensitivity');
@@ -384,15 +449,30 @@ export class HUDManager {
     // Update ambient hiding & danger overlays during gameplay
     const isPlaying = state.phase === 'playing';
     const showWardrobe = isPlaying && state.isHiding && state.hidingType === 'wardrobe';
-    const showUnderHide = isPlaying && state.isHiding && state.hidingType === 'under_furniture';
-    this.lastIsWardrobeHiding = showWardrobe;
+    const showBedHide = isPlaying && state.isHiding && state.hidingType === 'bed';
+    const showUnderHide =
+      isPlaying &&
+      state.isHiding &&
+      (state.hidingType === 'under_furniture' || state.hidingType === 'bed');
+    const lockMoveHide = showWardrobe || showBedHide;
+    this.lastIsWardrobeHiding = lockMoveHide;
     this.wardrobeOverlay.classList.toggle('is-active', showWardrobe);
     this.underHideOverlay.classList.toggle('is-active', showUnderHide);
 
-    if (showWardrobe) {
+    if (lockMoveHide) {
       this.resetJoystick();
     }
-    this.touchJoystick.classList.toggle('is-disabled', showWardrobe);
+    this.touchJoystick.classList.toggle('is-disabled', lockMoveHide);
+
+    if (this.lastMenuMuted !== state.muted) {
+      this.lastMenuMuted = state.muted;
+      this.btnMenuMute.innerHTML = state.muted
+        ? MENU_SVG_ICONS.soundOff
+        : MENU_SVG_ICONS.soundOn;
+      this.btnMenuMute.classList.toggle('is-muted', state.muted);
+      this.btnMenuMute.setAttribute('aria-pressed', String(state.muted));
+      this.btnMenuMute.title = state.muted ? '已静音（点击开启音效）' : '点击静音';
+    }
 
     if ((!isPlaying || state.isHiding || state.isCrouching) && this.touchSprintActive) {
       this.setTouchSprint(false);
@@ -525,7 +605,12 @@ export class HUDManager {
       let postureText = '站立';
       let postureMode = 'stand';
       if (state.isHiding) {
-        postureText = state.hidingType === 'wardrobe' ? '躲藏中·衣柜' : '躲藏中·隐蔽处';
+        postureText =
+          state.hidingType === 'wardrobe'
+            ? '躲藏中·衣柜'
+            : state.hidingType === 'bed'
+              ? '躲藏中·床底'
+              : '躲藏中·隐蔽处';
         postureMode = 'hiding';
       } else if (state.isCrouching) {
         postureText = '蹲伏静音';
@@ -746,6 +831,9 @@ export class HUDManager {
   private applyPhaseVisibility(phase: GamePhase): void {
     this.currentPhase = phase;
     this.menuScreen.classList.toggle('is-visible', phase === 'menu');
+    if (phase !== 'menu') {
+      this.setGuideModalOpen(false);
+    }
     this.hudLayer.classList.toggle('is-visible', phase === 'playing' || phase === 'paused');
     this.hudLayer.classList.toggle('is-dimmed', phase === 'paused');
     this.pauseScreen.classList.toggle('is-visible', phase === 'paused');
@@ -759,6 +847,11 @@ export class HUDManager {
     this.syncTouchLayerVisibility();
   }
 
+  private setGuideModalOpen(open: boolean): void {
+    this.menuGuideModal.classList.toggle('is-open', open);
+    this.menuGuideModal.setAttribute('aria-hidden', String(!open));
+  }
+
   private syncTouchToggleButton(): void {
     const label = this.touchMode ? '触控按键: 开启' : '触控按键: 关闭';
     if (this.touchToggleButton.textContent !== label) {
@@ -766,6 +859,13 @@ export class HUDManager {
     }
     this.touchToggleButton.classList.toggle('is-active', this.touchMode);
     this.touchToggleButton.setAttribute('aria-pressed', String(this.touchMode));
+
+    const menuTouchText = this.touchMode ? '触控：开' : '触控：关';
+    if (this.btnMenuTouchLabel.textContent !== menuTouchText) {
+      this.btnMenuTouchLabel.textContent = menuTouchText;
+    }
+    this.btnMenuTouch.classList.toggle('is-active', this.touchMode);
+    this.btnMenuTouch.setAttribute('aria-pressed', String(this.touchMode));
   }
 
   private syncTouchLayerVisibility(): void {
@@ -916,8 +1016,14 @@ export class HUDManager {
     this.btnModeStandard.setAttribute('aria-pressed', String(!isFree));
     this.btnModeFree.classList.toggle('is-selected', isFree);
     this.btnModeFree.setAttribute('aria-pressed', String(isFree));
-    this.btnStart.textContent = isFree ? '进入古宅（自由模式）' : '进入古宅（标准模式）';
+    this.btnStartLabel.textContent = '开始游戏';
     this.btnStart.classList.toggle('is-free-mode', isFree);
+    this.menuTopModeChip.textContent = isFree ? '自由探索模式' : '标准生存模式';
+    this.menuTopModeChip.classList.toggle('is-free', isFree);
+    this.menuModeHint.textContent = isFree
+      ? '无追猎者干扰 · 安心熟悉路线与三道门锁'
+      : '持械追猎者跨层巡逻 · 可藏衣柜与床底';
+    this.callbacks.onMenuModeChange?.(this.selectedMenuMode);
   }
 
   private bindEvents(): void {
@@ -952,7 +1058,66 @@ export class HUDManager {
       'click',
       () => {
         this.btnStart.blur();
+        this.setGuideModalOpen(false);
         this.callbacks.onStartGame(this.selectedMenuMode);
+      },
+      { signal },
+    );
+
+    const openGuide = (btn: HTMLButtonElement): void => {
+      btn.blur();
+      this.setGuideModalOpen(true);
+    };
+    this.btnMenuGuideTop.addEventListener('click', () => openGuide(this.btnMenuGuideTop), {
+      signal,
+    });
+    this.btnMenuGuide.addEventListener('click', () => openGuide(this.btnMenuGuide), {
+      signal,
+    });
+
+    this.btnGuideClose.addEventListener(
+      'click',
+      () => {
+        this.btnGuideClose.blur();
+        this.setGuideModalOpen(false);
+      },
+      { signal },
+    );
+
+    this.menuGuideModal.addEventListener(
+      'click',
+      (ev) => {
+        if (ev.target === this.menuGuideModal) {
+          this.setGuideModalOpen(false);
+        }
+      },
+      { signal },
+    );
+
+    window.addEventListener(
+      'keydown',
+      (ev) => {
+        if (ev.code === 'Escape' && this.menuGuideModal.classList.contains('is-open')) {
+          this.setGuideModalOpen(false);
+        }
+      },
+      { signal },
+    );
+
+    this.btnMenuMute.addEventListener(
+      'click',
+      () => {
+        this.btnMenuMute.blur();
+        this.callbacks.onToggleMute();
+      },
+      { signal },
+    );
+
+    this.btnMenuTouch.addEventListener(
+      'click',
+      () => {
+        this.btnMenuTouch.blur();
+        this.setTouchMode(!this.touchMode);
       },
       { signal },
     );
@@ -1436,56 +1601,153 @@ export class HUDManager {
         </div>
       </section>
 
-      <!-- Title / Start Screen -->
+      <!-- Title / Start Screen (Frameless Live-3D Horror Lobby) -->
       <section class="hm-overlay hm-screen-menu" aria-label="开始界面">
-        <div class="hm-menu-card">
-          <div class="hm-menu-eyebrow">三层废弃古宅 · 潜行生存逃脱</div>
-          <h1 class="hm-title">空宅逃生</h1>
-          <div class="hm-subtitle">HOLLOW MANOR</div>
-          <p class="hm-intro">
-            楼上木地板正吱呀作响——在提刀追猎者循声而来之前，破解一楼大门的三重封锁，逃出生天。
-          </p>
-          <p class="hm-device-note">
-            支持键鼠与移动端触控：左手摇杆移动，右手划屏转向，轻点按键潜行与交互。
-          </p>
+        <header class="hm-lobby-topbar">
+          <div class="hm-lobby-pill">
+            <span class="hm-lobby-dot" aria-hidden="true"></span>
+            <span>三层阴暗古宅 · 潜行逃生</span>
+          </div>
 
-          <div class="hm-briefing-grid">
-            <div class="hm-briefing-box">
-              <h2 class="hm-briefing-heading">逃生三锁</h2>
-              <ol class="hm-objective-list">
-                <li><strong>3F 配电箱升铁闸</strong><span>搜寻保险丝合闸通电，升起一楼防盗铁闸</span></li>
-                <li><strong>3F 断线钳剪铁链</strong><span>在阁楼寻获断线钳，剪断大门上的铁链挂锁</span></li>
-                <li><strong>1F 撬棍开 2F 木箱取钥匙</strong><span>撬开二楼书房封死木箱，取大门钥匙开锁</span></li>
-              </ol>
+          <div class="hm-lobby-tools">
+            <span class="hm-lobby-mode-chip" data-hm="menu-top-mode">标准生存模式</span>
+            <button
+              id="btn-menu-guide-top"
+              type="button"
+              class="hm-lobby-icon-btn"
+              title="逃生说明与操作"
+              aria-label="打开逃生说明"
+            >
+              ${MENU_SVG_ICONS.guide}
+            </button>
+            <button
+              id="btn-menu-mute"
+              type="button"
+              class="hm-lobby-icon-btn"
+              title="点击静音"
+              aria-label="切换音效开关"
+              aria-pressed="false"
+            >
+              ${MENU_SVG_ICONS.soundOn}
+            </button>
+          </div>
+        </header>
+
+        <div class="hm-lobby-hero">
+          <div class="hm-hero-title-row">
+            <span class="hm-hero-crest" aria-hidden="true">${MENU_SVG_ICONS.crest}</span>
+            <h1 class="hm-hero-title" data-text="HOLLOW MANOR">HOLLOW MANOR</h1>
+          </div>
+          <div class="hm-hero-divider" aria-hidden="true">
+            <span class="hm-hero-line"></span>
+            <span class="hm-hero-blood-drop"></span>
+            <span class="hm-hero-line"></span>
+          </div>
+          <div class="hm-hero-subtitle">空 宅 逃 生</div>
+        </div>
+
+        <div class="hm-lobby-dock">
+          <div class="hm-lobby-mode-capsule" role="group" aria-label="选择游戏模式">
+            <button
+              id="btn-mode-standard"
+              type="button"
+              class="hm-capsule-tab is-selected"
+              aria-pressed="true"
+            >
+              <span class="hm-tab-icon">${MENU_SVG_ICONS.standard}</span>
+              <span>标准模式 · 追猎者</span>
+            </button>
+            <button
+              id="btn-mode-free"
+              type="button"
+              class="hm-capsule-tab hm-capsule-tab-free"
+              aria-pressed="false"
+            >
+              <span class="hm-tab-icon">${MENU_SVG_ICONS.free}</span>
+              <span>自由模式 · 无追猎者</span>
+            </button>
+          </div>
+
+          <div class="hm-lobby-info-row">
+            <span class="hm-lobby-info-pill">逃生三锁：防盗铁闸 · 铁链挂锁 · 主门锁芯</span>
+            <span class="hm-lobby-info-pill hm-lobby-info-hint" data-hm="menu-mode-hint">
+              持械追猎者跨层巡逻 · 可藏衣柜与床底
+            </span>
+          </div>
+
+          <div class="hm-lobby-action-row">
+            <button id="btn-menu-guide" type="button" class="hm-lobby-side-btn">
+              <span class="hm-side-icon">${MENU_SVG_ICONS.guide}</span>
+              <span>逃生说明</span>
+            </button>
+            <button id="btn-start" type="button" class="hm-lobby-start-btn">
+              <span data-hm="btn-start-label">开始游戏</span>
+              <span class="hm-start-icon">${MENU_SVG_ICONS.playKey}</span>
+            </button>
+            <button
+              id="btn-menu-touch"
+              type="button"
+              class="hm-lobby-side-btn"
+              aria-pressed="false"
+            >
+              <span class="hm-side-icon">${MENU_SVG_ICONS.touch}</span>
+              <span data-hm="menu-touch-label">触控：关</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Dismissible Survival Guide Modal -->
+        <div
+          id="menu-guide-modal"
+          class="hm-guide-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="guide-modal-title"
+          aria-hidden="true"
+        >
+          <div class="hm-guide-card">
+            <div class="hm-guide-header">
+              <div>
+                <div class="hm-guide-eyebrow">SURVIVAL MANUAL</div>
+                <h2 id="guide-modal-title" class="hm-guide-title">空宅逃生指南</h2>
+              </div>
+              <button
+                id="btn-guide-close"
+                type="button"
+                class="hm-guide-close"
+                aria-label="关闭说明"
+              >
+                ✕
+              </button>
             </div>
-            <div class="hm-briefing-box">
-              <h2 class="hm-briefing-heading">生存操作</h2>
-              <div class="hm-controls-list">
-                <div class="hm-ctrl-row"><kbd>W A S D</kbd><span>移动脚步</span></div>
-                <div class="hm-ctrl-row"><kbd>Shift</kbd><span>奔跑（耗体力且发声）</span></div>
-                <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行（静音）</span></div>
-                <div class="hm-ctrl-row"><kbd>F</kbd><span>开关手电筒</span></div>
-                <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 进出衣柜躲藏</span></div>
-                <div class="hm-ctrl-row"><kbd>1 - 3</kbd><span>切换随身物品</span></div>
-                <div class="hm-ctrl-row"><kbd>G</kbd><span>丢弃物品制造声响引怪</span></div>
-                <div class="hm-ctrl-row"><kbd>Esc</kbd><span>暂停与设置</span></div>
+
+            <p class="hm-guide-intro">
+              楼上木地板正吱呀作响——在提刀追猎者循声而来之前，破解一楼大门的三重封锁，逃出生天。支持键鼠与移动端双摇杆触控。
+            </p>
+
+            <div class="hm-briefing-grid">
+              <div class="hm-briefing-box">
+                <h3 class="hm-briefing-heading">逃生三锁</h3>
+                <ol class="hm-objective-list">
+                  <li><strong>3F 配电箱升铁闸</strong><span>搜寻 2F 保险丝合闸通电，升起一楼防盗铁闸</span></li>
+                  <li><strong>3F 断线钳剪铁链</strong><span>在阁楼寻获断线钳，剪断大门上的铁链挂锁</span></li>
+                  <li><strong>1F 撬棍开 2F 木箱取钥匙</strong><span>撬开二楼书房封死木箱，取大门钥匙开锁</span></li>
+                </ol>
+              </div>
+              <div class="hm-briefing-box">
+                <h3 class="hm-briefing-heading">生存操作</h3>
+                <div class="hm-controls-list">
+                  <div class="hm-ctrl-row"><kbd>W A S D</kbd><span>移动脚步</span></div>
+                  <div class="hm-ctrl-row"><kbd>Shift</kbd><span>奔跑（耗体力且发声）</span></div>
+                  <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行 / 钻桌底</span></div>
+                  <div class="hm-ctrl-row"><kbd>F</kbd><span>开关手电筒</span></div>
+                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 进出衣柜与钻床底</span></div>
+                  <div class="hm-ctrl-row"><kbd>1 - 3</kbd><span>切换随身物品</span></div>
+                  <div class="hm-ctrl-row"><kbd>G</kbd><span>丢弃物品制造声响引怪</span></div>
+                  <div class="hm-ctrl-row"><kbd>Esc</kbd><span>暂停与模式切换</span></div>
+                </div>
               </div>
             </div>
-          </div>
-
-          <div class="hm-mode-picker" role="group" aria-label="选择游戏模式">
-            <button id="btn-mode-standard" type="button" class="hm-mode-btn is-selected" aria-pressed="true">
-              <strong>标准模式</strong>
-              <span>持械追猎者巡逻追击</span>
-            </button>
-            <button id="btn-mode-free" type="button" class="hm-mode-btn hm-mode-btn-free" aria-pressed="false">
-              <strong>自由模式</strong>
-              <span>无追猎者 · 熟悉地图与解谜</span>
-            </button>
-          </div>
-
-          <div class="hm-menu-actions">
-            <button id="btn-start" type="button" class="hm-btn hm-btn-primary">进入古宅（标准模式）</button>
           </div>
         </div>
       </section>

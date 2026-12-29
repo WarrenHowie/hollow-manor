@@ -15,6 +15,7 @@ import type {
   WaypointNode,
   WorldInstance,
 } from '../core/types';
+import { FLOOR_HEIGHT } from '../core/constants';
 import { clamp, lerp } from '../core/math';
 import {
   buildManorLayoutData,
@@ -635,6 +636,230 @@ function buildWardrobeHideSpot(
   };
 }
 
+function buildBedHideSpot(
+  def: HideSpotDef,
+  materials: ManorMaterialSet,
+  extraMaterials: THREE.Material[]
+): HideSpot {
+  const group = new THREE.Group();
+  group.name = `hide_bed_${def.id}`;
+
+  const b = def.furnitureBox!;
+  const floorY = (def.floor - 1) * FLOOR_HEIGHT;
+  const w = b.maxX - b.minX; // 2.70m
+  const d = b.maxZ - b.minZ; // 2.50m
+  const cx = (b.minX + b.maxX) * 0.5;
+  const cz = (b.minZ + b.maxZ) * 0.5;
+  const railBottomY = b.minY; // 4.46m (realistic 46cm crawlspace underneath)
+
+  const quiltMat = new THREE.MeshStandardMaterial({
+    color: 0x6b222a,
+    map: materials.carpet.map,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const sheetMat = new THREE.MeshStandardMaterial({
+    color: 0xc4baaa,
+    roughness: 0.9,
+    metalness: 0.0,
+  });
+  const pillowMat = new THREE.MeshStandardMaterial({
+    color: 0xd5ccbc,
+    roughness: 0.88,
+    metalness: 0.0,
+  });
+  extraMaterials.push(quiltMat, sheetMat, pillowMat);
+
+  const addMesh = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ): THREE.Mesh => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+    return m;
+  };
+
+  // 1. Four carved bedposts (tall headboard posts + medium footboard posts + antique brass finials)
+  const postSize = 0.13;
+  const rearPostH = 1.66;
+  const frontPostH = 1.02;
+  const rearPostGeo = createWorldUVBox(postSize, rearPostH, postSize, 1.4);
+  const frontPostGeo = createWorldUVBox(postSize, frontPostH, postSize, 1.4);
+  const collarGeo = new THREE.BoxGeometry(postSize + 0.04, 0.05, postSize + 0.04);
+  const finialGeo = new THREE.SphereGeometry(0.058, 10, 8);
+
+  for (const px of [b.minX + 0.075, b.maxX - 0.075]) {
+    // Rear (+Z) tall headboard posts
+    addMesh(rearPostGeo, materials.darkOak, px, floorY + rearPostH * 0.5, b.maxZ - 0.075);
+    addMesh(collarGeo, materials.darkOak, px, floorY + rearPostH - 0.04, b.maxZ - 0.075);
+    addMesh(finialGeo, materials.brass, px, floorY + rearPostH + 0.045, b.maxZ - 0.075);
+
+    // Front (-Z) footboard posts
+    addMesh(frontPostGeo, materials.darkOak, px, floorY + frontPostH * 0.5, b.minZ + 0.075);
+    addMesh(collarGeo, materials.darkOak, px, floorY + frontPostH - 0.04, b.minZ + 0.075);
+    addMesh(finialGeo, materials.brass, px, floorY + frontPostH + 0.045, b.minZ + 0.075);
+  }
+
+  // 2. Gothic paneled headboard along +Z edge
+  const headH = 1.04;
+  const headBaseY = railBottomY;
+  addMesh(
+    createWorldUVBox(w - 0.24, headH, 0.09, 1.8),
+    materials.darkOak,
+    cx,
+    headBaseY + headH * 0.5,
+    b.maxZ - 0.08
+  );
+  // Top molded crest rail on headboard
+  addMesh(
+    createWorldUVBox(w - 0.14, 0.11, 0.14, 1.6),
+    materials.darkOak,
+    cx,
+    headBaseY + headH + 0.04,
+    b.maxZ - 0.08
+  );
+  // Three decorative recessed headboard panels
+  for (const offset of [-0.74, 0, 0.74]) {
+    addMesh(
+      createWorldUVBox(0.58, 0.68, 0.04, 1.4),
+      materials.crateWood,
+      cx + offset,
+      headBaseY + 0.54,
+      b.maxZ - 0.135
+    );
+  }
+
+  // 3. Low footboard along -Z edge (leaves dark 46cm crawlspace clearly visible below!)
+  const footH = 0.44;
+  addMesh(
+    createWorldUVBox(w - 0.24, footH, 0.08, 1.8),
+    materials.darkOak,
+    cx,
+    railBottomY + footH * 0.5,
+    b.minZ + 0.08
+  );
+  addMesh(
+    createWorldUVBox(w - 0.16, 0.07, 0.12, 1.6),
+    materials.darkOak,
+    cx,
+    railBottomY + footH + 0.025,
+    b.minZ + 0.08
+  );
+
+  // 4. Side wooden rails + underside slats (authentic view when lying under the bed!)
+  const sideRailH = 0.16;
+  const sideRailGeo = createWorldUVBox(0.08, sideRailH, d - 0.24, 1.6);
+  addMesh(sideRailGeo, materials.darkOak, b.minX + 0.06, railBottomY + sideRailH * 0.5, cz);
+  addMesh(sideRailGeo, materials.darkOak, b.maxX - 0.06, railBottomY + sideRailH * 0.5, cz);
+
+  const slatGeo = createWorldUVBox(w - 0.22, 0.035, 0.14, 1.4);
+  for (let i = 0; i < 7; i++) {
+    const sz = lerp(b.minZ + 0.28, b.maxZ - 0.28, i / 6);
+    addMesh(slatGeo, materials.crateWood, cx, railBottomY + 0.045, sz);
+  }
+
+  // 5. Aged linen mattress resting cleanly inside the rails
+  const mattressY0 = railBottomY + 0.07;
+  const mattressH = 0.26;
+  addMesh(
+    createWorldUVBox(w - 0.22, mattressH, d - 0.24, 1.6),
+    materials.mattress,
+    cx,
+    mattressY0 + mattressH * 0.5,
+    cz
+  );
+  const mattressTopY = mattressY0 + mattressH; // 4.79m
+
+  // 6. Folded pale bedsheet cuff near head end
+  addMesh(
+    new THREE.BoxGeometry(w - 0.2, 0.045, 0.42),
+    sheetMat,
+    cx,
+    mattressTopY + 0.018,
+    cz + 0.26
+  );
+
+  // 7. Draped gothic burgundy quilt blanket covering lower 66% of bed + side overhangs
+  const quiltLen = d * 0.64;
+  const quiltCenterZ = b.minZ + 0.12 + quiltLen * 0.5;
+  addMesh(
+    new THREE.BoxGeometry(w - 0.16, 0.06, quiltLen),
+    quiltMat,
+    cx,
+    mattressTopY + 0.03,
+    quiltCenterZ
+  );
+  // Draped left & right blanket flaps hanging partially over the bed rails
+  const flapGeo = new THREE.BoxGeometry(0.055, 0.34, quiltLen - 0.04);
+  addMesh(flapGeo, quiltMat, b.minX + 0.055, mattressTopY - 0.13, quiltCenterZ, 0, 0, 0.04);
+  addMesh(flapGeo, quiltMat, b.maxX - 0.055, mattressTopY - 0.13, quiltCenterZ, 0, 0, -0.04);
+  // Draped blanket end tucked slightly over footboard
+  addMesh(
+    new THREE.BoxGeometry(w - 0.22, 0.22, 0.05),
+    quiltMat,
+    cx,
+    mattressTopY - 0.07,
+    b.minZ + 0.115
+  );
+
+  // 8. Two soft cushioned pillows leaning naturally against the headboard
+  const pillowGeo = new THREE.SphereGeometry(0.42, 12, 8);
+  const pLeft = addMesh(
+    pillowGeo,
+    pillowMat,
+    cx - 0.58,
+    mattressTopY + 0.13,
+    b.maxZ - 0.42,
+    0.34,
+    0.08,
+    0.04
+  );
+  pLeft.scale.set(1.12, 0.34, 0.68);
+
+  const pRight = addMesh(
+    pillowGeo,
+    pillowMat,
+    cx + 0.56,
+    mattressTopY + 0.13,
+    b.maxZ - 0.44,
+    0.3,
+    -0.12,
+    -0.03
+  );
+  pRight.scale.set(1.08, 0.32, 0.66);
+
+  // 9. Worn bedside floor rug in front of the bed foot
+  const rug = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.016, 1.05), materials.carpet);
+  rug.position.set(cx, floorY + 0.008, b.minZ - 0.58);
+  rug.receiveShadow = true;
+  group.add(rug);
+
+  tagObjectUserData(group, { interactKind: 'bed', hideSpotId: def.id });
+
+  return {
+    id: def.id,
+    name: def.name,
+    type: 'bed',
+    floor: def.floor,
+    room: def.room,
+    anchorPos: { ...def.anchorPos },
+    insidePos: { ...def.insidePos },
+    lookYaw: def.lookYaw,
+    exitPos: { ...def.exitPos },
+    mesh: group,
+  };
+}
+
 function buildUnderFurnitureHideSpot(
   def: HideSpotDef,
   materials: ManorMaterialSet
@@ -650,51 +875,12 @@ function buildUnderFurnitureHideSpot(
   const cx = (b.minX + b.maxX) * 0.5;
   const cz = (b.minZ + b.maxZ) * 0.5;
 
-  const isBed = def.id.includes('bed');
-
-  if (isBed) {
-    // Wooden bed frame base rail
-    const frameH = 0.16;
-    const frame = new THREE.Mesh(createWorldUVBox(w, frameH, d, 1.8), materials.darkOak);
-    frame.position.set(cx, b.minY + frameH * 0.5, cz);
-    frame.castShadow = true;
-    frame.receiveShadow = true;
-    group.add(frame);
-
-    // Dusty mattress on top of bed frame
-    const matH = Math.max(0.18, h - frameH);
-    const mattress = new THREE.Mesh(
-      createWorldUVBox(w - 0.12, matH, d - 0.12, 1.8),
-      materials.mattress
-    );
-    mattress.position.set(cx, b.minY + frameH + matH * 0.5, cz);
-    mattress.castShadow = true;
-    mattress.receiveShadow = true;
-    group.add(mattress);
-
-    // Tall wooden headboard along +Z edge (above crawlspace height)
-    const headboard = new THREE.Mesh(createWorldUVBox(w, 1.15, 0.12, 1.8), materials.darkOak);
-    headboard.position.set(cx, b.minY + 0.575, b.maxZ - 0.06);
-    headboard.castShadow = true;
-    headboard.receiveShadow = true;
-    group.add(headboard);
-
-    // Dusty pillows near headboard
-    for (const px of [cx - 0.65, cx + 0.65]) {
-      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.16, 0.45), materials.porcelain);
-      pillow.position.set(px, b.maxY + 0.08, b.maxZ - 0.45);
-      pillow.castShadow = true;
-      pillow.receiveShadow = true;
-      group.add(pillow);
-    }
-  } else {
-    // Heavy wooden tabletop
-    const top = new THREE.Mesh(createWorldUVBox(w, h, d, 1.8), materials.darkOak);
-    top.position.set(cx, b.minY + h * 0.5, cz);
-    top.castShadow = true;
-    top.receiveShadow = true;
-    group.add(top);
-  }
+  // Heavy wooden tabletop
+  const top = new THREE.Mesh(createWorldUVBox(w, h, d, 1.8), materials.darkOak);
+  top.position.set(cx, b.minY + h * 0.5, cz);
+  top.castShadow = true;
+  top.receiveShadow = true;
+  group.add(top);
 
   // Four thin corner legs matching collider layout
   const legSize = 0.11;
@@ -1353,12 +1539,15 @@ export class ManorWorld implements WorldInstance {
     });
     this.drawerById = new Map(this.drawers.map((d) => [d.id, d]));
 
-    // Build hiding spots (hollow slatted wardrobes & crawl-under tables/bed)
+    // Build hiding spots (hollow slatted wardrobes, interactive gothic bed & crawl-under tables)
+    const bedMaterials: THREE.Material[] = [];
     this.hideSpots = layout.hideSpots.map((def) => {
       const spot =
         def.type === 'wardrobe'
           ? buildWardrobeHideSpot(def, this.materials)
-          : buildUnderFurnitureHideSpot(def, this.materials);
+          : def.type === 'bed'
+            ? buildBedHideSpot(def, this.materials, bedMaterials)
+            : buildUnderFurnitureHideSpot(def, this.materials);
       this.root.add(spot.mesh);
       return spot;
     });
@@ -1384,7 +1573,7 @@ export class ManorWorld implements WorldInstance {
     );
     this.foyerLight = foyerLight;
     this.foyerBulbMat = foyerBulbMat;
-    this.fixtureMaterials = extraMaterials;
+    this.fixtureMaterials = [...extraMaterials, ...bedMaterials];
 
     // Configure dark atmospheric fog & background on target scene
     if (scene) {

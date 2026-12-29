@@ -639,9 +639,10 @@ export class PlayerController {
   }
 
   public enterWardrobe(spot: HideSpot): void {
+    const isBed = spot.type === 'bed';
     this.wardrobeSpot = spot;
     this.underFurnitureSpot = null;
-    this.isCrouching = false;
+    this.isCrouching = isBed;
     this.crouchToggled = false;
     this.isSprinting = false;
     this.isMoving = false;
@@ -649,7 +650,19 @@ export class PlayerController {
 
     const floorBaseY = (spot.floor - 1) * FLOOR_HEIGHT;
     const insideRelY = spot.insidePos.y - floorBaseY;
-    if (insideRelY >= 0.7) {
+    if (isBed) {
+      // Prone eye position tucked beneath the 46cm bed frame clearance
+      this.position = {
+        x: spot.insidePos.x,
+        y: floorBaseY,
+        z: spot.insidePos.z,
+      };
+      this.wardrobeEyePos = {
+        x: spot.insidePos.x,
+        y: insideRelY >= 0.12 ? spot.insidePos.y : floorBaseY + 0.26,
+        z: spot.insidePos.z,
+      };
+    } else if (insideRelY >= 0.7) {
       // insidePos provided as eye anchor
       this.position = {
         x: spot.insidePos.x,
@@ -670,7 +683,7 @@ export class PlayerController {
     this.floor = spot.floor;
     this.wardrobeCenterYaw = normalizeAngle(spot.lookYaw);
     this.yaw = this.wardrobeCenterYaw;
-    this.pitch = 0;
+    this.pitch = isBed ? 0.04 : 0;
 
     this.wardrobeStartCamPos.copy(this.camera.position);
     this.wardrobeBlend = 0;
@@ -686,6 +699,8 @@ export class PlayerController {
 
     this.position = { ...spot.exitPos };
     this.floor = getFloorFromY(this.position.y);
+    this.isCrouching = false;
+    this.crouchToggled = false;
     this.velY = 0;
     this.grounded = true;
     this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
@@ -779,17 +794,17 @@ export class PlayerController {
     if (!Number.isFinite(deltaYaw) || !Number.isFinite(deltaPitch)) return;
 
     if (this.wardrobeSpot) {
+      const isBed = this.wardrobeSpot.type === 'bed';
+      const maxYaw = isBed ? 0.85 : WARDROBE_PEEK_YAW;
+      const minPitch = isBed ? -0.14 : -WARDROBE_PEEK_PITCH;
+      const maxPitch = isBed ? 0.28 : WARDROBE_PEEK_PITCH;
       const nextRelYaw = clamp(
         normalizeAngle(this.yaw + deltaYaw - this.wardrobeCenterYaw),
-        -WARDROBE_PEEK_YAW,
-        WARDROBE_PEEK_YAW,
+        -maxYaw,
+        maxYaw,
       );
       this.yaw = normalizeAngle(this.wardrobeCenterYaw + nextRelYaw);
-      this.pitch = clamp(
-        this.pitch + deltaPitch,
-        -WARDROBE_PEEK_PITCH,
-        WARDROBE_PEEK_PITCH,
-      );
+      this.pitch = clamp(this.pitch + deltaPitch, minPitch, maxPitch);
     } else {
       this.yaw = normalizeAngle(this.yaw + deltaYaw);
       this.pitch = clamp(this.pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
@@ -806,13 +821,17 @@ export class PlayerController {
 
   public setYawPitch(yaw: number, pitch: number): void {
     if (this.wardrobeSpot) {
+      const isBed = this.wardrobeSpot.type === 'bed';
+      const maxYaw = isBed ? 0.85 : WARDROBE_PEEK_YAW;
+      const minPitch = isBed ? -0.14 : -WARDROBE_PEEK_PITCH;
+      const maxPitch = isBed ? 0.28 : WARDROBE_PEEK_PITCH;
       const relYaw = clamp(
         normalizeAngle(yaw - this.wardrobeCenterYaw),
-        -WARDROBE_PEEK_YAW,
-        WARDROBE_PEEK_YAW,
+        -maxYaw,
+        maxYaw,
       );
       this.yaw = normalizeAngle(this.wardrobeCenterYaw + relYaw);
-      this.pitch = clamp(pitch, -WARDROBE_PEEK_PITCH, WARDROBE_PEEK_PITCH);
+      this.pitch = clamp(pitch, minPitch, maxPitch);
     } else {
       this.yaw = normalizeAngle(yaw);
       this.pitch = clamp(pitch, -MAX_PITCH, MAX_PITCH);
@@ -880,7 +899,9 @@ export class PlayerController {
         ? this.underFurnitureSpot.id
         : null;
     const hidingType = this.wardrobeSpot
-      ? 'wardrobe'
+      ? this.wardrobeSpot.type === 'bed'
+        ? 'bed'
+        : 'wardrobe'
       : this.underFurnitureSpot
         ? 'under_furniture'
         : null;

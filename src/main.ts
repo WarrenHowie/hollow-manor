@@ -146,7 +146,7 @@ function main(): void {
     audio,
     onToggleWardrobe: (spot: HideSpot) => {
       const snap = player.getSnapshot();
-      if (snap.hidingType === 'wardrobe') {
+      if (snap.hidingType === 'wardrobe' || snap.hidingType === 'bed') {
         player.exitWardrobe();
       } else {
         player.enterWardrobe(spot);
@@ -162,6 +162,25 @@ function main(): void {
       puzzle.clearHighlight(inventory);
       player.exitPointerLock();
     },
+  };
+
+  // Frame the live 3D 1F Grand Hall & ominous Stalker silhouette behind the frameless title lobby
+  const applyMenuShowcasePose = (t: number): void => {
+    const camPos: Vec3Like = { x: -0.95, y: 0.0, z: 6.1 };
+    const lookYaw = -0.15 + Math.sin(t * 0.32) * 0.055;
+    const lookPitch = -0.02 + Math.cos(t * 0.24) * 0.014;
+    player.setPositionForTest(camPos);
+    player.setYawPitch(lookYaw, lookPitch);
+    player.setFlashlight(true);
+
+    const showStalker = gameMode === 'standard';
+    stalker.mesh.visible = showStalker;
+    if (showStalker) {
+      stalker.setPositionForTest(
+        { x: 0.28, y: 0.0, z: -1.75 },
+        -0.15 + Math.sin(t * 0.55) * 0.09,
+      );
+    }
   };
 
   const resetRun = (seed?: number, mode?: GameMode): void => {
@@ -222,6 +241,12 @@ function main(): void {
 
   const hud = new HUDManager(uiLayer, {
     onStartGame: (mode) => startGame(undefined, mode ?? gameMode),
+    onMenuModeChange: (mode) => {
+      if (phase === 'menu') {
+        gameMode = mode;
+        applyMenuShowcasePose(menuSwayTime);
+      }
+    },
     onResumeGame: () => resumeGame(),
     onRestartGame: () => startGame(undefined, gameMode),
     onSwitchMode: (mode) => startGame(undefined, mode),
@@ -276,8 +301,9 @@ function main(): void {
     },
   });
 
-  // Initial world/item setup behind title screen so foyer looks lived-in immediately
+  // Initial world/item setup behind title screen so the grand hall looks atmospheric immediately
   resetRun();
+  applyMenuShowcasePose(0);
 
   const tryInteract = () => {
     if (phase !== 'playing') return { handled: false };
@@ -294,8 +320,13 @@ function main(): void {
   const tryDropItem = () => {
     if (phase !== 'playing') return { dropped: null };
     const snap = player.getSnapshot();
-    if (snap.hidingType === 'wardrobe') {
-      hud.showToast('在衣柜内无法丢弃物品，请先按 E 走出', 'warn');
+    if (snap.hidingType === 'wardrobe' || snap.hidingType === 'bed') {
+      hud.showToast(
+        snap.hidingType === 'bed'
+          ? '在床底无法丢弃物品，请先按 E 爬出'
+          : '在衣柜内无法丢弃物品，请先按 E 走出',
+        'warn',
+      );
       return { dropped: null };
     }
     player.camera.getWorldDirection(tempCamDir);
@@ -380,7 +411,7 @@ function main(): void {
 
     if (phase === 'menu') {
       menuSwayTime += dt;
-      player.setYawPitch(Math.PI + Math.sin(menuSwayTime * 0.35) * 0.08, -0.04 + Math.cos(menuSwayTime * 0.25) * 0.02);
+      applyMenuShowcasePose(menuSwayTime);
       player.update(dt, world, false);
       world.update(dt);
       inventory.syncDrawerItems(world.drawers);

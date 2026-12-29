@@ -293,6 +293,10 @@ function isBlockedByWall(
       if (pointDistanceToAABB(targetPoint, collider) <= 0.7) {
         continue;
       }
+    } else if (targetKind === 'bed' && collider.tag === 'furniture') {
+      if (pointDistanceToAABB(targetPoint, collider) <= 1.55) {
+        continue;
+      }
     } else if (targetKind === 'crate' && collider.tag === 'crate') {
       continue;
     } else if (targetKind === 'exit' && collider.tag === 'exit') {
@@ -379,15 +383,16 @@ export class PuzzleManager {
     inventory: InventorySystem,
     cameraDir: Vec3Like,
   ): InteractTarget | null {
-    // 1. If already hiding inside a wardrobe, immediately prioritize exiting it.
-    if (player.hidingType === 'wardrobe' && player.hidingSpotId) {
+    // 1. If already hiding inside a wardrobe or under a bed, immediately prioritize exiting it.
+    if ((player.hidingType === 'wardrobe' || player.hidingType === 'bed') && player.hidingSpotId) {
       const spot = world.hideSpots.find((h) => h.id === player.hidingSpotId);
       this.clearHighlight(inventory);
       if (spot) {
+        const isBed = player.hidingType === 'bed';
         return {
-          kind: 'wardrobe',
+          kind: isBed ? 'bed' : 'wardrobe',
           id: spot.id,
-          label: '[E] 走出衣柜',
+          label: isBed ? '[E] 爬出床底' : '[E] 走出衣柜',
           sublabel: spot.name,
           distance: 0,
           canAct: true,
@@ -450,29 +455,48 @@ export class PuzzleManager {
       candidates.push({ target, score });
     };
 
-    // 2. Wardrobes (hideSpots of type 'wardrobe')
+    // 2. Wardrobes & Interactive Beds
     for (const spot of world.hideSpots) {
-      if (spot.type !== 'wardrobe') continue;
       const floorY = FLOOR_ELEVATIONS[spot.floor];
       if (Math.abs(floorY - player.position.y) > 2.2) continue;
 
-      const p = spot.anchorPos;
-      consider(
-        'wardrobe',
-        spot.id,
-        '[E] 躲入衣柜',
-        spot.name,
-        true,
-        spot.mesh,
-        {
-          minX: p.x - 0.55,
-          maxX: p.x + 0.55,
-          minY: floorY + 0.25,
-          maxY: floorY + 2.1,
-          minZ: p.z - 0.55,
-          maxZ: p.z + 0.55,
-        },
-      );
+      if (spot.type === 'wardrobe') {
+        const p = spot.anchorPos;
+        consider(
+          'wardrobe',
+          spot.id,
+          '[E] 躲入衣柜',
+          spot.name,
+          true,
+          spot.mesh,
+          {
+            minX: p.x - 0.55,
+            maxX: p.x + 0.55,
+            minY: floorY + 0.25,
+            maxY: floorY + 2.1,
+            minZ: p.z - 0.55,
+            maxZ: p.z + 0.55,
+          },
+        );
+      } else if (spot.type === 'bed') {
+        const p = spot.anchorPos;
+        consider(
+          'bed',
+          spot.id,
+          '[E] 钻入床底躲藏',
+          `${spot.name} · 低姿隐蔽`,
+          true,
+          spot.mesh,
+          {
+            minX: p.x - 1.38,
+            maxX: p.x + 1.38,
+            minY: floorY + 0.05,
+            maxY: floorY + 1.15,
+            minZ: p.z - 1.28,
+            maxZ: p.z + 1.28,
+          },
+        );
+      }
     }
 
     // 3. Pickable world items (unpicked, not hidden in closed crate, drawer open > 0.45)
@@ -719,18 +743,28 @@ export class PuzzleManager {
     };
 
     switch (target.kind) {
-      case 'wardrobe': {
-        const spot = world.hideSpots.find((h) => h.id === target.id && h.type === 'wardrobe');
+      case 'wardrobe':
+      case 'bed': {
+        const spot = world.hideSpots.find(
+          (h) => h.id === target.id && (h.type === 'wardrobe' || h.type === 'bed'),
+        );
         if (!spot) {
           return { handled: false };
         }
-        const wasHiding = player.hidingType === 'wardrobe';
+        const isBed = spot.type === 'bed';
+        const wasHiding = player.hidingType === spot.type;
         const toggleResult = callbacks.onToggleWardrobe?.(spot);
         if (toggleResult === false) {
           return { handled: false };
         }
         callbacks.audio?.playWardrobeToggle();
-        const message = wasHiding ? '已走出衣柜' : '已躲入衣柜（按 E 走出，切勿发出声响）';
+        const message = isBed
+          ? wasHiding
+            ? '已爬出床底'
+            : '已钻入床底躲藏（按 E 爬出，屏住呼吸）'
+          : wasHiding
+            ? '已走出衣柜'
+            : '已躲入衣柜（按 E 走出，切勿发出声响）';
         toast(message, 'info');
         return { handled: true, toast: message, tone: 'info' };
       }
@@ -925,8 +959,11 @@ export class PuzzleManager {
     cameraDir: Vec3Like,
     callbacks: PuzzleInteractCallbacks,
   ): DropItemResult {
-    if (player.hidingType === 'wardrobe') {
-      const message = '衣柜内空间狭窄，无法丢弃物品';
+    if (player.hidingType === 'wardrobe' || player.hidingType === 'bed') {
+      const message =
+        player.hidingType === 'bed'
+          ? '床底空间狭窄，无法丢弃物品，请先按 E 爬出'
+          : '衣柜内空间狭窄，无法丢弃物品';
       callbacks.onToast?.(message, 'warning');
       return { dropped: null, toast: message };
     }

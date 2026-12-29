@@ -88,16 +88,16 @@ export interface DrawerObject {
 export interface HideSpot {
   id: string;
   name: string;
-  type: 'wardrobe' | 'under_furniture';
+  type: 'wardrobe' | 'bed' | 'under_furniture';
   floor: FloorNumber;
   room: string;
   /** Standing/interaction target center */
   anchorPos: Vec3Like;
-  /** For wardrobe: exact eye/body anchor inside wardrobe */
+  /** For wardrobe/bed: exact eye/body anchor inside hiding spot */
   insidePos: Vec3Like;
-  /** For wardrobe: yaw angle looking straight out through the louver slats */
+  /** For wardrobe/bed: yaw angle looking straight out */
   lookYaw: number;
-  /** For wardrobe: safe position outside when exiting */
+  /** For wardrobe/bed: safe position outside when exiting */
   exitPos: Vec3Like;
   /** For under_furniture: XZ bounds where crouching player counts as hidden */
   zone?: {
@@ -225,7 +225,7 @@ export interface WorldItemInstance {
 }
 
 export interface InteractTarget {
-  kind: 'item' | 'door' | 'drawer' | 'wardrobe' | 'breaker' | 'crate' | 'exit';
+  kind: 'item' | 'door' | 'drawer' | 'wardrobe' | 'bed' | 'breaker' | 'crate' | 'exit';
   id: string;
   label: string;
   sublabel?: string;
@@ -247,7 +247,7 @@ export interface PlayerSnapshot {
   stamina: number;
   maxStamina: number;
   hidingSpotId: string | null;
-  hidingType: 'wardrobe' | 'under_furniture' | null;
+  hidingType: 'wardrobe' | 'bed' | 'under_furniture' | null;
 }
 
 export interface StalkerSnapshot {
@@ -277,7 +277,7 @@ export interface HUDStateSnapshot {
   maxStamina: number;
   isCrouching: boolean;
   isHiding: boolean;
-  hidingType: 'wardrobe' | 'under_furniture' | null;
+  hidingType: 'wardrobe' | 'bed' | 'under_furniture' | null;
   flashlightOn: boolean;
   inventory: InventorySnapshot;
   locks: ExitLocksState;
@@ -319,6 +319,7 @@ export interface HorrorAudioEngine {
 
 export interface UICallbacks {
   onStartGame: (mode?: GameMode) => void;
+  onMenuModeChange?: (mode: GameMode) => void;
   onResumeGame: () => void;
   onRestartGame: () => void;
   onSwitchMode?: (mode: GameMode) => void;
