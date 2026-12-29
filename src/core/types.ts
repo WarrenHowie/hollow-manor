@@ -6,6 +6,8 @@ export type ItemId = 'fuse' | 'bolt_cutters' | 'crowbar' | 'exit_key';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'dying' | 'dead' | 'escaped';
 
+export type GameMode = 'standard' | 'free';
+
 export type StalkerState = 'patrol' | 'investigate' | 'chase' | 'search' | 'attacking';
 
 export interface Vec3Like {
@@ -267,6 +269,7 @@ export interface InventorySnapshot {
 
 export interface HUDStateSnapshot {
   phase: GamePhase;
+  mode: GameMode;
   pointerLocked: boolean;
   floor: FloorNumber;
   roomName: string;
@@ -315,9 +318,10 @@ export interface HorrorAudioEngine {
 }
 
 export interface UICallbacks {
-  onStartGame: () => void;
+  onStartGame: (mode?: GameMode) => void;
   onResumeGame: () => void;
   onRestartGame: () => void;
+  onSwitchMode?: (mode: GameMode) => void;
   onSensitivityChange: (value: number) => void;
   onToggleMute: () => void;
   onSelectSlot: (index: 0 | 1 | 2) => void;

@@ -4,11 +4,13 @@ import { createHorrorAudio } from './audio/HorrorAudio.ts';
 import { clamp, getRoomLabel } from './core/math.ts';
 import type {
   FloorNumber,
+  GameMode,
   GamePhase,
   HideSpot,
   HUDStateSnapshot,
   InteractTarget,
   SoundEvent,
+  StalkerSnapshot,
   Vec3Like,
 } from './core/types.ts';
 import { PlayerController } from './entities/PlayerController.ts';
@@ -19,6 +21,17 @@ import type { PuzzleInteractCallbacks } from './gameplay/PuzzleManager.ts';
 import { createSeededRng } from './gameplay/spawnValidator.ts';
 import { HUDManager } from './ui/HUDManager.ts';
 import { createManorWorld } from './world/ManorWorld.ts';
+
+const FREE_MODE_STALKER_SNAPSHOT: StalkerSnapshot = {
+  position: { x: 0, y: 100, z: 0 },
+  yaw: 0,
+  floor: 3,
+  state: 'patrol',
+  distanceToPlayer: 999,
+  hasLineOfSight: false,
+  pathLength: 0,
+  witnessedHideSpotId: null,
+};
 
 function main(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -47,6 +60,7 @@ function main(): void {
   const audio = createHorrorAudio();
 
   let phase: GamePhase = 'menu';
+  let gameMode: GameMode = 'standard';
   let elapsedSeconds = 0;
   let timesSpotted = 0;
   let noiseAlertLevel = 0;
@@ -57,7 +71,9 @@ function main(): void {
   const tempCamDir = new THREE.Vector3();
 
   const emitSound = (event: SoundEvent): void => {
-    stalker.onSoundEvent(event);
+    if (gameMode === 'standard') {
+      stalker.onSoundEvent(event);
+    }
     const normalized = clamp((event.radius - 3.5) / 16.5, 0, 1);
     noiseAlertLevel = Math.max(noiseAlertLevel, normalized);
   };
@@ -148,7 +164,10 @@ function main(): void {
     },
   };
 
-  const resetRun = (seed?: number): void => {
+  const resetRun = (seed?: number, mode?: GameMode): void => {
+    if (mode !== undefined) {
+      gameMode = mode;
+    }
     const rng = seed !== undefined ? createSeededRng(seed) : Math.random;
     elapsedSeconds = 0;
     timesSpotted = 0;
@@ -158,13 +177,19 @@ function main(): void {
     puzzle.reset(world, inventory, rng);
     player.reset();
     stalker.reset(world, rng);
+    stalker.mesh.visible = gameMode === 'standard';
   };
 
-  const startGame = (seed?: number): void => {
+  const startGame = (seed?: number, mode?: GameMode): void => {
     audio.unlock();
-    resetRun(seed);
+    resetRun(seed, mode);
     phase = 'playing';
-    hud.showToast('解除 1F 大门上的 3 道锁即可逃生。尽量保持安静！', 'info');
+    hud.showToast(
+      gameMode === 'free'
+        ? '自由模式：无追猎者干扰，安心探索三层古宅并解开三道门锁！'
+        : '解除 1F 大门上的 3 道锁即可逃生。尽量保持安静！',
+      gameMode === 'free' ? 'success' : 'info',
+    );
     if (!hud.isTouchMode()) {
       try {
         player.requestPointerLock();
@@ -196,9 +221,10 @@ function main(): void {
   };
 
   const hud = new HUDManager(uiLayer, {
-    onStartGame: () => startGame(),
+    onStartGame: (mode) => startGame(undefined, mode ?? gameMode),
     onResumeGame: () => resumeGame(),
-    onRestartGame: () => startGame(),
+    onRestartGame: () => startGame(undefined, gameMode),
+    onSwitchMode: (mode) => startGame(undefined, mode),
     onPauseGame: () => pauseGame(),
     onSensitivityChange: (value: number) => {
       player.setSensitivity(value);
@@ -375,7 +401,9 @@ function main(): void {
 
       const targetedItemUid = currentTarget?.kind === 'item' ? currentTarget.id : null;
       inventory.update(dt, targetedItemUid);
-      stalker.update(dt, world, playerSnap, elapsedSeconds);
+      if (gameMode === 'standard') {
+        stalker.update(dt, world, playerSnap, elapsedSeconds);
+      }
     } else if (phase === 'dying') {
       world.update(dt);
       const playerSnap = player.getSnapshot();
@@ -390,13 +418,15 @@ function main(): void {
     noiseAlertLevel = Math.max(0, noiseAlertLevel - dt * 0.72);
 
     const playerSnap = player.getSnapshot();
-    const stalkerSnap = stalker.getSnapshot();
+    const stalkerSnap =
+      gameMode === 'free' ? FREE_MODE_STALKER_SNAPSHOT : stalker.getSnapshot();
     audio.update(dt, playerSnap, stalkerSnap, phase);
 
     renderer.render(scene, player.camera);
 
     const hudState: HUDStateSnapshot = {
       phase,
+      mode: gameMode,
       pointerLocked: player.isPointerLocked(),
       floor: playerSnap.floor,
       roomName: getRoomLabel(playerSnap.floor, playerSnap.position.x, playerSnap.position.z),
@@ -429,9 +459,11 @@ function main(): void {
   const debugBridge = {
     getState: () => {
       const p = player.getSnapshot();
-      const s = stalker.getSnapshot();
+      const s = gameMode === 'free' ? FREE_MODE_STALKER_SNAPSHOT : stalker.getSnapshot();
       return {
         phase,
+        mode: gameMode,
+        stalkerVisible: stalker.mesh.visible,
         elapsedSeconds,
         timesSpotted,
         player: p,
@@ -499,8 +531,8 @@ function main(): void {
         exitPos: world.exitRig.position,
       };
     },
-    startGame: (seed?: number) => startGame(seed),
-    restartGame: (seed?: number) => startGame(seed),
+    startGame: (seed?: number, mode?: GameMode) => startGame(seed, mode),
+    restartGame: (seed?: number, mode?: GameMode) => startGame(seed, mode),
     interact: () => tryInteract(),
     dropItem: () => tryDropItem(),
     selectSlot: (index: 0 | 1 | 2) => inventory.selectSlot(index),

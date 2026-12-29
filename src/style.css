@@ -2405,3 +2405,175 @@ body {
     font-size: 12px;
   }
 }
+
+/* ==========================================================================
+   Game Mode Selector, Free Mode Badge & Mode-Switch Actions
+   ========================================================================== */
+
+.hm-mode-badge {
+  display: none;
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(68, 168, 118, 0.2);
+  border: 1px solid rgba(92, 191, 132, 0.55);
+  color: #8ee2b4;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.hm-mode-badge.is-visible {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hm-mode-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 520px;
+  margin: 0 auto 14px;
+}
+
+.hm-mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(236, 228, 216, 0.16);
+  background: rgba(14, 16, 24, 0.72);
+  color: var(--hm-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease, transform 0.14s ease;
+}
+
+.hm-mode-btn strong {
+  font-size: 14px;
+  color: var(--hm-bone);
+  letter-spacing: 0.03em;
+}
+
+.hm-mode-btn span {
+  font-size: 11.5px;
+  color: var(--hm-muted);
+}
+
+.hm-mode-btn:hover {
+  border-color: rgba(217, 155, 56, 0.48);
+  background: rgba(24, 22, 28, 0.85);
+}
+
+.hm-mode-btn.is-selected {
+  border-color: rgba(226, 166, 66, 0.88);
+  background: linear-gradient(180deg, rgba(217, 155, 56, 0.2), rgba(217, 155, 56, 0.07));
+  box-shadow: 0 0 0 1px rgba(217, 155, 56, 0.25), 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.hm-mode-btn.is-selected strong {
+  color: #f6d598;
+}
+
+.hm-mode-btn.is-selected span {
+  color: #dfd0b6;
+}
+
+.hm-mode-btn-free.is-selected {
+  border-color: rgba(92, 191, 132, 0.88);
+  background: linear-gradient(180deg, rgba(72, 172, 120, 0.22), rgba(50, 130, 92, 0.08));
+  box-shadow: 0 0 0 1px rgba(92, 191, 132, 0.25), 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.hm-mode-btn-free.is-selected strong {
+  color: #9ce8be;
+}
+
+.hm-mode-btn-free.is-selected span {
+  color: #c8e6d6;
+}
+
+.hm-btn-primary.is-free-mode {
+  background: linear-gradient(180deg, #4fb280 0%, #2f7d58 100%);
+  color: #08150f;
+  box-shadow: 0 8px 24px rgba(52, 158, 108, 0.35);
+}
+
+.hm-btn-primary.is-free-mode:hover {
+  filter: brightness(1.08);
+}
+
+.hm-btn-free-alt {
+  background: rgba(68, 168, 118, 0.16);
+  border: 1px solid rgba(92, 191, 132, 0.52);
+  color: #9ce8be;
+}
+
+.hm-btn-free-alt:hover {
+  background: rgba(68, 168, 118, 0.28);
+  border-color: rgba(112, 212, 154, 0.78);
+}
+
+.hm-btn-mode-switch.is-free-target {
+  border-color: rgba(92, 191, 132, 0.44);
+  color: #9ce8be;
+}
+
+.hm-btn-conditional {
+  display: none;
+}
+
+.hm-btn-conditional.is-visible {
+  display: inline-flex;
+}
+
+@media (max-width: 560px) {
+  .hm-mode-picker {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .hm-mode-btn {
+    padding: 8px 10px;
+  }
+
+  .hm-mode-btn strong {
+    font-size: 13px;
+  }
+
+  .hm-mode-btn span {
+    font-size: 10.5px;
+  }
+
+  .hm-mode-badge {
+    font-size: 9.5px;
+    padding: 1px 5px;
+  }
+}
+
+@media (max-height: 520px) {
+  .hm-btn-mode-switch {
+    grid-column: 1 / -1;
+  }
+
+  .hm-mode-picker {
+    margin: 6px auto 8px;
+    gap: 8px;
+  }
+
+  .hm-mode-btn {
+    padding: 5px 10px;
+  }
+
+  .hm-mode-btn strong {
+    font-size: 12px;
+  }
+
+  .hm-mode-btn span {
+    font-size: 10px;
+  }
+}
+

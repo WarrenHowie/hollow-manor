@@ -1,6 +1,7 @@
 import { ITEM_METADATA } from '../core/constants.ts';
 import { clamp } from '../core/math.ts';
 import type {
+  GameMode,
   GamePhase,
   HUDStateSnapshot,
   InteractTarget,
@@ -138,6 +139,7 @@ export class HUDManager {
 
   // Top-left status & checklist
   private readonly floorBadge: HTMLSpanElement;
+  private readonly modeBadge: HTMLSpanElement;
   private readonly roomLabel: HTMLSpanElement;
   private readonly locksCount: HTMLSpanElement;
   private readonly lockShutterRow: HTMLLIElement;
@@ -171,11 +173,18 @@ export class HUDManager {
   private readonly dropHint: HTMLSpanElement;
   private readonly slots: [SlotRefs, SlotRefs, SlotRefs];
 
+  // Menu & Mode controls
+  private readonly btnModeStandard: HTMLButtonElement;
+  private readonly btnModeFree: HTMLButtonElement;
+  private readonly btnStart: HTMLButtonElement;
+
   // Pause controls
+  private readonly pauseSubEl: HTMLElement;
   private readonly sensitivitySlider: HTMLInputElement;
   private readonly sensitivityValue: HTMLSpanElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly touchToggleButton: HTMLButtonElement;
+  private readonly modeSwitchPauseButton: HTMLButtonElement;
 
   // Touch controls layer
   private readonly touchLayer: HTMLDivElement;
@@ -194,12 +203,18 @@ export class HUDManager {
   private readonly deathTimeVal: HTMLElement;
   private readonly deathLocksVal: HTMLElement;
   private readonly deathSpottedVal: HTMLElement;
+  private readonly winTitleEl: HTMLElement;
+  private readonly winDescEl: HTMLElement;
   private readonly winTimeVal: HTMLElement;
   private readonly winSpottedVal: HTMLElement;
   private readonly winLocksVal: HTMLElement;
+  private readonly btnRestartWin: HTMLButtonElement;
+  private readonly btnTryStandardWin: HTMLButtonElement;
 
   // Internal state & timers
   private currentPhase: GamePhase | null = null;
+  private selectedMenuMode: GameMode = 'standard';
+  private currentMode: GameMode = 'standard';
   private toastTimer: number | null = null;
   private jumpScareTimer: number | null = null;
   private manualJumpScareActive = false;
@@ -239,6 +254,7 @@ export class HUDManager {
     this.winScreen = this.mustQuery<HTMLElement>('.hm-screen-escaped');
 
     this.floorBadge = this.mustQuery<HTMLSpanElement>('[data-hm="floor-badge"]');
+    this.modeBadge = this.mustQuery<HTMLSpanElement>('[data-hm="mode-badge"]');
     this.roomLabel = this.mustQuery<HTMLSpanElement>('[data-hm="room-label"]');
     this.locksCount = this.mustQuery<HTMLSpanElement>('[data-hm="locks-count"]');
     this.lockShutterRow = this.mustQuery<HTMLLIElement>('[data-hm="lock-shutter"]');
@@ -283,10 +299,16 @@ export class HUDManager {
     };
     this.slots = [makeSlotRef(0), makeSlotRef(1), makeSlotRef(2)];
 
+    this.btnModeStandard = this.mustQuery<HTMLButtonElement>('#btn-mode-standard');
+    this.btnModeFree = this.mustQuery<HTMLButtonElement>('#btn-mode-free');
+    this.btnStart = this.mustQuery<HTMLButtonElement>('#btn-start');
+
+    this.pauseSubEl = this.mustQuery<HTMLElement>('[data-hm="pause-sub"]');
     this.sensitivitySlider = this.mustQuery<HTMLInputElement>('#slider-sensitivity');
     this.sensitivityValue = this.mustQuery<HTMLSpanElement>('[data-hm="sensitivity-value"]');
     this.muteButton = this.mustQuery<HTMLButtonElement>('#btn-mute');
     this.touchToggleButton = this.mustQuery<HTMLButtonElement>('#btn-touch-toggle');
+    this.modeSwitchPauseButton = this.mustQuery<HTMLButtonElement>('#btn-mode-switch-pause');
 
     this.touchLayer = this.mustQuery<HTMLDivElement>('#touch-controls-layer');
     this.touchLookZone = this.mustQuery<HTMLDivElement>('#touch-look-zone');
@@ -305,11 +327,16 @@ export class HUDManager {
     this.deathTimeVal = this.mustQuery<HTMLElement>('[data-hm="death-time"]');
     this.deathLocksVal = this.mustQuery<HTMLElement>('[data-hm="death-locks"]');
     this.deathSpottedVal = this.mustQuery<HTMLElement>('[data-hm="death-spotted"]');
+    this.winTitleEl = this.mustQuery<HTMLElement>('[data-hm="win-title"]');
+    this.winDescEl = this.mustQuery<HTMLElement>('[data-hm="win-desc"]');
     this.winTimeVal = this.mustQuery<HTMLElement>('[data-hm="win-time"]');
     this.winSpottedVal = this.mustQuery<HTMLElement>('[data-hm="win-spotted"]');
     this.winLocksVal = this.mustQuery<HTMLElement>('[data-hm="win-locks"]');
+    this.btnRestartWin = this.mustQuery<HTMLButtonElement>('#btn-restart-win');
+    this.btnTryStandardWin = this.mustQuery<HTMLButtonElement>('#btn-try-standard-win');
 
     this.bindEvents();
+    this.syncMenuModeSelection();
     this.applyPhaseVisibility('menu');
     this.setTouchMode(detectInitialTouchMode());
   }
@@ -371,7 +398,11 @@ export class HUDManager {
       this.setTouchSprint(false);
     }
 
-    if (isPlaying) {
+    this.currentMode = state.mode;
+    const isFreeMode = state.mode === 'free';
+    this.modeBadge.classList.toggle('is-visible', isFreeMode);
+
+    if (isPlaying && !isFreeMode) {
       const floorGap =
         state.stalkerFloor !== undefined ? Math.abs(state.stalkerFloor - state.floor) : 0;
       const effectiveThreatDist = state.stalkerDistance + floorGap * 5.0;
@@ -586,6 +617,21 @@ export class HUDManager {
       this.muteButton.classList.toggle('is-muted', state.muted);
       this.muteButton.setAttribute('aria-pressed', String(state.muted));
 
+      const pauseSubText = isFreeMode
+        ? '自由探索模式（无追猎者），随时可切回标准模式。'
+        : '屏住呼吸，黑暗中的脚步尚未远去。';
+      if (this.pauseSubEl.textContent !== pauseSubText) {
+        this.pauseSubEl.textContent = pauseSubText;
+      }
+
+      const switchLabel = isFreeMode
+        ? '切为标准模式（开启追猎者）'
+        : '切为自由模式（无追猎者）';
+      if (this.modeSwitchPauseButton.textContent !== switchLabel) {
+        this.modeSwitchPauseButton.textContent = switchLabel;
+      }
+      this.modeSwitchPauseButton.classList.toggle('is-free-target', !isFreeMode);
+
       this.syncTouchToggleButton();
     }
 
@@ -603,8 +649,20 @@ export class HUDManager {
 
     // Update Escape Victory Screen stats
     if (state.phase === 'escaped') {
+      const winTitle = isFreeMode ? '自由探索通关！' : '成功逃离空宅！';
+      const winDesc = isFreeMode
+        ? '你已摸清三层古宅动线与三道门锁解法，准备好挑战持械追猎者了吗？'
+        : '你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。';
+      const restartWinText = isFreeMode ? '再次自由探索' : '再次逃生';
+      if (this.winTitleEl.textContent !== winTitle) this.winTitleEl.textContent = winTitle;
+      if (this.winDescEl.textContent !== winDesc) this.winDescEl.textContent = winDesc;
+      if (this.btnRestartWin.textContent !== restartWinText) {
+        this.btnRestartWin.textContent = restartWinText;
+      }
+      this.btnTryStandardWin.classList.toggle('is-visible', isFreeMode);
+
       const timeStr = formatDuration(state.elapsedSeconds);
-      const spottedStr = `${state.timesSpotted} 次`;
+      const spottedStr = isFreeMode ? '无追猎者' : `${state.timesSpotted} 次`;
       const locksStr = `${locksCleared} / 3`;
       if (this.winTimeVal.textContent !== timeStr) this.winTimeVal.textContent = timeStr;
       if (this.winSpottedVal.textContent !== spottedStr) {
@@ -852,20 +910,83 @@ export class HUDManager {
     );
   }
 
+  private syncMenuModeSelection(): void {
+    const isFree = this.selectedMenuMode === 'free';
+    this.btnModeStandard.classList.toggle('is-selected', !isFree);
+    this.btnModeStandard.setAttribute('aria-pressed', String(!isFree));
+    this.btnModeFree.classList.toggle('is-selected', isFree);
+    this.btnModeFree.setAttribute('aria-pressed', String(isFree));
+    this.btnStart.textContent = isFree ? '进入古宅（自由模式）' : '进入古宅（标准模式）';
+    this.btnStart.classList.toggle('is-free-mode', isFree);
+  }
+
   private bindEvents(): void {
     const { signal } = this.abortController;
 
-    const btnStart = this.mustQuery<HTMLButtonElement>('#btn-start');
     const btnResume = this.mustQuery<HTMLButtonElement>('#btn-resume');
     const btnRestartPause = this.mustQuery<HTMLButtonElement>('#btn-restart-pause');
     const btnRestartDeath = this.mustQuery<HTMLButtonElement>('#btn-restart-death');
-    const btnRestartWin = this.mustQuery<HTMLButtonElement>('#btn-restart-win');
+    const btnTryFreeDeath = this.mustQuery<HTMLButtonElement>('#btn-try-free-death');
 
-    btnStart.addEventListener(
+    this.btnModeStandard.addEventListener(
       'click',
       () => {
-        btnStart.blur();
-        this.callbacks.onStartGame();
+        this.btnModeStandard.blur();
+        this.selectedMenuMode = 'standard';
+        this.syncMenuModeSelection();
+      },
+      { signal },
+    );
+
+    this.btnModeFree.addEventListener(
+      'click',
+      () => {
+        this.btnModeFree.blur();
+        this.selectedMenuMode = 'free';
+        this.syncMenuModeSelection();
+      },
+      { signal },
+    );
+
+    this.btnStart.addEventListener(
+      'click',
+      () => {
+        this.btnStart.blur();
+        this.callbacks.onStartGame(this.selectedMenuMode);
+      },
+      { signal },
+    );
+
+    this.modeSwitchPauseButton.addEventListener(
+      'click',
+      () => {
+        this.modeSwitchPauseButton.blur();
+        const nextMode: GameMode = this.currentMode === 'free' ? 'standard' : 'free';
+        this.selectedMenuMode = nextMode;
+        this.syncMenuModeSelection();
+        this.callbacks.onSwitchMode?.(nextMode);
+      },
+      { signal },
+    );
+
+    btnTryFreeDeath.addEventListener(
+      'click',
+      () => {
+        btnTryFreeDeath.blur();
+        this.selectedMenuMode = 'free';
+        this.syncMenuModeSelection();
+        this.callbacks.onSwitchMode?.('free');
+      },
+      { signal },
+    );
+
+    this.btnTryStandardWin.addEventListener(
+      'click',
+      () => {
+        this.btnTryStandardWin.blur();
+        this.selectedMenuMode = 'standard';
+        this.syncMenuModeSelection();
+        this.callbacks.onSwitchMode?.('standard');
       },
       { signal },
     );
@@ -891,7 +1012,7 @@ export class HUDManager {
     };
     bindRestart(btnRestartPause);
     bindRestart(btnRestartDeath);
-    bindRestart(btnRestartWin);
+    bindRestart(this.btnRestartWin);
 
     this.muteButton.addEventListener(
       'click',
@@ -1229,6 +1350,7 @@ export class HUDManager {
           <div class="hm-location-row">
             <span class="hm-floor-badge" data-hm="floor-badge">1F</span>
             <span class="hm-room-label" data-hm="room-label">大门前厅</span>
+            <span class="hm-mode-badge" data-hm="mode-badge">自由</span>
           </div>
           <div class="hm-checklist-header">
             <span>大门三道封锁</span>
@@ -1351,8 +1473,19 @@ export class HUDManager {
             </div>
           </div>
 
+          <div class="hm-mode-picker" role="group" aria-label="选择游戏模式">
+            <button id="btn-mode-standard" type="button" class="hm-mode-btn is-selected" aria-pressed="true">
+              <strong>标准模式</strong>
+              <span>持械追猎者巡逻追击</span>
+            </button>
+            <button id="btn-mode-free" type="button" class="hm-mode-btn hm-mode-btn-free" aria-pressed="false">
+              <strong>自由模式</strong>
+              <span>无追猎者 · 熟悉地图与解谜</span>
+            </button>
+          </div>
+
           <div class="hm-menu-actions">
-            <button id="btn-start" type="button" class="hm-btn hm-btn-primary">进入古宅</button>
+            <button id="btn-start" type="button" class="hm-btn hm-btn-primary">进入古宅（标准模式）</button>
           </div>
         </div>
       </section>
@@ -1361,7 +1494,7 @@ export class HUDManager {
       <section class="hm-overlay hm-screen-pause" aria-label="暂停菜单">
         <div class="hm-modal-card hm-pause-card">
           <h2 class="hm-modal-title">已暂停</h2>
-          <p class="hm-modal-sub">屏住呼吸，黑暗中的脚步尚未远去。</p>
+          <p class="hm-modal-sub" data-hm="pause-sub">屏住呼吸，黑暗中的脚步尚未远去。</p>
 
           <div class="hm-setting-group">
             <div class="hm-setting-row">
@@ -1385,6 +1518,9 @@ export class HUDManager {
             </button>
             <button id="btn-touch-toggle" type="button" class="hm-btn hm-btn-ghost" aria-pressed="false">
               触控按键: 关闭
+            </button>
+            <button id="btn-mode-switch-pause" type="button" class="hm-btn hm-btn-ghost hm-btn-mode-switch">
+              切为自由模式（无追猎者）
             </button>
           </div>
 
@@ -1419,6 +1555,7 @@ export class HUDManager {
 
           <div class="hm-modal-actions">
             <button id="btn-restart-death" type="button" class="hm-btn hm-btn-danger">重新挑战</button>
+            <button id="btn-try-free-death" type="button" class="hm-btn hm-btn-free-alt">自由模式熟悉地图</button>
           </div>
         </div>
       </section>
@@ -1427,8 +1564,8 @@ export class HUDManager {
       <section class="hm-overlay hm-screen-escaped" aria-label="逃脱成功">
         <div class="hm-modal-card hm-win-card">
           <div class="hm-win-eyebrow">月色破雾 · 生还归来</div>
-          <h2 class="hm-win-title">成功逃离空宅！</h2>
-          <p class="hm-win-desc">你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。</p>
+          <h2 class="hm-win-title" data-hm="win-title">成功逃离空宅！</h2>
+          <p class="hm-win-desc" data-hm="win-desc">你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。</p>
 
           <div class="hm-stats-grid hm-stats-moonlight">
             <div class="hm-stat-item">
@@ -1447,6 +1584,9 @@ export class HUDManager {
 
           <div class="hm-modal-actions">
             <button id="btn-restart-win" type="button" class="hm-btn hm-btn-moonlight">再次逃生</button>
+            <button id="btn-try-standard-win" type="button" class="hm-btn hm-btn-primary hm-btn-conditional">
+              挑战标准模式（开启追猎者）
+            </button>
           </div>
         </div>
       </section>
