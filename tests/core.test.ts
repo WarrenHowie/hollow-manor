@@ -147,10 +147,26 @@ test('Smooth stair slopes resolve 1F <-> 2F <-> 3F elevation continuously', () =
   assert.equal(y, 0.0);
 });
 
-test('Crouch-under hiding clearance and cross-floor line-of-sight occlusion work correctly', () => {
+test('Crouch-under hiding clearance, interactive bed hide spot, and cross-floor LOS occlusion work correctly', () => {
   const { staticColliders, hideSpots } = MANOR_LAYOUT;
   const underSpots = hideSpots.filter((h) => h.type === 'under_furniture');
-  assert.ok(underSpots.length >= 3, 'Expected >= 3 crawl-under hiding spots');
+  const bedSpots = hideSpots.filter((h) => h.type === 'bed');
+  assert.ok(underSpots.length >= 2, 'Expected >= 2 crawl-under table hiding spots');
+  assert.ok(bedSpots.length >= 1, 'Expected >= 1 interactive bed hiding spot');
+
+  for (const bed of bedSpots) {
+    assert.ok(bed.furnitureBox, `Bed ${bed.id} missing furnitureBox`);
+    const floorY = (bed.floor - 1) * 4.0;
+    const clearance = bed.furnitureBox!.minY - floorY;
+    assert.ok(
+      clearance >= 0.35 && clearance <= 0.65,
+      `Bed ${bed.id} clearance should be realistic (0.35-0.65m), got ${clearance}`,
+    );
+    assert.ok(
+      bed.insidePos.y > floorY && bed.insidePos.y < bed.furnitureBox!.minY,
+      `Bed ${bed.id} prone eye insidePos must be tucked under bed frame`,
+    );
+  }
 
   for (const spot of underSpots) {
     const pos = { x: spot.insidePos.x, y: spot.insidePos.y, z: spot.insidePos.z };

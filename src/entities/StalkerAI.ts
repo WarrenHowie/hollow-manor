@@ -10,6 +10,7 @@ import {
   dist3D,
   getFloorFromY,
   lerp,
+  lerpAngle,
   normalizeAngle,
 } from '../core/math.ts';
 import type {
@@ -35,30 +36,57 @@ import {
   findWaypointPath,
 } from './pathfinding.ts';
 
+export interface CoopTargetPlayer {
+  peerId: string;
+  snapshot: PlayerSnapshot;
+  isDowned: boolean;
+  immune?: boolean;
+}
+
 export interface StalkerCallbacks {
   onFootstep?: (position: Vec3Like, floor: FloorNumber) => void;
   onDoorOpened?: (door: DoorObject, distanceToPlayer: number) => void;
   onPlayerSpotted?: () => void;
-  onPullPlayerFromHide?: (spot: HideSpot, stalkerFacePos: Vec3Like) => void;
-  onAttackStart?: (stalkerFacePos: Vec3Like) => void;
-  onPlayerKilled?: () => void;
+  onPullPlayerFromHide?: (spot: HideSpot, stalkerFacePos: Vec3Like, targetPeerId?: string) => void;
+  onAttackStart?: (stalkerFacePos: Vec3Like, targetPeerId?: string) => void;
+  onPlayerKilled?: (targetPeerId?: string) => void;
 }
 
 interface StalkerRig {
   pelvisPivot: THREE.Group;
+  torsoPivot: THREE.Group;
   headPivot: THREE.Group;
   leftLegPivot: THREE.Group;
+  leftKneePivot: THREE.Group;
   rightLegPivot: THREE.Group;
+  rightKneePivot: THREE.Group;
   leftArmPivot: THREE.Group;
   leftForearmPivot: THREE.Group;
   rightArmPivot: THREE.Group;
   rightForearmPivot: THREE.Group;
+  weaponGroup: THREE.Group;
   coatBackPivot: THREE.Group;
   coatLeftPivot: THREE.Group;
   coatRightPivot: THREE.Group;
   eyeMaterial: THREE.MeshStandardMaterial;
+  eyeCoreMaterial: THREE.MeshStandardMaterial;
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
+  textures: THREE.Texture[];
+}
+
+interface StalkerTextureBundle {
+  coatMap: THREE.Texture | null;
+  coatBumpMap: THREE.Texture | null;
+  faceMap: THREE.Texture | null;
+  faceBumpMap: THREE.Texture | null;
+  bladeMap: THREE.Texture | null;
+  bladeBumpMap: THREE.Texture | null;
+  bladeRoughnessMap: THREE.Texture | null;
+  leatherMap: THREE.Texture | null;
+  leatherBumpMap: THREE.Texture | null;
+  woodMap: THREE.Texture | null;
+  textures: THREE.Texture[];
 }
 
 const MIN_SPAWN_PATH_LENGTH = 18.0;
@@ -69,9 +97,1170 @@ const DIRECT_CHASE_RANGE = 3.2;
 const SIGHT_MEMORY_WINDOW = 0.85;
 const MAX_DELTA_TIME = 0.05;
 
+/** Deterministic Mulberry32 PRNG for reproducible procedural Stalker textures & sculpting */
+function createStalkerRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function createProceduralCanvas(
+  size: number,
+): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  return [canvas, ctx];
+}
+
+function finalizeStalkerTexture(
+  canvas: HTMLCanvasElement,
+  isColor: boolean,
+  repeat: boolean,
+  tracked: THREE.Texture[],
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  tracked.push(tex);
+  return tex;
+}
+
+function createStalkerTextures(): StalkerTextureBundle {
+  const textures: THREE.Texture[] = [];
+  if (typeof document === 'undefined') {
+    return {
+      coatMap: null,
+      coatBumpMap: null,
+      faceMap: null,
+      faceBumpMap: null,
+      bladeMap: null,
+      bladeBumpMap: null,
+      bladeRoughnessMap: null,
+      leatherMap: null,
+      leatherBumpMap: null,
+      woodMap: null,
+      textures,
+    };
+  }
+
+  // --- 1. Tattered Dark Victorian Coat / Wool Trench Texture (256x256 Albedo + Bump) ---
+  let coatMap: THREE.Texture | null = null;
+  let coatBumpMap: THREE.Texture | null = null;
+  const coatAlbedoPair = createProceduralCanvas(256);
+  const coatBumpPair = createProceduralCanvas(256);
+  if (coatAlbedoPair && coatBumpPair) {
+    const [aCanvas, aCtx] = coatAlbedoPair;
+    const [bCanvas, bCtx] = coatBumpPair;
+    const rng = createStalkerRng(0x57a1c0a7);
+
+    // Charcoal-slate weathered wool base with vertical panel modulation
+    const baseGrad = aCtx.createLinearGradient(0, 0, 0, 256);
+    baseGrad.addColorStop(0, '#2c3038');
+    baseGrad.addColorStop(0.62, '#24272e');
+    baseGrad.addColorStop(1, '#181a1f');
+    aCtx.fillStyle = baseGrad;
+    aCtx.fillRect(0, 0, 256, 256);
+
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, 256, 256);
+
+    // Subtle vertical cloth-fold shading bands
+    for (let x = 0; x < 256; x += 2) {
+      const wave =
+        Math.sin((x / 256) * Math.PI * 10) * 0.55 +
+        Math.sin((x / 256) * Math.PI * 22 + 1.1) * 0.45;
+      const shade = Math.round(wave * 10);
+      if (shade > 0) {
+        aCtx.fillStyle = `rgba(180, 190, 210, ${(shade * 0.0045).toFixed(3)})`;
+      } else {
+        aCtx.fillStyle = `rgba(5, 6, 9, ${(-shade * 0.008).toFixed(3)})`;
+      }
+      aCtx.fillRect(x, 0, 2, 256);
+
+      const bumpLum = clamp(Math.round(128 + wave * 18), 90, 170);
+      bCtx.fillStyle = `rgb(${bumpLum},${bumpLum},${bumpLum})`;
+      bCtx.fillRect(x, 0, 2, 256);
+    }
+
+    // Fine woven wool twill texture across fabric
+    for (let y = 0; y < 256; y += 2) {
+      for (let x = 0; x < 256; x += 2) {
+        const twill = ((x + y) & 4) === 0 ? 1 : -1;
+        const jitter = (rng() - 0.5) * 14;
+        const delta = twill * 6 + jitter;
+        if (delta > 0) {
+          aCtx.fillStyle = `rgba(155, 162, 178, ${(delta * 0.0065).toFixed(3)})`;
+          aCtx.fillRect(x, y, 2, 2);
+        } else {
+          aCtx.fillStyle = `rgba(8, 9, 12, ${(-delta * 0.009).toFixed(3)})`;
+          aCtx.fillRect(x, y, 2, 2);
+        }
+        const bVal = clamp(Math.round(128 + twill * 14 + jitter * 0.8), 70, 190);
+        bCtx.fillStyle = `rgba(${bVal},${bVal},${bVal},0.45)`;
+        bCtx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    // Tailored Victorian vertical seams with double-row stitching
+    const seamXs = [28, 92, 164, 228];
+    for (const sx of seamXs) {
+      aCtx.fillStyle = 'rgba(10, 11, 14, 0.72)';
+      aCtx.fillRect(sx - 1, 0, 3, 256);
+      bCtx.fillStyle = 'rgb(44, 44, 44)';
+      bCtx.fillRect(sx - 1, 0, 3, 256);
+
+      // Raised thread stitches flanking each seam
+      for (let sy = 4; sy < 252; sy += 6) {
+        aCtx.fillStyle = 'rgba(116, 120, 130, 0.52)';
+        aCtx.fillRect(sx - 4, sy, 1, 3);
+        aCtx.fillRect(sx + 4, sy, 1, 3);
+        bCtx.fillStyle = 'rgb(198, 198, 198)';
+        bCtx.fillRect(sx - 4, sy, 1, 3);
+        bCtx.fillRect(sx + 4, sy, 1, 3);
+      }
+    }
+
+    // Damp grime, rain stains & mildew blotches (heavier near hem & cuffs)
+    for (let i = 0; i < 42; i++) {
+      const cx = rng() * 256;
+      const lowerBias = i < 28 ? 140 + rng() * 116 : rng() * 256;
+      const r = 12 + rng() * 34;
+      const grad = aCtx.createRadialGradient(cx, lowerBias, r * 0.1, cx, lowerBias, r);
+      const muddy = rng() > 0.45;
+      const rgb = muddy ? '24, 19, 15' : '30, 34, 28';
+      grad.addColorStop(0, `rgba(${rgb}, ${(0.22 + rng() * 0.28).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      aCtx.fillStyle = grad;
+      aCtx.beginPath();
+      aCtx.arc(cx, lowerBias, r, 0, Math.PI * 2);
+      aCtx.fill();
+    }
+
+    // Dark dried blood splatters & downward drips concentrated near lower hem & sleeve cuffs
+    for (let i = 0; i < 36; i++) {
+      const bx = rng() * 256;
+      const by = 164 + rng() * 90;
+      const rx = 3 + rng() * 14;
+      const ry = 4 + rng() * 22;
+      const grad = aCtx.createRadialGradient(bx, by, rx * 0.15, bx, by, Math.max(rx, ry));
+      const fresh = rng() > 0.65;
+      grad.addColorStop(0, fresh ? 'rgba(98, 15, 14, 0.82)' : 'rgba(54, 9, 10, 0.85)');
+      grad.addColorStop(0.55, 'rgba(42, 7, 8, 0.48)');
+      grad.addColorStop(1, 'rgba(26, 4, 5, 0)');
+      aCtx.fillStyle = grad;
+      aCtx.save();
+      aCtx.translate(bx, by);
+      aCtx.scale(1, ry / rx);
+      aCtx.beginPath();
+      aCtx.arc(0, 0, rx, 0, Math.PI * 2);
+      aCtx.fill();
+      aCtx.restore();
+
+      // Crusty blood relief on bump map
+      bCtx.fillStyle = 'rgba(176, 176, 176, 0.32)';
+      bCtx.beginPath();
+      bCtx.ellipse(bx, by, rx * 0.6, ry * 0.55, 0, 0, Math.PI * 2);
+      bCtx.fill();
+
+      // Fine spatter satellites
+      if (rng() > 0.4) {
+        const dropX = bx + (rng() - 0.5) * 26;
+        const dropY = by - 8 - rng() * 24;
+        const dropR = 1 + rng() * 2.6;
+        aCtx.fillStyle = 'rgba(72, 11, 11, 0.78)';
+        aCtx.beginPath();
+        aCtx.arc(dropX, dropY, dropR, 0, Math.PI * 2);
+        aCtx.fill();
+      }
+    }
+
+    // Frayed worn lower hem trim
+    aCtx.fillStyle = 'rgba(12, 10, 10, 0.68)';
+    aCtx.fillRect(0, 246, 256, 10);
+    for (let x = 0; x < 256; x += 3) {
+      const h = 4 + Math.floor(rng() * 14);
+      aCtx.fillStyle = rng() > 0.5 ? 'rgba(74, 72, 68, 0.35)' : 'rgba(15, 13, 14, 0.6)';
+      aCtx.fillRect(x, 256 - h, 2, h);
+      bCtx.fillStyle = rng() > 0.5 ? 'rgb(168,168,168)' : 'rgb(64,64,64)';
+      bCtx.fillRect(x, 256 - h, 2, h);
+    }
+
+    coatMap = finalizeStalkerTexture(aCanvas, true, true, textures);
+    coatBumpMap = finalizeStalkerTexture(bCanvas, false, true, textures);
+  }
+
+  // --- 2. Gaunt Porcelain / Corpse Face Mask Texture (256x256 Albedo + Bump) ---
+  // Mapped to sculpted head SphereGeometry rotated -PI/2 so u=0.5 (x=128) faces +Z front center,
+  // eyes sit at (113, 126) & (143, 126), nose at x=128 y=120..148, stitched grimace at y=165.
+  let faceMap: THREE.Texture | null = null;
+  let faceBumpMap: THREE.Texture | null = null;
+  const faceAlbedoPair = createProceduralCanvas(256);
+  const faceBumpPair = createProceduralCanvas(256);
+  if (faceAlbedoPair && faceBumpPair) {
+    const [aCanvas, aCtx] = faceAlbedoPair;
+    const [bCanvas, bCtx] = faceBumpPair;
+    const rng = createStalkerRng(0xfa4e9a11);
+
+    // Sallow darkened sides fading to pallid antique porcelain/corpse front mask
+    aCtx.fillStyle = '#7e766b';
+    aCtx.fillRect(0, 0, 256, 256);
+
+    const faceGlow = aCtx.createRadialGradient(128, 126, 14, 128, 130, 86);
+    faceGlow.addColorStop(0, '#cfc7b8');
+    faceGlow.addColorStop(0.55, '#b6ae9f');
+    faceGlow.addColorStop(0.85, '#8c8376');
+    faceGlow.addColorStop(1, '#686057');
+    aCtx.fillStyle = faceGlow;
+    aCtx.fillRect(0, 0, 256, 256);
+
+    bCtx.fillStyle = '#8a8a8a';
+    bCtx.fillRect(0, 0, 256, 256);
+
+    // Subtle cadaverous mottling, pores & aged porcelain discoloration
+    for (let i = 0; i < 95; i++) {
+      const cx = 64 + rng() * 128;
+      const cy = 48 + rng() * 165;
+      const r = 4 + rng() * 18;
+      const tone = rng() > 0.5 ? '86, 82, 74' : '122, 118, 112';
+      const grad = aCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      grad.addColorStop(0, `rgba(${tone}, ${(0.08 + rng() * 0.14).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${tone}, 0)`);
+      aCtx.fillStyle = grad;
+      aCtx.beginPath();
+      aCtx.arc(cx, cy, r, 0, Math.PI * 2);
+      aCtx.fill();
+
+      const bShade = rng() > 0.5 ? 148 : 118;
+      bCtx.fillStyle = `rgba(${bShade},${bShade},${bShade},0.22)`;
+      bCtx.beginPath();
+      bCtx.arc(cx, cy, r * 0.45, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+
+    // Overhanging brow ridge highlight & shadow shelf
+    const browGrad = aCtx.createLinearGradient(0, 102, 0, 120);
+    browGrad.addColorStop(0, 'rgba(232, 224, 208, 0.35)');
+    browGrad.addColorStop(0.55, 'rgba(42, 34, 30, 0.32)');
+    browGrad.addColorStop(1, 'rgba(20, 15, 14, 0.62)');
+    aCtx.fillStyle = browGrad;
+    aCtx.fillRect(96, 104, 64, 16);
+
+    bCtx.fillStyle = 'rgba(202, 202, 202, 0.48)';
+    bCtx.beginPath();
+    bCtx.ellipse(128, 108, 30, 6, 0, 0, Math.PI * 2);
+    bCtx.fill();
+
+    // Deep bruised sunken orbital eye hollows at exact sculpted socket UVs (113,126) & (143,126)
+    const eyeCenters: [number, number][] = [
+      [113, 126],
+      [143, 126],
+    ];
+    for (const [ex, ey] of eyeCenters) {
+      // Bruised violet-umber outer hollow
+      const outer = aCtx.createRadialGradient(ex, ey, 3, ex, ey, 16);
+      outer.addColorStop(0, 'rgba(10, 7, 8, 0.96)');
+      outer.addColorStop(0.52, 'rgba(34, 24, 24, 0.78)');
+      outer.addColorStop(0.8, 'rgba(66, 52, 48, 0.38)');
+      outer.addColorStop(1, 'rgba(66, 52, 48, 0)');
+      aCtx.fillStyle = outer;
+      aCtx.beginPath();
+      aCtx.ellipse(ex, ey, 15, 12, 0, 0, Math.PI * 2);
+      aCtx.fill();
+
+      // Recessed orbital cavity in bump map
+      const bEye = bCtx.createRadialGradient(ex, ey, 2, ex, ey, 14);
+      bEye.addColorStop(0, 'rgba(20, 20, 20, 0.95)');
+      bEye.addColorStop(1, 'rgba(138, 138, 138, 0)');
+      bCtx.fillStyle = bEye;
+      bCtx.beginPath();
+      bCtx.arc(ex, ey, 14, 0, Math.PI * 2);
+      bCtx.fill();
+
+      // Dark dried tear / grime streaks weeping down from inner/outer socket corners
+      for (let t = 0; t < 2; t++) {
+        const tx = ex + (t === 0 ? -3 : 3);
+        const streakLen = 18 + rng() * 20;
+        const sGrad = aCtx.createLinearGradient(tx, ey + 6, tx, ey + 6 + streakLen);
+        sGrad.addColorStop(0, 'rgba(38, 22, 20, 0.56)');
+        sGrad.addColorStop(1, 'rgba(38, 22, 20, 0)');
+        aCtx.strokeStyle = sGrad;
+        aCtx.lineWidth = 2.2;
+        aCtx.beginPath();
+        aCtx.moveTo(tx, ey + 6);
+        aCtx.quadraticCurveTo(tx + (rng() - 0.5) * 4, ey + 6 + streakLen * 0.5, tx + (rng() - 0.5) * 3, ey + 6 + streakLen);
+        aCtx.stroke();
+      }
+    }
+
+    // Gaunt sharp nose ridge highlight & dark nasal nostrils
+    const noseGrad = aCtx.createLinearGradient(123, 122, 133, 122);
+    noseGrad.addColorStop(0, 'rgba(54, 46, 40, 0.32)');
+    noseGrad.addColorStop(0.5, 'rgba(228, 220, 205, 0.42)');
+    noseGrad.addColorStop(1, 'rgba(54, 46, 40, 0.32)');
+    aCtx.fillStyle = noseGrad;
+    aCtx.fillRect(124, 120, 8, 26);
+
+    bCtx.fillStyle = 'rgba(208, 208, 208, 0.6)';
+    bCtx.fillRect(126, 121, 4, 24);
+
+    // Sunken nostrils
+    aCtx.fillStyle = 'rgba(20, 14, 14, 0.85)';
+    aCtx.beginPath();
+    aCtx.ellipse(125, 147, 2.2, 3.2, 0.25, 0, Math.PI * 2);
+    aCtx.ellipse(131, 147, 2.2, 3.2, -0.25, 0, Math.PI * 2);
+    aCtx.fill();
+
+    // Hollow gaunt cheekbones & sunken buccal shadows
+    const drawCheekHollow = (sign: -1 | 1): void => {
+      const cx = 128 + sign * 22;
+      const cy = 152;
+      const cGrad = aCtx.createRadialGradient(cx, cy, 2, cx, cy, 16);
+      cGrad.addColorStop(0, 'rgba(42, 35, 32, 0.62)');
+      cGrad.addColorStop(0.6, 'rgba(66, 56, 50, 0.26)');
+      cGrad.addColorStop(1, 'rgba(66, 56, 50, 0)');
+      aCtx.fillStyle = cGrad;
+      aCtx.save();
+      aCtx.translate(cx, cy);
+      aCtx.rotate(sign * -0.45);
+      aCtx.scale(0.65, 1.25);
+      aCtx.beginPath();
+      aCtx.arc(0, 0, 14, 0, Math.PI * 2);
+      aCtx.fill();
+      aCtx.restore();
+
+      // Pale bony zygomatic ridge above the hollow
+      aCtx.fillStyle = 'rgba(228, 220, 206, 0.28)';
+      aCtx.beginPath();
+      aCtx.ellipse(128 + sign * 20, 138, 10, 4, sign * 0.25, 0, Math.PI * 2);
+      aCtx.fill();
+
+      bCtx.fillStyle = 'rgba(65, 65, 65, 0.55)';
+      bCtx.beginPath();
+      bCtx.ellipse(cx, cy, 7, 13, sign * -0.4, 0, Math.PI * 2);
+      bCtx.fill();
+    };
+    drawCheekHollow(-1);
+    drawCheekHollow(1);
+
+    // Stitched / torn eerie grimace across the mouth (y = 165, x = 111..145)
+    aCtx.strokeStyle = 'rgba(26, 10, 11, 0.92)';
+    aCtx.lineWidth = 3.2;
+    aCtx.lineCap = 'round';
+    aCtx.beginPath();
+    aCtx.moveTo(110, 161);
+    aCtx.quadraticCurveTo(120, 167, 128, 166);
+    aCtx.quadraticCurveTo(136, 167, 146, 160);
+    aCtx.stroke();
+
+    // Dried blood & shadow seepage around torn mouth corners
+    const mouthStain = aCtx.createRadialGradient(128, 166, 3, 128, 166, 22);
+    mouthStain.addColorStop(0, 'rgba(68, 14, 14, 0.42)');
+    mouthStain.addColorStop(1, 'rgba(68, 14, 14, 0)');
+    aCtx.fillStyle = mouthStain;
+    aCtx.fillRect(102, 152, 52, 28);
+
+    bCtx.strokeStyle = 'rgb(28, 28, 28)';
+    bCtx.lineWidth = 3.5;
+    bCtx.beginPath();
+    bCtx.moveTo(110, 161);
+    bCtx.quadraticCurveTo(128, 168, 146, 160);
+    bCtx.stroke();
+
+    // Crude dark surgical iron-wire sutures across the grimace
+    const stitchXs = [114, 119, 124, 129, 134, 139, 143];
+    for (let i = 0; i < stitchXs.length; i++) {
+      const sx = stitchXs[i];
+      const tilt = (i % 2 === 0 ? 1 : -1) * 1.4;
+      const midY = 165 - Math.abs(sx - 128) * 0.14;
+      // Puncture dots
+      aCtx.fillStyle = 'rgba(32, 10, 10, 0.85)';
+      aCtx.beginPath();
+      aCtx.arc(sx - tilt, midY - 4.5, 1.2, 0, Math.PI * 2);
+      aCtx.arc(sx + tilt, midY + 4.5, 1.2, 0, Math.PI * 2);
+      aCtx.fill();
+
+      // Suture thread crossing lips
+      aCtx.strokeStyle = 'rgba(20, 16, 16, 0.92)';
+      aCtx.lineWidth = 1.3;
+      aCtx.beginPath();
+      aCtx.moveTo(sx - tilt, midY - 4.5);
+      aCtx.lineTo(sx + tilt, midY + 4.5);
+      aCtx.stroke();
+
+      bCtx.strokeStyle = 'rgb(218, 218, 218)';
+      bCtx.lineWidth = 1.6;
+      bCtx.beginPath();
+      bCtx.moveTo(sx - tilt, midY - 4.5);
+      bCtx.lineTo(sx + tilt, midY + 4.5);
+      bCtx.stroke();
+    }
+
+    // Antique porcelain hairline cracks across forehead, brow & cheekbone
+    const drawCrack = (pts: [number, number][], width: number): void => {
+      // Subtle pale chipped rim highlight
+      aCtx.strokeStyle = 'rgba(232, 226, 214, 0.45)';
+      aCtx.lineWidth = width + 1.0;
+      aCtx.beginPath();
+      pts.forEach(([px, py], idx) => (idx === 0 ? aCtx.moveTo(px + 0.8, py + 0.5) : aCtx.lineTo(px + 0.8, py + 0.5)));
+      aCtx.stroke();
+
+      // Dark fracture line
+      aCtx.strokeStyle = 'rgba(28, 22, 20, 0.88)';
+      aCtx.lineWidth = width;
+      aCtx.beginPath();
+      pts.forEach(([px, py], idx) => (idx === 0 ? aCtx.moveTo(px, py) : aCtx.lineTo(px, py)));
+      aCtx.stroke();
+
+      // Deep incised crack groove in bump map
+      bCtx.strokeStyle = 'rgb(22, 22, 22)';
+      bCtx.lineWidth = width + 0.8;
+      bCtx.beginPath();
+      pts.forEach(([px, py], idx) => (idx === 0 ? bCtx.moveTo(px, py) : bCtx.lineTo(px, py)));
+      bCtx.stroke();
+    };
+
+    // Major jagged fracture running from upper-left forehead through left brow into eye socket
+    drawCrack(
+      [
+        [119, 64],
+        [116, 79],
+        [120, 91],
+        [114, 102],
+        [112, 114],
+        [110, 122],
+      ],
+      1.35,
+    );
+    // Branch off forehead crack
+    drawCrack(
+      [
+        [120, 91],
+        [128, 97],
+        [135, 95],
+        [141, 103],
+      ],
+      0.9,
+    );
+    // Fracture radiating down from right cheekbone toward jaw
+    drawCrack(
+      [
+        [147, 134],
+        [152, 144],
+        [149, 155],
+        [154, 167],
+      ],
+      1.1,
+    );
+    // Fine temple crack
+    drawCrack(
+      [
+        [102, 86],
+        [106, 98],
+        [103, 112],
+      ],
+      0.85,
+    );
+
+    // Subtle grime & shadow under jawline
+    const chinGrad = aCtx.createLinearGradient(0, 176, 0, 212);
+    chinGrad.addColorStop(0, 'rgba(30, 24, 22, 0)');
+    chinGrad.addColorStop(1, 'rgba(20, 16, 15, 0.65)');
+    aCtx.fillStyle = chinGrad;
+    aCtx.fillRect(0, 176, 256, 80);
+
+    faceMap = finalizeStalkerTexture(aCanvas, true, false, textures);
+    faceBumpMap = finalizeStalkerTexture(bCanvas, false, false, textures);
+  }
+
+  // --- 3. Rusted Blood-Stained Cleaver / Executioner Axe Steel (256x256 Albedo + Roughness + Bump) ---
+  // UV convention: y=0 (v=1) is thick forged spine, y=255 (v=0) is curved cutting edge,
+  // x=0 (u=0) is blade heel near haft, x=255 (u=1) is chopping front nose.
+  let bladeMap: THREE.Texture | null = null;
+  let bladeBumpMap: THREE.Texture | null = null;
+  let bladeRoughnessMap: THREE.Texture | null = null;
+  const bladeAlbedoPair = createProceduralCanvas(256);
+  const bladeBumpPair = createProceduralCanvas(256);
+  const bladeRoughPair = createProceduralCanvas(256);
+  if (bladeAlbedoPair && bladeBumpPair && bladeRoughPair) {
+    const [aCanvas, aCtx] = bladeAlbedoPair;
+    const [bCanvas, bCtx] = bladeBumpPair;
+    const [rCanvas, rCtx] = bladeRoughPair;
+    const rng = createStalkerRng(0x61ade999);
+
+    // Forged dark steel gradient from soot-dark spine to honed metallic bevel
+    const steelGrad = aCtx.createLinearGradient(0, 0, 0, 256);
+    steelGrad.addColorStop(0, '#2a2e35');
+    steelGrad.addColorStop(0.22, '#434a53');
+    steelGrad.addColorStop(0.68, '#66707b');
+    steelGrad.addColorStop(0.79, '#9ba5b0');
+    steelGrad.addColorStop(1, '#bcc6d0');
+    aCtx.fillStyle = steelGrad;
+    aCtx.fillRect(0, 0, 256, 256);
+
+    // Roughness base: spine matte-dark (185), forged body (135), honed cutting bevel gleaming (72)
+    const roughGrad = rCtx.createLinearGradient(0, 0, 0, 256);
+    roughGrad.addColorStop(0, '#bababa');
+    roughGrad.addColorStop(0.24, '#929292');
+    roughGrad.addColorStop(0.74, '#7d7d7d');
+    roughGrad.addColorStop(0.8, '#4a4a4a');
+    roughGrad.addColorStop(1, '#3d3d3d');
+    rCtx.fillStyle = roughGrad;
+    rCtx.fillRect(0, 0, 256, 256);
+
+    bCtx.fillStyle = '#828282';
+    bCtx.fillRect(0, 0, 256, 256);
+
+    // Hammered forged steel dimples across upper 75% of blade
+    for (let i = 0; i < 120; i++) {
+      const hx = rng() * 256;
+      const hy = rng() * 194;
+      const hr = 4 + rng() * 10;
+      const dark = rng() > 0.38;
+      aCtx.fillStyle = dark ? 'rgba(20, 23, 28, 0.24)' : 'rgba(148, 158, 170, 0.14)';
+      aCtx.beginPath();
+      aCtx.ellipse(hx, hy, hr, hr * 0.72, rng() * Math.PI, 0, Math.PI * 2);
+      aCtx.fill();
+
+      const bDimple = dark ? 94 : 152;
+      bCtx.fillStyle = `rgba(${bDimple},${bDimple},${bDimple},0.38)`;
+      bCtx.beginPath();
+      bCtx.ellipse(hx, hy, hr * 0.85, hr * 0.62, 0, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+
+    // Pitted rust patches (heavier near heel, spine & mid-flats)
+    for (let i = 0; i < 48; i++) {
+      const rx = rng() * 225;
+      const ry = rng() * 208;
+      const rr = 6 + rng() * 22;
+      const rustGrad = aCtx.createRadialGradient(rx, ry, rr * 0.12, rx, ry, rr);
+      const deep = rng() > 0.45;
+      rustGrad.addColorStop(0, deep ? 'rgba(98, 44, 20, 0.85)' : 'rgba(132, 66, 26, 0.72)');
+      rustGrad.addColorStop(0.6, 'rgba(72, 34, 18, 0.42)');
+      rustGrad.addColorStop(1, 'rgba(54, 26, 14, 0)');
+      aCtx.fillStyle = rustGrad;
+      aCtx.beginPath();
+      aCtx.arc(rx, ry, rr, 0, Math.PI * 2);
+      aCtx.fill();
+
+      // Rust is chalky matte (high roughness) and pitted bumpy
+      const rRust = rCtx.createRadialGradient(rx, ry, rr * 0.15, rx, ry, rr);
+      rRust.addColorStop(0, 'rgba(242, 242, 242, 0.92)');
+      rRust.addColorStop(1, 'rgba(242, 242, 242, 0)');
+      rCtx.fillStyle = rRust;
+      rCtx.beginPath();
+      rCtx.arc(rx, ry, rr, 0, Math.PI * 2);
+      rCtx.fill();
+
+      bCtx.fillStyle = 'rgba(58, 58, 58, 0.35)';
+      bCtx.beginPath();
+      bCtx.arc(rx, ry, rr * 0.65, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+
+    // Bevel transition ridge + whetstone grinding scratches along lower & front cutting edge
+    aCtx.strokeStyle = 'rgba(218, 226, 236, 0.42)';
+    aCtx.lineWidth = 2;
+    aCtx.beginPath();
+    aCtx.moveTo(0, 198);
+    aCtx.quadraticCurveTo(132, 202, 238, 186);
+    aCtx.lineTo(256, 142);
+    aCtx.stroke();
+
+    bCtx.strokeStyle = 'rgb(188, 188, 188)';
+    bCtx.lineWidth = 2.5;
+    bCtx.beginPath();
+    bCtx.moveTo(0, 198);
+    bCtx.quadraticCurveTo(132, 202, 238, 186);
+    bCtx.stroke();
+
+    for (let i = 0; i < 85; i++) {
+      const sx = rng() * 256;
+      const sy = 175 + rng() * 80;
+      const len = 10 + rng() * 34;
+      const bright = rng() > 0.35;
+      aCtx.strokeStyle = bright ? 'rgba(224, 232, 240, 0.36)' : 'rgba(28, 32, 38, 0.38)';
+      aCtx.lineWidth = 0.8 + rng() * 0.8;
+      aCtx.beginPath();
+      aCtx.moveTo(sx, sy);
+      aCtx.lineTo(sx + len * 0.65, sy + len * 0.52);
+      aCtx.stroke();
+
+      bCtx.strokeStyle = bright ? 'rgba(176,176,176,0.45)' : 'rgba(84,84,84,0.45)';
+      bCtx.lineWidth = 1;
+      bCtx.beginPath();
+      bCtx.moveTo(sx, sy);
+      bCtx.lineTo(sx + len * 0.65, sy + len * 0.52);
+      bCtx.stroke();
+    }
+
+    // Organic dried + fresh crimson blood splatters, streaks & smears along cutting edge & belly
+    // Layer 1: Aged dark oxidized maroon crust
+    for (let i = 0; i < 28; i++) {
+      const bx = 42 + rng() * 212;
+      const by = 152 + rng() * 104;
+      const rx = 8 + rng() * 24;
+      const ry = 6 + rng() * 20;
+      const grad = aCtx.createRadialGradient(bx, by, rx * 0.1, bx, by, Math.max(rx, ry));
+      grad.addColorStop(0, 'rgba(64, 9, 10, 0.9)');
+      grad.addColorStop(0.55, 'rgba(46, 7, 8, 0.62)');
+      grad.addColorStop(1, 'rgba(34, 5, 6, 0)');
+      aCtx.fillStyle = grad;
+      aCtx.beginPath();
+      aCtx.ellipse(bx, by, rx, ry, (rng() - 0.5) * 1.2, 0, Math.PI * 2);
+      aCtx.fill();
+    }
+
+    // Layer 2: Fresher wet crimson streaks & splatter droplets (glossy on roughness map!)
+    for (let i = 0; i < 34; i++) {
+      const bx = 76 + rng() * 180;
+      const by = 186 + rng() * 70;
+      const len = 14 + rng() * 44;
+      const angle = -Math.PI * 0.55 + (rng() - 0.5) * 0.9;
+      const ex = bx + Math.cos(angle) * len;
+      const ey = by + Math.sin(angle) * len;
+
+      const sGrad = aCtx.createLinearGradient(bx, by, ex, ey);
+      sGrad.addColorStop(0, 'rgba(136, 17, 16, 0.88)');
+      sGrad.addColorStop(0.65, 'rgba(92, 12, 12, 0.62)');
+      sGrad.addColorStop(1, 'rgba(58, 7, 8, 0)');
+      aCtx.strokeStyle = sGrad;
+      aCtx.lineWidth = 2.5 + rng() * 7;
+      aCtx.lineCap = 'round';
+      aCtx.beginPath();
+      aCtx.moveTo(bx, by);
+      aCtx.lineTo(ex, ey);
+      aCtx.stroke();
+
+      // Fresh wet blood catches eerie specular glints from the player's flashlight
+      rCtx.strokeStyle = 'rgba(44, 44, 44, 0.78)';
+      rCtx.lineWidth = 3 + rng() * 6;
+      rCtx.lineCap = 'round';
+      rCtx.beginPath();
+      rCtx.moveTo(bx, by);
+      rCtx.lineTo(ex, ey);
+      rCtx.stroke();
+    }
+
+    // Fine scattered spatter droplets arcing upward into blade flats
+    for (let i = 0; i < 45; i++) {
+      const dx = 60 + rng() * 194;
+      const dy = 74 + rng() * 176;
+      const dr = 1 + rng() * 3.4;
+      aCtx.fillStyle = rng() > 0.4 ? 'rgba(110, 14, 14, 0.85)' : 'rgba(56, 8, 9, 0.88)';
+      aCtx.beginPath();
+      aCtx.arc(dx, dy, dr, 0, Math.PI * 2);
+      aCtx.fill();
+
+      rCtx.fillStyle = 'rgba(54, 54, 54, 0.65)';
+      rCtx.beginPath();
+      rCtx.arc(dx, dy, dr, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+
+    bladeMap = finalizeStalkerTexture(aCanvas, true, false, textures);
+    bladeBumpMap = finalizeStalkerTexture(bCanvas, false, false, textures);
+    bladeRoughnessMap = finalizeStalkerTexture(rCanvas, false, false, textures);
+  }
+
+  // --- 4. Worn Cracked Dark Leather Texture (128x128 Albedo + Bump) for boots, belt & harness ---
+  let leatherMap: THREE.Texture | null = null;
+  let leatherBumpMap: THREE.Texture | null = null;
+  const leatherAlbedoPair = createProceduralCanvas(128);
+  const leatherBumpPair = createProceduralCanvas(128);
+  if (leatherAlbedoPair && leatherBumpPair) {
+    const [aCanvas, aCtx] = leatherAlbedoPair;
+    const [bCanvas, bCtx] = leatherBumpPair;
+    const rng = createStalkerRng(0x1ea74e4);
+
+    aCtx.fillStyle = '#2d2019';
+    aCtx.fillRect(0, 0, 128, 128);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, 128, 128);
+
+    // Pebbled leather grain & scuff wear
+    for (let i = 0; i < 240; i++) {
+      const gx = rng() * 128;
+      const gy = rng() * 128;
+      const gr = 1.5 + rng() * 3.2;
+      const light = rng() > 0.5;
+      aCtx.fillStyle = light ? 'rgba(72, 52, 40, 0.28)' : 'rgba(18, 12, 9, 0.34)';
+      aCtx.beginPath();
+      aCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+      aCtx.fill();
+
+      const bv = light ? 152 : 102;
+      bCtx.fillStyle = `rgba(${bv},${bv},${bv},0.42)`;
+      bCtx.beginPath();
+      bCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+
+    // Crack creases & edge wear
+    for (let i = 0; i < 24; i++) {
+      const sx = rng() * 128;
+      const sy = rng() * 128;
+      const ex = sx + (rng() - 0.5) * 42;
+      const ey = sy + (rng() - 0.5) * 42;
+      aCtx.strokeStyle = rng() > 0.45 ? 'rgba(16, 10, 8, 0.58)' : 'rgba(92, 68, 52, 0.36)';
+      aCtx.lineWidth = 1;
+      aCtx.beginPath();
+      aCtx.moveTo(sx, sy);
+      aCtx.lineTo(ex, ey);
+      aCtx.stroke();
+
+      bCtx.strokeStyle = 'rgb(52,52,52)';
+      bCtx.lineWidth = 1;
+      bCtx.beginPath();
+      bCtx.moveTo(sx, sy);
+      bCtx.lineTo(ex, ey);
+      bCtx.stroke();
+    }
+
+    leatherMap = finalizeStalkerTexture(aCanvas, true, true, textures);
+    leatherBumpMap = finalizeStalkerTexture(bCanvas, false, true, textures);
+  }
+
+  // --- 5. Hammered Dark-Oak Haft Texture (128x128 Albedo) ---
+  let woodMap: THREE.Texture | null = null;
+  const woodPair = createProceduralCanvas(128);
+  if (woodPair) {
+    const [wCanvas, wCtx] = woodPair;
+    const rng = createStalkerRng(0x0a44af7);
+    wCtx.fillStyle = '#3d281a';
+    wCtx.fillRect(0, 0, 128, 128);
+    for (let x = 0; x < 128; x += 2) {
+      const g = Math.sin(x * 0.25) * 10 + (rng() - 0.5) * 14;
+      wCtx.fillStyle = g > 0 ? `rgba(98, 68, 44, ${(g * 0.016).toFixed(3)})` : `rgba(18, 11, 7, ${(-g * 0.022).toFixed(3)})`;
+      wCtx.fillRect(x, 0, 2, 128);
+    }
+    // Charred blood-darkened stains near grip/tang
+    for (let i = 0; i < 16; i++) {
+      const cx = rng() * 128;
+      const cy = rng() * 128;
+      const r = 6 + rng() * 18;
+      const grad = wCtx.createRadialGradient(cx, cy, 1, cx, cy, r);
+      grad.addColorStop(0, 'rgba(38, 12, 10, 0.45)');
+      grad.addColorStop(1, 'rgba(38, 12, 10, 0)');
+      wCtx.fillStyle = grad;
+      wCtx.beginPath();
+      wCtx.arc(cx, cy, r, 0, Math.PI * 2);
+      wCtx.fill();
+    }
+    woodMap = finalizeStalkerTexture(wCanvas, true, true, textures);
+  }
+
+  return {
+    coatMap,
+    coatBumpMap,
+    faceMap,
+    faceBumpMap,
+    bladeMap,
+    bladeBumpMap,
+    bladeRoughnessMap,
+    leatherMap,
+    leatherBumpMap,
+    woodMap,
+    textures,
+  };
+}
+
+/**
+ * Sculpts a single anatomical gaunt skull/corpse face mesh facing +Z with UV seam hidden at -Z.
+ * Exact feature coordinates match the procedural faceMap / faceBumpMap UVs.
+ */
+function createSculptedHeadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 24, 20);
+  // Rotate -PI/2 so u=0.5 faces +Z front center and u=0/1 seam is hidden at -Z under hair
+  geo.rotateY(-Math.PI * 0.5);
+
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const nx = pos.getX(i);
+    const ny = pos.getY(i);
+    const nz = pos.getZ(i);
+
+    // Base elongated gaunt cranium proportions
+    let x = nx * 0.118;
+    let y = ny * 0.172;
+    let z = nz * 0.136;
+
+    // Taper lower face into a narrow gaunt jaw & pointed corpse chin
+    if (ny < 0) {
+      const jawT = clamp(-ny, 0, 1);
+      x *= 1 - 0.38 * jawT * jawT;
+      z *= 1 - 0.14 * jawT;
+      // Subtle jutting chin bone
+      if (nz > 0.25 && ny < -0.58) {
+        const chin = Math.exp(-Math.pow((ny + 0.8) / 0.18, 2) - Math.pow(nx / 0.34, 2));
+        z += 0.014 * chin * nz;
+        y -= 0.008 * chin;
+      }
+    }
+
+    // Fuller occipital back of cranium for authentic side silhouette
+    if (nz < -0.15 && ny > -0.15) {
+      z -= 0.012 * Math.max(0, -nz) * Math.max(0, 1 - Math.abs(ny - 0.15));
+    }
+
+    // Facial anatomy on front hemisphere (+Z)
+    if (nz > 0.15) {
+      const frontWeight = smoothStep(0.15, 0.55, nz);
+
+      // Heavy overhanging brow ridge shading the eye sockets
+      const brow =
+        Math.exp(-Math.pow((ny - 0.21) / 0.095, 2)) *
+        Math.exp(-Math.pow(nx / 0.58, 2));
+      z += 0.018 * brow * frontWeight;
+
+      // Deep sunken orbital sockets at nx = ±0.35, ny = 0.03
+      const leftEyeDist2 = Math.pow((nx - 0.35) / 0.19, 2) + Math.pow((ny - 0.03) / 0.14, 2);
+      const rightEyeDist2 = Math.pow((nx + 0.35) / 0.19, 2) + Math.pow((ny - 0.03) / 0.14, 2);
+      const socketDepth = Math.exp(-leftEyeDist2) + Math.exp(-rightEyeDist2);
+      z -= 0.025 * socketDepth * frontWeight;
+
+      // Prominent gaunt cheekbones (zygomatic arches) just below outer eyes
+      const leftCheekBone = Math.exp(
+        -Math.pow((nx - 0.52) / 0.22, 2) - Math.pow((ny + 0.09) / 0.12, 2),
+      );
+      const rightCheekBone = Math.exp(
+        -Math.pow((nx + 0.52) / 0.22, 2) - Math.pow((ny + 0.09) / 0.12, 2),
+      );
+      const cheekBone = leftCheekBone + rightCheekBone;
+      x += Math.sign(nx) * 0.008 * cheekBone * frontWeight;
+      z += 0.01 * cheekBone * frontWeight;
+
+      // Sunken hollow cheeks beneath cheekbones
+      const leftHollow = Math.exp(
+        -Math.pow((nx - 0.46) / 0.2, 2) - Math.pow((ny + 0.31) / 0.18, 2),
+      );
+      const rightHollow = Math.exp(
+        -Math.pow((nx + 0.46) / 0.2, 2) - Math.pow((ny + 0.31) / 0.18, 2),
+      );
+      const cheekHollow = leftHollow + rightHollow;
+      x -= Math.sign(nx) * 0.014 * cheekHollow * frontWeight;
+      z -= 0.011 * cheekHollow * frontWeight;
+
+      // Sharp narrow gaunt nose bridge & subtle tip
+      if (ny > -0.28 && ny < 0.22) {
+        const noseRidge =
+          Math.exp(-Math.pow(nx / 0.125, 2)) *
+          Math.exp(-Math.pow((ny + 0.07) / 0.17, 2));
+        z += 0.021 * noseRidge * frontWeight;
+      }
+
+      // Shallow recessed mouth grimace crease
+      const mouthCrease =
+        Math.exp(-Math.pow((ny + 0.44) / 0.07, 2)) *
+        Math.exp(-Math.pow(nx / 0.32, 2));
+      z -= 0.01 * mouthCrease * frontWeight;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function smoothStep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Sculpted matted dark hair crown hugging top, temples, and back without obstructing the face */
+function createMattedHairCapGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 16, 12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const nx = pos.getX(i);
+    const ny = pos.getY(i);
+    const nz = pos.getZ(i);
+
+    const clumping =
+      1 +
+      0.06 * Math.sin(nx * 14 + nz * 11) +
+      0.04 * Math.cos(ny * 12 - nx * 9);
+
+    let x = nx * 0.132 * clumping;
+    let y = ny * 0.182 * clumping;
+    let z = nz * 0.148 * clumping;
+
+    // Pull hair back cleanly away from front eyes/cheeks so face mask stays clear
+    if (nz > 0.18 && ny < 0.56) {
+      const pull = smoothStep(0.18, 0.72, nz) * smoothStep(0.56, 0.15, ny);
+      z -= pull * 0.12;
+      y += pull * 0.03;
+    }
+    // Hang matted hair lower down the nape of the neck
+    if (nz < -0.1 && ny < 0.05) {
+      y -= 0.055 * smoothStep(-0.1, -0.7, nz) * smoothStep(0.05, -0.8, ny);
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Tailored Victorian coat torso LatheGeometry with pinched waist, broad chest & rounded shoulder slope */
+function createCoatTorsoGeometry(): THREE.BufferGeometry {
+  const profile: THREE.Vector2[] = [
+    new THREE.Vector2(0.004, 0.0),
+    new THREE.Vector2(0.182, 0.015),
+    new THREE.Vector2(0.172, 0.09), // cinched waist under belt
+    new THREE.Vector2(0.194, 0.24),
+    new THREE.Vector2(0.228, 0.44), // broad ribcage
+    new THREE.Vector2(0.246, 0.56), // upper chest
+    new THREE.Vector2(0.215, 0.63), // rounded shoulder slope
+    new THREE.Vector2(0.115, 0.675), // neck base
+    new THREE.Vector2(0.004, 0.685),
+  ];
+  const geo = new THREE.LatheGeometry(profile, 14);
+  // Oval anatomical cross-section (wider across shoulders, flatter chest-to-back)
+  geo.scale(1.08, 1.0, 0.8);
+
+  // Remap V into upper coat fabric range (0.35..1.0) so hem blood stays on coat tails/cuffs
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setY(i, 0.36 + uv.getY(i) * 0.64);
+  }
+  uv.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Layered Inverness Victorian capelet draped anatomically over rounded shoulders with ragged hem */
+function createDrapedCapeletGeometry(): THREE.BufferGeometry {
+  const profile: THREE.Vector2[] = [
+    new THREE.Vector2(0.355, 0.0), // bottom ragged hem
+    new THREE.Vector2(0.34, 0.09),
+    new THREE.Vector2(0.312, 0.18), // curving snugly over deltoids
+    new THREE.Vector2(0.248, 0.255),
+    new THREE.Vector2(0.142, 0.305), // collar neck seam
+  ];
+  const geo = new THREE.LatheGeometry(profile, 18);
+  const pos = geo.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    const angle = Math.atan2(x, z);
+    const hemT = 1 - clamp(y / 0.305, 0, 1); // 1 at bottom edge, 0 at neck
+
+    // Organic anatomical oval drape (hugging chest/back instead of a round lampshade)
+    x *= 1.02;
+    z *= 0.78;
+
+    // Split front V-notch slightly shorter over chest so harness & lapels remain visible
+    const frontFactor = Math.max(0, Math.cos(angle));
+    y += frontFactor * frontFactor * 0.075 * hemT;
+
+    // Draped vertical fabric folds & asymmetric tattered hem teeth
+    const foldWave =
+      Math.sin(angle * 7 + 0.5) * 0.016 + Math.cos(angle * 11 - 0.8) * 0.009;
+    const rad = Math.hypot(x, z);
+    if (rad > 0.01) {
+      const scaleRad = 1 + (foldWave * hemT) / rad;
+      x *= scaleRad;
+      z *= scaleRad;
+    }
+
+    // Jagged asymmetric torn bottom hem
+    const tatter =
+      (Math.sin(angle * 5 + 1.2) * 0.026 + Math.cos(angle * 13) * 0.016) *
+      hemT *
+      hemT;
+    y += tatter;
+
+    // Slight forward hunch pitch on back drape
+    z -= (1 - frontFactor) * 0.025 * hemT;
+
+    pos.setXYZ(i, x, y, z);
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Curved tapered coat-tail arc panel with organic cloth folds and ragged torn bottom hem */
+function createTatteredSkirtArcGeometry(
+  radiusTop: number,
+  radiusBottom: number,
+  height: number,
+  thetaStart: number,
+  thetaLength: number,
+  centerOffsetX: number,
+  centerOffsetZ: number,
+  tatterSeed: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(
+    radiusTop,
+    radiusBottom,
+    height,
+    8,
+    5,
+    true,
+    thetaStart,
+    thetaLength,
+  );
+  // Shift so top hinge rests at y = 0 and panel hangs downward to -height
+  geo.translate(centerOffsetX, -height * 0.5, centerOffsetZ);
+
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    const hemT = clamp(-y / height, 0, 1); // 0 at waist hinge, 1 at bottom hem
+    const ang = Math.atan2(x - centerOffsetX, z - centerOffsetZ);
+
+    // Cloth drape ripples
+    const ripple = Math.sin(ang * 9 + tatterSeed) * 0.016 * hemT;
+    const dx = x - centerOffsetX;
+    const dz = z - centerOffsetZ;
+    const r = Math.hypot(dx, dz);
+    if (r > 1e-4) {
+      x += (dx / r) * ripple;
+      z += (dz / r) * ripple;
+    }
+
+    // Ragged torn zigzag bottom hem
+    if (hemT > 0.65) {
+      const tearWeight = (hemT - 0.65) / 0.35;
+      const jagged =
+        (Math.sin(ang * 17 + tatterSeed * 2.3) * 0.045 +
+          Math.cos(ang * 29 - tatterSeed) * 0.028) *
+        tearWeight;
+      y += jagged;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** High weathered open-front Victorian coat collar with tattered flared upper rim */
+function createUpturnedCollarGeometry(): THREE.BufferGeometry {
+  // Open across front (+Z, theta near 0), wrapping around ±X sides and -Z back
+  const geo = new THREE.CylinderGeometry(
+    0.192,
+    0.145,
+    0.205,
+    14,
+    3,
+    true,
+    Math.PI * 0.24,
+    Math.PI * 1.52,
+  );
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    const topT = clamp((y + 0.1025) / 0.205, 0, 1);
+    const angle = Math.atan2(x, z);
+    // Higher ominous peak behind neck (-Z), sloping gracefully toward front cheekbones
+    const backPeak = Math.max(0, -Math.cos(angle));
+    y += backPeak * 0.042 * topT;
+    // Slight weathered irregularity on top edge
+    y += Math.sin(angle * 11 + 0.7) * 0.008 * topT;
+    // Slightly narrower side-to-side to hug collarbones
+    x *= 0.92;
+    z *= 0.88;
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Custom beveled ExtrudeGeometry curved heavy butcher cleaver / executioner axe blade
+ * with forged spine notch, chipped chopping belly, hanging hole, and normalized [0,1] UVs.
+ * Oriented in weapon space: +Z projects forward, +Y is thick forged spine, -Y is cutting edge.
+ */
+function createCleaverBladeGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  // Heel top at spine
+  shape.moveTo(0.0, 0.046);
+  // Forged spine curving gently upward toward nose with executioner notch
+  shape.lineTo(0.15, 0.052);
+  shape.lineTo(0.315, 0.06);
+  shape.lineTo(0.338, 0.036); // forged notch dip
+  shape.lineTo(0.362, 0.058);
+  shape.lineTo(0.415, 0.052);
+  // Heavy curved butcher cleaver chopping nose
+  shape.quadraticCurveTo(0.455, -0.015, 0.445, -0.125);
+  shape.quadraticCurveTo(0.428, -0.215, 0.352, -0.242);
+  // Sweeping curved belly cutting edge with subtle battle nick
+  shape.quadraticCurveTo(0.255, -0.262, 0.175, -0.244);
+  shape.lineTo(0.158, -0.222); // chipped edge notch
+  shape.lineTo(0.142, -0.238);
+  shape.quadraticCurveTo(0.072, -0.222, 0.025, -0.188);
+  // Inward choil hook returning to heel
+  shape.quadraticCurveTo(-0.006, -0.152, 0.0, -0.105);
+  shape.lineTo(0.0, 0.046);
+
+  // Punched butcher hanging hole near front-top blade corner
+  const hole = new THREE.Path();
+  hole.absarc(0.355, -0.016, 0.022, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+
+  const extrudeDepth = 0.012;
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: extrudeDepth,
+    bevelEnabled: true,
+    bevelThickness: 0.0055,
+    bevelSize: 0.0045,
+    bevelSegments: 2,
+    curveSegments: 10,
+  });
+
+  // Normalize UVs directly from 2D shape coordinates BEFORE rotating into weapon space
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  if (bb) {
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    const spanX = Math.max(1e-4, bb.max.x - bb.min.x);
+    const spanY = Math.max(1e-4, bb.max.y - bb.min.y);
+    for (let i = 0; i < pos.count; i++) {
+      const u = clamp((pos.getX(i) - bb.min.x) / spanX, 0, 1);
+      const v = clamp((pos.getY(i) - bb.min.y) / spanY, 0, 1);
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  }
+
+  // Center thickness along Z then rotate -PI/2 around Y so +X -> +Z (blade projects forward)
+  geo.translate(0, 0, -extrudeDepth * 0.5);
+  geo.rotateY(-Math.PI * 0.5);
+  return geo;
+}
+
 function buildStalkerModel(): { root: THREE.Group; rig: StalkerRig } {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const texBundle = createStalkerTextures();
+  const textures = texBundle.textures;
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -82,71 +1271,128 @@ function buildStalkerModel(): { root: THREE.Group; rig: StalkerRig } {
     return m;
   };
 
+  // --- Materials (Procedural PBR with Canvas Albedo + Bump + Roughness) ---
   const coatMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1c1c21,
-      roughness: 0.94,
-      metalness: 0.04,
+      color: texBundle.coatMap ? 0xd2d6de : 0x2a2c32,
+      map: texBundle.coatMap,
+      bumpMap: texBundle.coatBumpMap,
+      bumpScale: 0.018,
+      emissive: 0x0a0c11,
+      emissiveIntensity: 0.45,
+      roughness: 0.88,
+      metalness: 0.06,
       side: THREE.DoubleSide,
     }),
   );
   const darkClothMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x131317,
-      roughness: 0.96,
-      metalness: 0.02,
+      color: texBundle.coatMap ? 0x7e838e : 0x1c1d22,
+      map: texBundle.coatMap,
+      bumpMap: texBundle.coatBumpMap,
+      bumpScale: 0.014,
+      emissive: 0x07080c,
+      emissiveIntensity: 0.35,
+      roughness: 0.94,
+      metalness: 0.03,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const hairMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x161519,
+      emissive: 0x050508,
+      emissiveIntensity: 0.25,
+      roughness: 0.92,
+      metalness: 0.04,
       side: THREE.DoubleSide,
     }),
   );
   const leatherMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x241914,
-      roughness: 0.85,
-      metalness: 0.1,
+      color: texBundle.leatherMap ? 0xc2b0a2 : 0x34241c,
+      map: texBundle.leatherMap,
+      bumpMap: texBundle.leatherBumpMap,
+      bumpScale: 0.014,
+      roughness: 0.78,
+      metalness: 0.12,
+    }),
+  );
+  const faceMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: texBundle.faceMap ? 0xf2ece2 : 0xb2aa9e,
+      map: texBundle.faceMap,
+      bumpMap: texBundle.faceBumpMap,
+      bumpScale: 0.014,
+      emissive: 0x161310,
+      emissiveIntensity: 0.3,
+      roughness: 0.72,
+      metalness: 0.03,
     }),
   );
   const skinMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xa69e94,
-      roughness: 0.84,
+      color: 0xa49b8f,
+      bumpMap: texBundle.faceBumpMap,
+      bumpScale: 0.006,
+      emissive: 0x13110e,
+      emissiveIntensity: 0.28,
+      roughness: 0.82,
       metalness: 0.02,
     }),
   );
   const socketMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x090708,
+      color: 0x070506,
       roughness: 0.98,
     }),
   );
   const eyeMaterial = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xff5a22,
-      emissive: 0xcc2211,
-      emissiveIntensity: 1.9,
-      roughness: 0.25,
-      metalness: 0.1,
+      color: 0xff3b1f,
+      emissive: 0xff2812,
+      emissiveIntensity: 2.7,
+      roughness: 0.16,
+      metalness: 0.06,
+    }),
+  );
+  const eyeCoreMaterial = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffcf88,
+      emissive: 0xff8c2b,
+      emissiveIntensity: 3.4,
+      roughness: 0.1,
+      metalness: 0.04,
+    }),
+  );
+  const tarnishedIronMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x62666b,
+      emissive: 0x0e0f12,
+      emissiveIntensity: 0.25,
+      roughness: 0.48,
+      metalness: 0.78,
     }),
   );
   const woodMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x3b2618,
-      roughness: 0.9,
+      color: texBundle.woodMap ? 0xc8b4a0 : 0x4e3422,
+      map: texBundle.woodMap,
+      roughness: 0.86,
       metalness: 0.05,
     }),
   );
-  const rustedSteelMat = trackMat(
+  const cleaverSteelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x5c4f49,
-      roughness: 0.56,
-      metalness: 0.68,
-    }),
-  );
-  const bloodEdgeMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x730e0e,
-      emissive: 0x1a0202,
-      roughness: 0.34,
-      metalness: 0.28,
+      color: texBundle.bladeMap ? 0xf0f2f4 : 0x9aa4ae,
+      map: texBundle.bladeMap,
+      bumpMap: texBundle.bladeBumpMap,
+      bumpScale: 0.015,
+      roughnessMap: texBundle.bladeRoughnessMap,
+      roughness: texBundle.bladeRoughnessMap ? 1.0 : 0.36,
+      metalness: 0.72,
+      emissive: 0x160a0a,
+      emissiveIntensity: 0.28,
     }),
   );
 
@@ -170,246 +1416,431 @@ function buildStalkerModel(): { root: THREE.Group; rig: StalkerRig } {
   const root = new THREE.Group();
   root.name = 'stalker_root';
 
-  // --- Articulated Legs (hips at y = 0.94, soles at y = 0.0) ---
-  const thighGeo = trackGeo(new THREE.CylinderGeometry(0.088, 0.072, 0.46, 8));
-  const shinGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.44, 8));
-  const bootGeo = trackGeo(new THREE.BoxGeometry(0.13, 0.11, 0.27));
+  // --- Articulated Legs with Natural Knees & Detailed Strapped Victorian Boots ---
+  // Hips at y = 0.94, knees at y = 0.50 (-0.44 from hip), boot soles touching y = 0.00 (-0.50 from knee)
+  const hipCapGeo = trackGeo(new THREE.SphereGeometry(0.088, 8, 8));
+  const thighGeo = trackGeo(new THREE.CylinderGeometry(0.094, 0.07, 0.44, 10));
+  const kneeCapGeo = trackGeo(new THREE.SphereGeometry(0.068, 8, 8));
+  const calfGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.05, 0.35, 10));
+  const bootShaftGeo = trackGeo(new THREE.CylinderGeometry(0.064, 0.056, 0.16, 10));
+  const bootCuffGeo = trackGeo(new THREE.CylinderGeometry(0.069, 0.065, 0.032, 10));
+  const bootSoleGeo = trackGeo(new THREE.BoxGeometry(0.114, 0.03, 0.275));
+  const bootHeelGeo = trackGeo(new THREE.BoxGeometry(0.104, 0.036, 0.086));
+  const bootVampGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.062, 0.16, 8));
+  const bootToeGeo = trackGeo(new THREE.SphereGeometry(0.056, 8, 6));
+  const bootStrapGeo = trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.024, 8));
+  const smallBuckleGeo = trackGeo(new THREE.BoxGeometry(0.018, 0.028, 0.028));
 
-  const createLeg = (hipX: number): THREE.Group => {
-    const legPivot = new THREE.Group();
-    legPivot.position.set(hipX, 0.94, 0);
-    addShadowMesh(legPivot, thighGeo, darkClothMat, 0, -0.22, 0);
-    addShadowMesh(legPivot, shinGeo, darkClothMat, 0, -0.65, -0.01);
-    addShadowMesh(legPivot, bootGeo, leatherMat, 0, -0.885, 0.05);
-    root.add(legPivot);
-    return legPivot;
+  const createLeg = (
+    hipX: number,
+    outerSideSign: number,
+  ): { hipPivot: THREE.Group; kneePivot: THREE.Group } => {
+    const hipPivot = new THREE.Group();
+    hipPivot.position.set(hipX, 0.94, 0);
+    addShadowMesh(hipPivot, hipCapGeo, darkClothMat, 0, -0.02, 0, false);
+    addShadowMesh(hipPivot, thighGeo, darkClothMat, 0, -0.22, 0);
+
+    const kneePivot = new THREE.Group();
+    kneePivot.position.set(0, -0.44, 0.008);
+    hipPivot.add(kneePivot);
+
+    addShadowMesh(kneePivot, kneeCapGeo, darkClothMat, 0, 0, 0.004, false);
+    addShadowMesh(kneePivot, calfGeo, darkClothMat, 0, -0.185, -0.008);
+
+    // Detailed Victorian strapped leather boot (sole bottom at y = -0.50 -> world y = 0.00)
+    addShadowMesh(kneePivot, bootShaftGeo, leatherMat, 0, -0.37, 0);
+    addShadowMesh(kneePivot, bootCuffGeo, leatherMat, 0, -0.295, 0, false);
+    addShadowMesh(kneePivot, bootSoleGeo, socketMat, 0, -0.485, 0.048);
+    addShadowMesh(kneePivot, bootHeelGeo, socketMat, 0, -0.468, -0.046, false);
+
+    const vamp = addShadowMesh(kneePivot, bootVampGeo, leatherMat, 0, -0.442, 0.055);
+    vamp.rotation.x = Math.PI * 0.44;
+    const toe = addShadowMesh(kneePivot, bootToeGeo, leatherMat, 0, -0.452, 0.132, false);
+    toe.scale.set(0.95, 0.62, 1.25);
+
+    // Ankle strap & tarnished iron side buckle
+    addShadowMesh(kneePivot, bootStrapGeo, leatherMat, 0, -0.34, 0.004, false);
+    addShadowMesh(
+      kneePivot,
+      smallBuckleGeo,
+      tarnishedIronMat,
+      outerSideSign * 0.062,
+      -0.34,
+      0.015,
+      false,
+    );
+
+    root.add(hipPivot);
+    return { hipPivot, kneePivot };
   };
 
-  const leftLegPivot = createLeg(0.155);
-  const rightLegPivot = createLeg(-0.155);
+  const leftLeg = createLeg(0.145, 1);
+  const rightLeg = createLeg(-0.145, -1);
+  const leftLegPivot = leftLeg.hipPivot;
+  const leftKneePivot = leftLeg.kneePivot;
+  const rightLegPivot = rightLeg.hipPivot;
+  const rightKneePivot = rightLeg.kneePivot;
 
-  // --- Pelvis / Hunched Torso Pivot (y = 0.94) ---
+  // --- Pelvis Pivot (y = 0.94) + Articulated Waist/Upper Torso Pivot ---
   const pelvisPivot = new THREE.Group();
   pelvisPivot.position.set(0, 0.94, 0);
   root.add(pelvisPivot);
 
-  // Inner torso core
-  const torsoGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.18, 0.72, 10));
-  addShadowMesh(pelvisPivot, torsoGeo, darkClothMat, 0, 0.36, 0);
+  // Waist leather belt & forged iron buckle (stays anchored at hip level)
+  const beltGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.205, 0.072, 14));
+  const belt = addShadowMesh(pelvisPivot, beltGeo, leatherMat, 0, 0.075, 0, false);
+  belt.scale.set(1.06, 1.0, 0.84);
 
-  // Broad hunched upper shoulders & capelet mantle
-  const shouldersGeo = trackGeo(new THREE.BoxGeometry(0.68, 0.22, 0.32));
-  const shoulders = addShadowMesh(
-    pelvisPivot,
-    shouldersGeo,
-    coatMat,
-    0,
-    0.66,
-    0.03,
-  );
-  shoulders.rotation.x = 0.16;
+  const buckleFrameGeo = trackGeo(new THREE.BoxGeometry(0.088, 0.072, 0.028));
+  addShadowMesh(pelvisPivot, buckleFrameGeo, tarnishedIronMat, 0, 0.075, 0.175, false);
+  const buckleInnerGeo = trackGeo(new THREE.BoxGeometry(0.048, 0.042, 0.032));
+  addShadowMesh(pelvisPivot, buckleInnerGeo, leatherMat, 0, 0.075, 0.176, false);
+  // Hanging loose belt strap tongue
+  const beltTailGeo = trackGeo(new THREE.BoxGeometry(0.038, 0.16, 0.014));
+  const beltTail = addShadowMesh(pelvisPivot, beltTailGeo, leatherMat, 0.065, -0.025, 0.17, false);
+  beltTail.rotation.z = 0.12;
 
-  const hunchGeo = trackGeo(new THREE.SphereGeometry(0.24, 10, 8));
-  const hunch = addShadowMesh(pelvisPivot, hunchGeo, coatMat, 0, 0.7, -0.07);
-  hunch.scale.set(1.25, 0.72, 0.95);
-
-  const mantleGeo = trackGeo(
-    new THREE.CylinderGeometry(0.24, 0.42, 0.36, 10, 1, true),
-  );
-  addShadowMesh(pelvisPivot, mantleGeo, coatMat, 0, 0.56, 0);
-
-  // High upturned tattered collar
-  const collarGeo = trackGeo(
-    new THREE.CylinderGeometry(0.19, 0.16, 0.18, 10, 1, true, Math.PI * 0.25, Math.PI * 1.5),
-  );
-  const collar = addShadowMesh(pelvisPivot, collarGeo, coatMat, 0, 0.78, -0.01);
-  collar.rotation.y = Math.PI * 0.5;
-
-  // Worn waist belt & buckle
-  const beltGeo = trackGeo(new THREE.CylinderGeometry(0.205, 0.205, 0.075, 10));
-  addShadowMesh(pelvisPivot, beltGeo, leatherMat, 0, 0.07, 0);
-  const buckleGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.065, 0.04));
-  addShadowMesh(pelvisPivot, buckleGeo, rustedSteelMat, 0, 0.07, 0.2);
-
-  // Tattered Trench Coat Skirt Panels (articulated pivots so coat sways while stalking)
+  // --- Layered Asymmetric Tattered Coat Tails (Curved sculpted arc panels) ---
   const coatBackPivot = new THREE.Group();
-  coatBackPivot.position.set(0, 0.06, -0.17);
+  coatBackPivot.position.set(0, 0.065, -0.155);
   pelvisPivot.add(coatBackPivot);
-  const coatBackGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.74, 0.035));
-  addShadowMesh(coatBackPivot, coatBackGeo, coatMat, 0, -0.37, -0.02);
-  // Ragged hem strips on coat back
-  const ragGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.18, 0.025));
-  addShadowMesh(coatBackPivot, ragGeo, darkClothMat, -0.16, -0.78, -0.02);
-  addShadowMesh(coatBackPivot, ragGeo, coatMat, 0.01, -0.82, -0.02);
-  addShadowMesh(coatBackPivot, ragGeo, darkClothMat, 0.17, -0.76, -0.02);
-
-  const coatSideGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.72, 0.36));
-  const coatLeftPivot = new THREE.Group();
-  coatLeftPivot.position.set(0.22, 0.06, 0.02);
-  pelvisPivot.add(coatLeftPivot);
-  const leftPanel = addShadowMesh(
-    coatLeftPivot,
-    coatSideGeo,
-    coatMat,
-    0.02,
-    -0.36,
-    0,
+  // Split twin curved back trench tails + darker ragged under-tatter layer
+  const coatBackLeftGeo = trackGeo(
+    createTatteredSkirtArcGeometry(
+      0.21,
+      0.28,
+      0.8,
+      Math.PI * 0.62,
+      Math.PI * 0.36,
+      0,
+      0.155,
+      1.1,
+    ),
   );
-  leftPanel.rotation.z = 0.08;
+  addShadowMesh(coatBackPivot, coatBackLeftGeo, coatMat, 0, 0, 0);
+  const coatBackRightGeo = trackGeo(
+    createTatteredSkirtArcGeometry(
+      0.21,
+      0.28,
+      0.83,
+      Math.PI * 1.02,
+      Math.PI * 0.36,
+      0,
+      0.155,
+      2.7,
+    ),
+  );
+  addShadowMesh(coatBackPivot, coatBackRightGeo, coatMat, 0, 0, 0);
+  const coatBackUnderGeo = trackGeo(
+    createTatteredSkirtArcGeometry(
+      0.195,
+      0.255,
+      0.85,
+      Math.PI * 0.84,
+      Math.PI * 0.32,
+      0,
+      0.155,
+      4.3,
+    ),
+  );
+  addShadowMesh(coatBackPivot, coatBackUnderGeo, darkClothMat, 0, 0, 0, false);
+
+  const coatLeftPivot = new THREE.Group();
+  coatLeftPivot.position.set(0.205, 0.065, 0.015);
+  pelvisPivot.add(coatLeftPivot);
+  const coatLeftGeo = trackGeo(
+    createTatteredSkirtArcGeometry(
+      0.22,
+      0.295,
+      0.75,
+      Math.PI * 0.18,
+      Math.PI * 0.56,
+      -0.205,
+      -0.015,
+      5.4,
+    ),
+  );
+  addShadowMesh(coatLeftPivot, coatLeftGeo, coatMat, 0, 0, 0);
 
   const coatRightPivot = new THREE.Group();
-  coatRightPivot.position.set(-0.22, 0.06, 0.02);
+  coatRightPivot.position.set(-0.205, 0.065, 0.015);
   pelvisPivot.add(coatRightPivot);
-  const rightPanel = addShadowMesh(
-    coatRightPivot,
-    coatSideGeo,
-    coatMat,
-    -0.02,
-    -0.36,
-    0,
+  const coatRightGeo = trackGeo(
+    createTatteredSkirtArcGeometry(
+      0.22,
+      0.29,
+      0.72,
+      Math.PI * 1.28,
+      Math.PI * 0.54,
+      0.205,
+      -0.015,
+      7.1,
+    ),
   );
-  rightPanel.rotation.z = -0.08;
+  addShadowMesh(coatRightPivot, coatRightGeo, coatMat, 0, 0, 0);
 
-  // Front coat lapels
-  const lapelGeo = trackGeo(new THREE.BoxGeometry(0.17, 0.54, 0.04));
-  addShadowMesh(pelvisPivot, lapelGeo, coatMat, 0.12, 0.34, 0.18);
-  addShadowMesh(pelvisPivot, lapelGeo, coatMat, -0.12, 0.34, 0.18);
+  // --- Upper Torso Pivot (child of pelvisPivot at waist y = 0.08 -> world y = 1.02) ---
+  const torsoPivot = new THREE.Group();
+  torsoPivot.position.set(0, 0.08, 0);
+  pelvisPivot.add(torsoPivot);
 
-  // --- Elongated Pale Gaunt Head (world eye height = 0.94 + 0.70 + 0.24 = 1.88m, top ~2.18m) ---
+  // Sculpted tailored Victorian coat torso
+  const torsoGeo = trackGeo(createCoatTorsoGeometry());
+  addShadowMesh(torsoPivot, torsoGeo, coatMat, 0, -0.02, 0);
+
+  // Hunched kyphotic upper-back mass blending seamlessly into shoulders & collar
+  const hunchGeo = trackGeo(new THREE.SphereGeometry(0.215, 12, 10));
+  const hunch = addShadowMesh(torsoPivot, hunchGeo, coatMat, 0, 0.54, -0.072);
+  hunch.scale.set(1.16, 0.7, 0.88);
+  hunch.rotation.x = 0.22;
+
+  // Rounded anatomical deltoid shoulder caps (eliminating sharp box shoulders)
+  const deltoidGeo = trackGeo(new THREE.SphereGeometry(0.118, 10, 8));
+  const leftDeltoid = addShadowMesh(torsoPivot, deltoidGeo, coatMat, 0.275, 0.555, 0.008);
+  leftDeltoid.scale.set(1.04, 0.9, 0.96);
+  const rightDeltoid = addShadowMesh(torsoPivot, deltoidGeo, coatMat, -0.275, 0.555, 0.008);
+  rightDeltoid.scale.set(1.04, 0.9, 0.96);
+
+  // Draped layered Victorian Inverness shawl / capelet with ragged hem
+  const capeletGeo = trackGeo(createDrapedCapeletGeometry());
+  addShadowMesh(torsoPivot, capeletGeo, coatMat, 0, 0.355, -0.008);
+
+  // Asymmetric tattered outer shoulder drape flaps for eerie silhouette depth
+  const shoulderFlapGeo = trackGeo(new THREE.BoxGeometry(0.13, 0.24, 0.028));
+  const leftFlap = addShadowMesh(torsoPivot, shoulderFlapGeo, darkClothMat, 0.315, 0.43, -0.055, false);
+  leftFlap.rotation.set(0.12, 0.45, 0.28);
+  const rightFlap = addShadowMesh(torsoPivot, shoulderFlapGeo, darkClothMat, -0.305, 0.44, -0.06, false);
+  rightFlap.rotation.set(0.15, -0.5, -0.24);
+
+  // High weathered upturned coat collar framing the neck & gaunt face (open at front +Z)
+  const collarGeo = trackGeo(createUpturnedCollarGeometry());
+  addShadowMesh(torsoPivot, collarGeo, coatMat, 0, 0.695, -0.008);
+
+  // Inner dark cravat / waistcoat placket & angled double-breasted Victorian coat lapels
+  const waistcoatGeo = trackGeo(new THREE.BoxGeometry(0.13, 0.48, 0.032));
+  addShadowMesh(torsoPivot, waistcoatGeo, darkClothMat, 0, 0.31, 0.176, false);
+
+  const lapelGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.46, 0.028));
+  const leftLapel = addShadowMesh(torsoPivot, lapelGeo, coatMat, 0.1, 0.33, 0.184, false);
+  leftLapel.rotation.set(-0.08, -0.18, -0.14);
+  const rightLapel = addShadowMesh(torsoPivot, lapelGeo, coatMat, -0.1, 0.33, 0.184, false);
+  rightLapel.rotation.set(-0.08, 0.18, 0.14);
+
+  // Tarnished iron double-breasted coat buttons
+  const buttonGeo = trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.012, 8));
+  buttonGeo.rotateX(Math.PI * 0.5);
+  const buttonYs = [0.16, 0.28, 0.4];
+  for (let i = 0; i < buttonYs.length; i++) {
+    addShadowMesh(torsoPivot, buttonGeo, tarnishedIronMat, 0.072, buttonYs[i], 0.194, false);
+    addShadowMesh(torsoPivot, buttonGeo, tarnishedIronMat, -0.072, buttonYs[i], 0.194, false);
+  }
+
+  // Cross-chest worn leather harness strap (left shoulder -> right hip) + tarnished chest buckle
+  const harnessFrontGeo = trackGeo(new THREE.BoxGeometry(0.056, 0.66, 0.022));
+  const harnessFront = addShadowMesh(torsoPivot, harnessFrontGeo, leatherMat, 0.01, 0.31, 0.196, false);
+  harnessFront.rotation.set(-0.06, 0, -0.58);
+
+  const harnessBackGeo = trackGeo(new THREE.BoxGeometry(0.056, 0.66, 0.022));
+  const harnessBack = addShadowMesh(torsoPivot, harnessBackGeo, leatherMat, 0.01, 0.31, -0.186, false);
+  harnessBack.rotation.set(0.08, 0, 0.58);
+
+  const chestBuckleGeo = trackGeo(new THREE.BoxGeometry(0.07, 0.054, 0.03));
+  const chestBuckle = addShadowMesh(torsoPivot, chestBuckleGeo, tarnishedIronMat, 0.085, 0.425, 0.204, false);
+  chestBuckle.rotation.z = -0.58;
+
+  // --- Sculpted Gaunt Head, Glowing Crimson-Amber Eyes & Tangled Cascading Hair ---
+  // headPivot at y=0.62 inside torsoPivot -> world y = 0.94 + 0.08 + 0.62 = 1.64m
+  // Eye sockets at local y=0.24 -> world eye height = 1.88m; hair crown reaches ~2.16-2.18m
   const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.7, 0.05);
-  pelvisPivot.add(headPivot);
+  headPivot.position.set(0, 0.62, 0.048);
+  torsoPivot.add(headPivot);
 
-  const neckGeo = trackGeo(new THREE.CylinderGeometry(0.062, 0.075, 0.15, 8));
-  addShadowMesh(headPivot, neckGeo, skinMat, 0, 0.06, -0.01);
+  const neckGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.072, 0.15, 10));
+  addShadowMesh(headPivot, neckGeo, skinMat, 0, 0.05, -0.012);
 
-  const craniumGeo = trackGeo(new THREE.SphereGeometry(0.14, 12, 10));
-  const cranium = addShadowMesh(headPivot, craniumGeo, skinMat, 0, 0.29, 0.01);
-  cranium.scale.set(0.84, 1.38, 0.94);
+  // Sculpted gaunt corpse/porcelain head mesh with UV-aligned cracked face texture
+  const headGeo = trackGeo(createSculptedHeadGeometry());
+  addShadowMesh(headPivot, headGeo, faceMat, 0, 0.24, 0.012);
 
-  // Gaunt sunken jaw
-  const jawGeo = trackGeo(new THREE.BoxGeometry(0.145, 0.14, 0.15));
-  const jaw = addShadowMesh(headPivot, jawGeo, skinMat, 0, 0.15, 0.03);
-  jaw.rotation.x = 0.08;
+  // Deep dark orbital cavity liners & intense crimson-amber glowing eyes with inner hot-glint pupils
+  const socketGeo = trackGeo(new THREE.SphereGeometry(0.026, 8, 8));
+  const eyeIrisGeo = trackGeo(new THREE.SphereGeometry(0.015, 8, 8));
+  const eyeCoreGeo = trackGeo(new THREE.SphereGeometry(0.0072, 8, 6));
 
-  // Matted dark hair crown
-  const hairGeo = trackGeo(new THREE.SphereGeometry(0.142, 10, 8));
-  const hair = addShadowMesh(headPivot, hairGeo, darkClothMat, 0, 0.35, -0.03);
-  hair.scale.set(0.88, 1.12, 0.96);
+  for (const side of [-1, 1]) {
+    const ex = side * 0.041;
+    const sock = addShadowMesh(headPivot, socketGeo, socketMat, ex, 0.244, 0.106, false);
+    sock.scale.set(1.08, 0.78, 0.48);
 
-  // Sunken dark eye sockets (facing +Z)
-  const socketGeo = trackGeo(new THREE.SphereGeometry(0.032, 8, 8));
-  const leftSocket = addShadowMesh(
-    headPivot,
-    socketGeo,
-    socketMat,
-    0.046,
-    0.24,
-    0.118,
-    false,
-  );
-  leftSocket.scale.set(1.05, 0.78, 0.5);
-  const rightSocket = addShadowMesh(
-    headPivot,
-    socketGeo,
-    socketMat,
-    -0.046,
-    0.24,
-    0.118,
-    false,
-  );
-  rightSocket.scale.set(1.05, 0.78, 0.5);
+    const iris = addShadowMesh(headPivot, eyeIrisGeo, eyeMaterial, ex, 0.244, 0.119, false);
+    iris.scale.set(1.0, 0.88, 0.75);
 
-  // Faint glowing red-amber eyes inside sockets
-  const eyeGeo = trackGeo(new THREE.SphereGeometry(0.015, 8, 8));
-  addShadowMesh(headPivot, eyeGeo, eyeMaterial, 0.046, 0.24, 0.132, false);
-  addShadowMesh(headPivot, eyeGeo, eyeMaterial, -0.046, 0.24, 0.132, false);
+    addShadowMesh(headPivot, eyeCoreGeo, eyeCoreMaterial, ex, 0.244, 0.128, false);
+  }
 
-  // Hollow mouth gash
-  const mouthGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.024, 0.03));
-  addShadowMesh(headPivot, mouthGeo, socketMat, 0, 0.135, 0.105, false);
+  // Matted tangled dark hair crown + cascading ragged strands framing temples, cheeks & nape
+  const hairCapGeo = trackGeo(createMattedHairCapGeometry());
+  addShadowMesh(headPivot, hairCapGeo, hairMat, 0, 0.292, -0.018);
 
-  // --- Articulated Arms ---
-  const upperArmGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.42, 8));
-  const forearmGeo = trackGeo(new THREE.CylinderGeometry(0.054, 0.042, 0.4, 8));
-  const handGeo = trackGeo(new THREE.BoxGeometry(0.072, 0.11, 0.055));
+  const strandGeo = trackGeo(new THREE.ConeGeometry(0.026, 0.24, 5));
+  strandGeo.rotateX(Math.PI); // tip pointing downward
+  const hairStrands: [number, number, number, number, number, number, number, number][] = [
+    // [x, y, z, rotX, rotY, rotZ, scaleX, scaleY]
+    // Left temple & side locks framing face
+    [0.106, 0.23, 0.042, 0.12, 0.2, 0.16, 0.9, 1.05],
+    [0.122, 0.19, -0.008, 0.08, 0.1, 0.12, 1.1, 1.18],
+    [0.092, 0.31, 0.072, 0.24, 0.3, 0.26, 0.65, 0.78], // wispy forehead lock
+    // Right temple & side locks framing face
+    [-0.108, 0.22, 0.036, 0.1, -0.2, -0.18, 0.95, 1.12],
+    [-0.124, 0.185, -0.014, 0.08, -0.1, -0.1, 1.1, 1.2],
+    [-0.086, 0.32, 0.068, 0.22, -0.28, -0.24, 0.6, 0.72], // thin cheek wisp
+    // Back cascading matted locks over upturned collar
+    [0.072, 0.18, -0.112, -0.16, 0, 0.08, 1.25, 1.22],
+    [0.0, 0.165, -0.13, -0.18, 0, 0.02, 1.4, 1.28],
+    [-0.074, 0.185, -0.11, -0.15, 0, -0.09, 1.25, 1.2],
+    [0.04, 0.24, -0.128, -0.22, 0, 0.05, 1.15, 1.05],
+  ];
+  for (let i = 0; i < hairStrands.length; i++) {
+    const [hx, hy, hz, rx, ry, rz, sx, sy] = hairStrands[i];
+    const lock = addShadowMesh(headPivot, strandGeo, hairMat, hx, hy, hz, false);
+    lock.rotation.set(rx, ry, rz);
+    lock.scale.set(sx, sy, sx * 0.75);
+  }
 
-  // Left arm (+X side when facing +Z)
+  // --- Articulated Arms, Tattered Cuffs, Sculpted Gaunt Hands & Heavy Butcher Cleaver ---
+  const upperArmGeo = trackGeo(new THREE.CylinderGeometry(0.066, 0.054, 0.39, 10));
+  const elbowCapGeo = trackGeo(new THREE.SphereGeometry(0.054, 8, 8));
+  const forearmGeo = trackGeo(new THREE.CylinderGeometry(0.054, 0.042, 0.35, 10));
+  const cuffGeo = trackGeo(new THREE.CylinderGeometry(0.046, 0.064, 0.082, 10, 1, true));
+  const palmGeo = trackGeo(new THREE.BoxGeometry(0.052, 0.078, 0.032));
+  const fingerGeo = trackGeo(new THREE.CylinderGeometry(0.0085, 0.006, 0.062, 6));
+
+  // Left arm (+X side when facing +Z) with menacing clawed gaunt hand
   const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(0.35, 0.65, 0.02);
-  pelvisPivot.add(leftArmPivot);
-  addShadowMesh(leftArmPivot, upperArmGeo, coatMat, 0, -0.2, 0);
+  leftArmPivot.position.set(0.315, 0.555, 0.01);
+  torsoPivot.add(leftArmPivot);
+  addShadowMesh(leftArmPivot, upperArmGeo, coatMat, 0, -0.19, 0);
+  addShadowMesh(leftArmPivot, elbowCapGeo, coatMat, 0, -0.38, 0, false);
 
   const leftForearmPivot = new THREE.Group();
-  leftForearmPivot.position.set(0, -0.4, 0);
+  leftForearmPivot.position.set(0, -0.38, 0);
   leftArmPivot.add(leftForearmPivot);
-  addShadowMesh(leftForearmPivot, forearmGeo, coatMat, 0, -0.19, 0);
-  addShadowMesh(leftForearmPivot, handGeo, skinMat, 0, -0.41, 0.01);
+  addShadowMesh(leftForearmPivot, forearmGeo, coatMat, 0, -0.175, 0);
+  addShadowMesh(leftForearmPivot, cuffGeo, coatMat, 0, -0.335, 0, false);
+  addShadowMesh(leftForearmPivot, palmGeo, skinMat, 0, -0.39, 0.01, false);
 
-  // Right arm (-X side when facing +Z) + Prominent Rusty Cleaver / Heavy Axe
+  // Curled clawed fingers on left hand
+  const leftFingerZs = [-0.014, 0.004, 0.022, 0.036];
+  for (let i = 0; i < leftFingerZs.length; i++) {
+    const f = addShadowMesh(
+      leftForearmPivot,
+      fingerGeo,
+      skinMat,
+      -0.014,
+      -0.448,
+      leftFingerZs[i],
+      false,
+    );
+    f.rotation.set(0.18 + i * 0.08, 0, -0.38);
+  }
+  const leftThumb = addShadowMesh(leftForearmPivot, fingerGeo, skinMat, -0.026, -0.405, 0.038, false);
+  leftThumb.rotation.set(0.55, 0, -0.5);
+  leftThumb.scale.set(1.1, 0.78, 1.1);
+
+  // Right arm (-X side when facing +Z) gripping the Heavy Rusted Butcher Cleaver
   const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(-0.35, 0.65, 0.02);
-  pelvisPivot.add(rightArmPivot);
-  addShadowMesh(rightArmPivot, upperArmGeo, coatMat, 0, -0.2, 0);
+  rightArmPivot.position.set(-0.315, 0.555, 0.01);
+  torsoPivot.add(rightArmPivot);
+  addShadowMesh(rightArmPivot, upperArmGeo, coatMat, 0, -0.19, 0);
+  addShadowMesh(rightArmPivot, elbowCapGeo, coatMat, 0, -0.38, 0, false);
 
   const rightForearmPivot = new THREE.Group();
-  rightForearmPivot.position.set(0, -0.4, 0);
+  rightForearmPivot.position.set(0, -0.38, 0);
   rightArmPivot.add(rightForearmPivot);
-  addShadowMesh(rightForearmPivot, forearmGeo, coatMat, 0, -0.19, 0);
-  addShadowMesh(rightForearmPivot, handGeo, skinMat, 0, -0.41, 0.02);
+  addShadowMesh(rightForearmPivot, forearmGeo, coatMat, 0, -0.175, 0);
+  addShadowMesh(rightForearmPivot, cuffGeo, coatMat, 0, -0.335, 0, false);
+  addShadowMesh(rightForearmPivot, palmGeo, skinMat, 0, -0.39, 0.016, false);
 
-  // Heavy Rusty Cleaver / Butcher Axe mounted in right hand
+  // Curled gaunt fingers wrapped tightly around weapon leather grip
+  for (let i = 0; i < 4; i++) {
+    const f = addShadowMesh(
+      rightForearmPivot,
+      fingerGeo,
+      skinMat,
+      0.014,
+      -0.422,
+      -0.012 + i * 0.024,
+      false,
+    );
+    f.rotation.set(0, 0, 1.05);
+  }
+  const rightThumb = addShadowMesh(rightForearmPivot, fingerGeo, skinMat, 0.024, -0.382, 0.042, false);
+  rightThumb.rotation.set(0.65, 0, 0.45);
+  rightThumb.scale.set(1.15, 0.75, 1.15);
+
+  // --- Heavy Rusted Butcher Cleaver / Executioner Axe ---
   const weaponGroup = new THREE.Group();
   weaponGroup.name = 'stalker_cleaver';
-  weaponGroup.position.set(0, -0.42, 0.04);
+  weaponGroup.position.set(0, -0.405, 0.036);
   rightForearmPivot.add(weaponGroup);
 
-  // Dark weathered wooden handle projecting forward (+Z)
-  const handleGeo = trackGeo(new THREE.CylinderGeometry(0.02, 0.024, 0.78, 8));
-  const handle = addShadowMesh(weaponGroup, handleGeo, woodMat, 0, 0, 0.24);
-  handle.rotation.x = Math.PI * 0.5;
+  // Hammered weathered dark-oak haft projecting along +Z
+  const haftGeo = trackGeo(new THREE.CylinderGeometry(0.019, 0.024, 0.84, 8));
+  const haft = addShadowMesh(weaponGroup, haftGeo, woodMat, 0, 0, 0.25);
+  haft.rotation.x = Math.PI * 0.5;
 
-  // Leather handle grip wrapping
-  const gripGeo = trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.18, 8));
-  const grip = addShadowMesh(weaponGroup, gripGeo, leatherMat, 0, 0, 0.02);
+  // Iron butt pommel cap & spike
+  const pommelGeo = trackGeo(new THREE.CylinderGeometry(0.026, 0.022, 0.045, 8));
+  const pommel = addShadowMesh(weaponGroup, pommelGeo, tarnishedIronMat, 0, 0, -0.175, false);
+  pommel.rotation.x = Math.PI * 0.5;
+
+  // Ribbed wrapped leather handle grip
+  const gripGeo = trackGeo(new THREE.CylinderGeometry(0.0255, 0.0255, 0.19, 10));
+  const grip = addShadowMesh(weaponGroup, gripGeo, leatherMat, 0, 0, 0.025, false);
   grip.rotation.x = Math.PI * 0.5;
 
-  // Wide rusted steel cleaver / heavy axe blade
-  const bladeGeo = trackGeo(new THREE.BoxGeometry(0.024, 0.23, 0.36));
-  addShadowMesh(weaponGroup, bladeGeo, rustedSteelMat, 0, -0.075, 0.5);
+  // Forged tarnished iron ferrule rings clamping haft & blade bolster
+  const ferruleGeo = trackGeo(new THREE.CylinderGeometry(0.027, 0.027, 0.028, 10));
+  const ferrule1 = addShadowMesh(weaponGroup, ferruleGeo, tarnishedIronMat, 0, 0, 0.135, false);
+  ferrule1.rotation.x = Math.PI * 0.5;
+  const ferrule2 = addShadowMesh(weaponGroup, ferruleGeo, tarnishedIronMat, 0, 0, 0.275, false);
+  ferrule2.rotation.x = Math.PI * 0.5;
 
-  // Thick iron spine along top of blade
-  const spineGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.042, 0.38));
-  addShadowMesh(weaponGroup, spineGeo, darkClothMat, 0, 0.035, 0.5);
+  // Forged reinforced spine tang bracket + twin iron rivets securing blade to haft
+  const tangSpineGeo = trackGeo(new THREE.BoxGeometry(0.034, 0.036, 0.36));
+  addShadowMesh(weaponGroup, tangSpineGeo, tarnishedIronMat, 0, 0.046, 0.455, false);
+  const rivetGeo = trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.039, 6));
+  rivetGeo.rotateZ(Math.PI * 0.5);
+  addShadowMesh(weaponGroup, rivetGeo, tarnishedIronMat, 0, 0.046, 0.34, false);
+  addShadowMesh(weaponGroup, rivetGeo, tarnishedIronMat, 0, 0.046, 0.52, false);
 
-  // Stained crimson cutting edge along bottom & front face of cleaver
-  const bottomEdgeGeo = trackGeo(new THREE.BoxGeometry(0.016, 0.045, 0.37));
-  addShadowMesh(weaponGroup, bottomEdgeGeo, bloodEdgeMat, 0, -0.195, 0.5);
-
-  const frontEdgeGeo = trackGeo(new THREE.BoxGeometry(0.018, 0.22, 0.038));
-  addShadowMesh(weaponGroup, frontEdgeGeo, bloodEdgeMat, 0, -0.085, 0.685);
-
-  // Crimson stain patch on blade flanks
-  const stainGeo = trackGeo(new THREE.BoxGeometry(0.028, 0.09, 0.18));
-  addShadowMesh(weaponGroup, stainGeo, bloodEdgeMat, 0, -0.13, 0.56, false);
+  // Custom beveled curved butcher cleaver / executioner axe blade with organic rusted + bloodied steel PBR
+  const bladeGeo = trackGeo(createCleaverBladeGeometry());
+  addShadowMesh(weaponGroup, bladeGeo, cleaverSteelMat, 0, -0.004, 0.275);
 
   return {
     root,
     rig: {
       pelvisPivot,
+      torsoPivot,
       headPivot,
       leftLegPivot,
+      leftKneePivot,
       rightLegPivot,
+      rightKneePivot,
       leftArmPivot,
       leftForearmPivot,
       rightArmPivot,
       rightForearmPivot,
+      weaponGroup,
       coatBackPivot,
       coatLeftPivot,
       coatRightPivot,
       eyeMaterial,
+      eyeCoreMaterial,
       geometries,
       materials,
+      textures,
     },
   };
 }
@@ -447,6 +1878,9 @@ export class StalkerAI {
 
   private attackTimer = 0;
   private attackKillFired = false;
+  private activeTargetPeerId: string | undefined = undefined;
+  private postStrikeCooldown = 0;
+  private lastMovedSpeed = 0;
 
   private stridePhase = 0;
   private lastStepHalfCycle = 0;
@@ -494,6 +1928,9 @@ export class StalkerAI {
 
     this.attackTimer = 0;
     this.attackKillFired = false;
+    this.activeTargetPeerId = undefined;
+    this.postStrikeCooldown = 0;
+    this.lastMovedSpeed = 0;
 
     this.stridePhase = 0;
     this.lastStepHalfCycle = 0;
@@ -591,6 +2028,7 @@ export class StalkerAI {
     world: WorldInstance,
     player: PlayerSnapshot,
     elapsedSec: number,
+    coopTargets?: CoopTargetPlayer[],
   ): void {
     const safeDt = clamp(dt, 0, MAX_DELTA_TIME);
     this.lastWorld = world;
@@ -599,42 +2037,91 @@ export class StalkerAI {
     this.animTime += safeDt;
 
     this.floor = getFloorFromY(this.position.y);
+
+    // Choose active pursuit target (single-player uses `player`; 2P co-op picks best standing target)
+    let activePlayer: PlayerSnapshot = player;
+    let activePeerId: string | undefined = undefined;
+    let hasEligibleTarget = true;
+
+    if (coopTargets && coopTargets.length > 0) {
+      const standing = coopTargets.filter((t) => !t.isDowned && !t.immune);
+      if (standing.length === 0) {
+        hasEligibleTarget = false;
+        activePlayer = coopTargets[0].snapshot;
+        activePeerId = coopTargets[0].peerId;
+      } else {
+        // Prefer currently visible standing player, otherwise closest standing player
+        let best = standing[0];
+        let bestScore = Infinity;
+        for (const candidate of standing) {
+          const d = dist3D(this.position, candidate.snapshot.position);
+          const visible =
+            candidate.snapshot.hidingSpotId === null &&
+            this.canSeePoint(
+              world,
+              candidate.snapshot.position,
+              candidate.snapshot.eyePosition,
+              candidate.snapshot.flashlightOn,
+            );
+          const score = visible ? d - 100 : d;
+          if (score < bestScore) {
+            bestScore = score;
+            best = candidate;
+          }
+        }
+        activePlayer = best.snapshot;
+        activePeerId = best.peerId;
+      }
+    }
+
+    this.activeTargetPeerId = activePeerId;
     this.distanceToPlayer = dist3D(this.position, player.position);
 
     // Always allow automatic door opening when walking near a closed door
     this.tryOpenNearbyDoors(world, player);
 
-    // Attacking state: dramatic overhead windup + downward slash -> kill
+    // Attacking state: dramatic overhead windup + downward slash -> kill / down
     if (this.state === 'attacking') {
-      this.facePosition(player.position, safeDt, 16);
+      this.facePosition(activePlayer.position, safeDt, 16);
       this.attackTimer += safeDt;
       if (
         this.attackTimer >= STALKER_CONFIG.attackWindupSec &&
         !this.attackKillFired
       ) {
         this.attackKillFired = true;
-        this.callbacks.onPlayerKilled?.();
+        this.callbacks.onPlayerKilled?.(this.activeTargetPeerId);
       }
+      this.lastMovedSpeed = 0;
       this.syncMeshAndAnimate(safeDt, 0);
       return;
     }
 
-    // Spawn protection grace period: calm patrol only, never aggro/attack
-    if (elapsedSec < STALKER_CONFIG.spawnProtectionSec) {
+    if (this.postStrikeCooldown > 0) {
+      this.postStrikeCooldown = Math.max(0, this.postStrikeCooldown - safeDt);
+      const movedSpeed = this.updatePatrol(safeDt, world);
+      this.lastMovedSpeed = movedSpeed;
+      this.syncMeshAndAnimate(safeDt, movedSpeed);
+      return;
+    }
+
+    // Spawn protection grace period or no standing co-op targets: calm patrol only
+    if (elapsedSec < STALKER_CONFIG.spawnProtectionSec || !hasEligibleTarget) {
       this.hasDirectLOS = false;
       this.witnessedHideSpotId = null;
-      this.lastPlayerHidingSpotId = player.hidingSpotId;
+      this.lastPlayerHidingSpotId = activePlayer.hidingSpotId;
       this.hadDirectSightRecentlyTimer = 0;
       const movedSpeed = this.updatePatrol(safeDt, world);
+      this.lastMovedSpeed = movedSpeed;
       this.syncMeshAndAnimate(safeDt, movedSpeed);
       return;
     }
 
     // --- Perception & Hiding Witness Logic ---
-    this.updatePerception(safeDt, world, player);
+    this.updatePerception(safeDt, world, activePlayer);
 
     // Check lethal attack initiation before movement
-    if (this.tryStartLethalAttack(world, player)) {
+    if (this.tryStartLethalAttack(world, activePlayer)) {
+      this.lastMovedSpeed = 0;
       this.syncMeshAndAnimate(safeDt, 0);
       return;
     }
@@ -643,7 +2130,7 @@ export class StalkerAI {
     let movedSpeed = 0;
     switch (this.state) {
       case 'chase':
-        movedSpeed = this.updateChase(safeDt, world, player);
+        movedSpeed = this.updateChase(safeDt, world, activePlayer);
         break;
       case 'investigate':
         movedSpeed = this.updateInvestigate(safeDt, world);
@@ -659,8 +2146,81 @@ export class StalkerAI {
 
     // Re-check lethal attack right after closing distance this frame
     this.distanceToPlayer = dist3D(this.position, player.position);
-    this.tryStartLethalAttack(world, player);
+    this.tryStartLethalAttack(world, activePlayer);
 
+    this.lastMovedSpeed = movedSpeed;
+    this.syncMeshAndAnimate(safeDt, movedSpeed);
+  }
+
+  /**
+   * Called in 2P co-op after downing one survivor while the other survivor is still alive,
+   * giving a brief cooldown so the Stalker moves off to patrol/hunt instead of camping.
+   */
+  public recoverAfterCoopHit(world: WorldInstance, cooldownSec = 3.2): void {
+    this.state = 'patrol';
+    this.attackTimer = 0;
+    this.attackKillFired = false;
+    this.hasDirectLOS = false;
+    this.witnessedHideSpotId = null;
+    this.hadDirectSightRecentlyTimer = 0;
+    this.postStrikeCooldown = cooldownSec;
+    this.assignNextPatrolPath(world);
+  }
+
+  public getNetworkState(): {
+    position: Vec3Like;
+    yaw: number;
+    floor: FloorNumber;
+    state: StalkerState;
+    speed: number;
+    attackProgress: number;
+  } {
+    return {
+      position: { ...this.position },
+      yaw: this.yaw,
+      floor: this.floor,
+      state: this.state,
+      speed: this.lastMovedSpeed,
+      attackProgress:
+        this.state === 'attacking'
+          ? clamp(this.attackTimer / STALKER_CONFIG.attackWindupSec, 0, 1)
+          : 0,
+    };
+  }
+
+  /**
+   * Guest-side smooth visual mirror of the Host's authoritative Stalker state.
+   */
+  public applyNetworkState(
+    dt: number,
+    targetPos: Vec3Like,
+    targetYaw: number,
+    targetState: StalkerState,
+    movedSpeed: number,
+    attackProgress: number,
+    localPlayerPos: Vec3Like,
+  ): void {
+    const safeDt = clamp(dt, 0, MAX_DELTA_TIME);
+    this.animTime += safeDt;
+    const jumpDist = dist3D(this.position, targetPos);
+    if (!this.hasUpdated || jumpDist > 5.0) {
+      this.position = { ...targetPos };
+      this.yaw = normalizeAngle(targetYaw);
+      this.hasUpdated = true;
+    } else {
+      const alpha = 1 - Math.exp(-14 * safeDt);
+      this.position.x = lerp(this.position.x, targetPos.x, alpha);
+      this.position.y = lerp(this.position.y, targetPos.y, alpha);
+      this.position.z = lerp(this.position.z, targetPos.z, alpha);
+      this.yaw = lerpAngle(this.yaw, targetYaw, alpha);
+    }
+
+    this.floor = getFloorFromY(this.position.y);
+    this.state = targetState;
+    this.attackTimer = attackProgress * STALKER_CONFIG.attackWindupSec;
+    this.distanceToPlayer = dist3D(this.position, localPlayerPos);
+    this.hasDirectLOS = targetState === 'chase' || targetState === 'attacking';
+    this.lastMovedSpeed = movedSpeed;
     this.syncMeshAndAnimate(safeDt, movedSpeed);
   }
 
@@ -930,7 +2490,7 @@ export class StalkerAI {
         this.facePosition(targetPos, 1, 100);
         const facePos = this.getFaceWorldPosition();
         if (spot) {
-          this.callbacks.onPullPlayerFromHide?.(spot, facePos);
+          this.callbacks.onPullPlayerFromHide?.(spot, facePos, this.activeTargetPeerId);
         }
         this.beginAttack(facePos);
         return true;
@@ -967,7 +2527,7 @@ export class StalkerAI {
     this.attackKillFired = false;
     this.path = [];
     this.pathIndex = 0;
-    this.callbacks.onAttackStart?.(facePos);
+    this.callbacks.onAttackStart?.(facePos, this.activeTargetPeerId);
   }
 
   private updatePatrol(dt: number, world: WorldInstance): number {
@@ -1370,7 +2930,7 @@ export class StalkerAI {
         1,
       );
 
-      rig.eyeMaterial.emissiveIntensity = 3.2;
+      rig.eyeMaterial.emissiveIntensity = 3.8;
       rig.leftLegPivot.rotation.x = -0.22;
       rig.rightLegPivot.rotation.x = 0.28;
 
@@ -1522,13 +3082,13 @@ export class StalkerAI {
       blend,
     );
 
-    // Eye glow intensity scales with threat state
+    // Eye glow intensity scales with threat state (vivid crimson >= 2.6 even in patrol)
     const targetEmissive =
       this.state === 'chase'
-        ? 2.65
+        ? 3.3
         : this.state === 'investigate' || this.state === 'search'
-          ? 2.15
-          : 1.65;
+          ? 2.9
+          : 2.6;
     rig.eyeMaterial.emissiveIntensity = lerp(
       rig.eyeMaterial.emissiveIntensity,
       targetEmissive,

@@ -34,6 +34,11 @@ export function normalizeAngle(rad: number): number {
   return a;
 }
 
+export function lerpAngle(a: number, b: number, t: number): number {
+  const diff = normalizeAngle(b - a);
+  return normalizeAngle(a + diff * t);
+}
+
 export function getRoomLabel(floor: FloorNumber, x: number, z: number): string {
   if (floor === 1) {
     if (x >= 4.8 && x <= 8.2 && z >= -7.2 && z <= 1.2) return '1F-2F 主楼梯';

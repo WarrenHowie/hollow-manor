@@ -41,9 +41,17 @@ export interface PlayerControllerOptions {
 }
 
 const BASE_FOV = 70;
+const SPRINT_FOV = 74.5;
+const CROUCH_HIDE_FOV = 66.5;
+const MAX_STRAFE_ROLL = 0.018;
+const IDLE_BREATH_AMP_Y = 0.006;
+const IDLE_BREATH_AMP_X = 0.002;
+const FLASHLIGHT_ON_INTENSITY = 60;
+const FLASHLIGHT_COOKIE_SIZE = 256;
 const BASE_MOUSE_SENSITIVITY = 0.0022;
-const KEY_LOOK_YAW_SPEED = 1.9;
-const KEY_LOOK_PITCH_SPEED = 1.4;
+const DRAG_LOOK_SENSITIVITY_MULT = 1.3;
+const KEY_LOOK_YAW_SPEED = 2.85;
+const KEY_LOOK_PITCH_SPEED = 1.95;
 const MAX_PITCH = Math.PI * 0.46;
 const WARDROBE_PEEK_YAW = 0.62;
 const WARDROBE_PEEK_PITCH = 0.35;
@@ -51,6 +59,124 @@ const STAIR_STICK_MAX_DROP = 0.45;
 const WALK_STRIDE_DIST = 1.55;
 const SPRINT_STRIDE_DIST = 1.85;
 const MAX_DELTA_TIME = 0.05;
+
+/**
+ * Generates a crisp 256x256 procedural flashlight gobo / lens cookie simulating a vintage
+ * tactical parabolic reflector: warm bright center hotspot, smooth inverse falloff, subtle
+ * concentric lens refraction rings, and feathered outer spill that fades cleanly to black.
+ */
+function createFlashlightCookieTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = FLASHLIGHT_COOKIE_SIZE;
+  canvas.height = FLASHLIGHT_COOKIE_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const size = FLASHLIGHT_COOKIE_SIZE;
+  const half = size * 0.5;
+  const outerRadius = half - 2;
+
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, size, size);
+
+  // 1. Primary optical beam: crisp warm hotspot, smooth inverse falloff, soft outer spill
+  const beamGrad = ctx.createRadialGradient(half, half, 0, half, half, outerRadius);
+  beamGrad.addColorStop(0.0, 'rgb(255, 250, 238)');
+  beamGrad.addColorStop(0.17, 'rgb(255, 245, 224)');
+  beamGrad.addColorStop(0.33, 'rgb(226, 212, 188)');
+  beamGrad.addColorStop(0.50, 'rgb(154, 146, 134)');
+  beamGrad.addColorStop(0.70, 'rgb(88, 84, 80)');
+  beamGrad.addColorStop(0.86, 'rgb(36, 35, 34)');
+  beamGrad.addColorStop(0.97, 'rgb(0, 0, 0)');
+  beamGrad.addColorStop(1.0, 'rgb(0, 0, 0)');
+  ctx.fillStyle = beamGrad;
+  ctx.beginPath();
+  ctx.arc(half, half, outerRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Additive inner filament bloom & subtle concentric glass-lens refraction rings
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  const coreGrad = ctx.createRadialGradient(half, half, 0, half, half, outerRadius * 0.28);
+  coreGrad.addColorStop(0.0, 'rgba(255, 252, 244, 0.22)');
+  coreGrad.addColorStop(0.55, 'rgba(255, 246, 226, 0.08)');
+  coreGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = coreGrad;
+  ctx.beginPath();
+  ctx.arc(half, half, outerRadius * 0.28, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Primary concentric lens refraction ring (warm inner edge, faint cool dispersion outer tint)
+  const ring1 = ctx.createRadialGradient(
+    half,
+    half,
+    outerRadius * 0.42,
+    half,
+    half,
+    outerRadius * 0.66,
+  );
+  ring1.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+  ring1.addColorStop(0.36, 'rgba(255, 236, 200, 0.13)');
+  ring1.addColorStop(0.54, 'rgba(244, 236, 226, 0.09)');
+  ring1.addColorStop(0.76, 'rgba(196, 218, 255, 0.075)');
+  ring1.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = ring1;
+  ctx.beginPath();
+  ctx.arc(half, half, outerRadius * 0.66, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Secondary soft outer bezel refraction halo
+  const ring2 = ctx.createRadialGradient(
+    half,
+    half,
+    outerRadius * 0.72,
+    half,
+    half,
+    outerRadius * 0.91,
+  );
+  ring2.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+  ring2.addColorStop(0.45, 'rgba(232, 224, 212, 0.085)');
+  ring2.addColorStop(0.74, 'rgba(186, 198, 216, 0.04)');
+  ring2.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = ring2;
+  ctx.beginPath();
+  ctx.arc(half, half, outerRadius * 0.91, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Delicate parabolic reflector micro-imperfection petals (breaks sterile radial perfection)
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.35;
+    const px = half + Math.cos(a) * outerRadius * 0.34;
+    const py = half + Math.sin(a) * outerRadius * 0.34;
+    const petal = ctx.createRadialGradient(px, py, 2, px, py, outerRadius * 0.36);
+    petal.addColorStop(0.0, 'rgba(255, 244, 226, 0.024)');
+    petal.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = petal;
+    ctx.beginPath();
+    ctx.arc(px, py, outerRadius * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 3. Guarantee pure black perimeter so ClampToEdgeWrapping never clips with a square border
+  const edgeMask = ctx.createRadialGradient(half, half, outerRadius * 0.88, half, half, half);
+  edgeMask.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+  edgeMask.addColorStop(0.85, 'rgba(0, 0, 0, 0.94)');
+  edgeMask.addColorStop(1.0, 'rgba(0, 0, 0, 1)');
+  ctx.fillStyle = edgeMask;
+  ctx.fillRect(0, 0, size, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 export class PlayerController {
   public readonly camera: THREE.PerspectiveCamera;
@@ -60,6 +186,7 @@ export class PlayerController {
   private readonly scene: THREE.Scene;
   private readonly domElement: HTMLElement;
   private readonly callbacks: PlayerCallbacks;
+  private readonly flashlightCookie: THREE.CanvasTexture | null;
 
   private position: Vec3Like = { ...PLAYER_CONFIG.spawnPosition };
   private yaw: number = PLAYER_CONFIG.spawnYaw;
@@ -84,6 +211,13 @@ export class PlayerController {
   private isActive = false;
   private pointerLocked = false;
 
+  private virtualMoveX = 0;
+  private virtualMoveY = 0;
+  private virtualSprint = false;
+  private mouseDragLooking = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
+
   private wardrobeSpot: HideSpot | null = null;
   private wardrobeCenterYaw = 0;
   private wardrobeEyePos: Vec3Like | null = null;
@@ -94,12 +228,20 @@ export class PlayerController {
   private bobPhase = 0;
   private bobOffsetY = 0;
   private bobOffsetX = 0;
+  private breathTime = 0;
+  private currentFov = BASE_FOV;
+  private cameraRoll = 0;
+  private flashlightLagYaw = 0;
+  private flashlightLagPitch = 0;
+  private flashlightHandBobX = 0;
+  private flashlightHandBobY = 0;
   private stepDistAccum = 0;
 
   private deathCameraActive = false;
   private deathTargetPos: Vec3Like | null = null;
   private deathElapsed = 0;
   private cameraTrauma = 0;
+  private downed = false;
 
   private readonly keysDown = new Set<string>();
   private readonly flashlightDir = new THREE.Vector3(0, 0, 1);
@@ -111,6 +253,8 @@ export class PlayerController {
 
   private readonly handleKeyDown: (e: KeyboardEvent) => void;
   private readonly handleKeyUp: (e: KeyboardEvent) => void;
+  private readonly handleMouseDown: (e: MouseEvent) => void;
+  private readonly handleMouseUp: (e: MouseEvent) => void;
   private readonly handleMouseMove: (e: MouseEvent) => void;
   private readonly handlePointerLockChange: () => void;
   private readonly handleWindowBlur: () => void;
@@ -130,25 +274,30 @@ export class PlayerController {
       options.camera ?? new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.08, 65);
     this.camera.rotation.order = 'YXZ';
 
-    // Primary flashlight: ONLY shadow-casting light in the game
+    // Primary flashlight: ONLY shadow-casting light in the game (calibrated for Three.js r172 physical units)
     this.flashlight = new THREE.SpotLight(
-      0xfff2da,
-      4.2,
-      24,
-      Math.PI / 5.4,
-      0.55,
-      1.6,
+      0xfff5e4,
+      FLASHLIGHT_ON_INTENSITY,
+      34,
+      Math.PI / 3.5,
+      0.38,
+      1.15,
     );
+    this.flashlightCookie = createFlashlightCookieTexture();
+    if (this.flashlightCookie) {
+      this.flashlight.map = this.flashlightCookie;
+    }
     this.flashlight.castShadow = true;
     this.flashlight.shadow.mapSize.set(1024, 1024);
-    this.flashlight.shadow.bias = -0.0005;
-    this.flashlight.shadow.camera.near = 0.2;
-    this.flashlight.shadow.camera.far = 26;
+    this.flashlight.shadow.bias = -0.0004;
+    this.flashlight.shadow.normalBias = 0.02;
+    this.flashlight.shadow.camera.near = 0.25;
+    this.flashlight.shadow.camera.far = 34;
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlight.target);
 
-    // Subtle non-shadow near-range fill light for dark-adapted close vision
-    this.nearFillLight = new THREE.PointLight(0x8899bc, 0.24, 4.4, 1.8);
+    // Non-shadow bounce/spill light: warm indoor wall bounce when ON, subtle cool night-vision fill when OFF
+    this.nearFillLight = new THREE.PointLight(0xe2d0b4, 6.5, 12.5, 1.35);
     this.nearFillLight.castShadow = false;
     this.scene.add(this.nearFillLight);
 
@@ -168,8 +317,8 @@ export class PlayerController {
 
       if (!this.isActive || this.deathCameraActive || e.repeat) return;
 
-      if (e.code === 'KeyC' && !this.wardrobeSpot) {
-        this.crouchToggled = !this.crouchToggled;
+      if (e.code === 'KeyC') {
+        this.toggleCrouch();
       } else if (e.code === 'KeyF') {
         this.toggleFlashlight();
       }
@@ -179,21 +328,63 @@ export class PlayerController {
       this.keysDown.delete(e.code);
     };
 
+    this.handleMouseDown = (e: MouseEvent) => {
+      if (!this.isActive || this.deathCameraActive || this.pointerLocked) return;
+      if (e.button !== 0) return;
+      this.mouseDragLooking = true;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+    };
+
+    this.handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) {
+        this.mouseDragLooking = false;
+      }
+    };
+
     this.handleMouseMove = (e: MouseEvent) => {
       if (!this.isActive || this.deathCameraActive) return;
-      if (document.pointerLockElement !== this.domElement) return;
 
-      const moveX = clamp(e.movementX, -120, 120);
-      const moveY = clamp(e.movementY, -120, 120);
+      const isLocked =
+        typeof document !== 'undefined' &&
+        document.pointerLockElement === this.domElement;
+
+      if (isLocked) {
+        this.mouseDragLooking = false;
+        const moveX = clamp(e.movementX, -120, 120);
+        const moveY = clamp(e.movementY, -120, 120);
+
+        this.applyLookDelta(
+          -moveX * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+          -moveY * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+        );
+        return;
+      }
+
+      if (!this.mouseDragLooking) return;
+      if (e.isTrusted && (e.buttons & 1) === 0) {
+        this.mouseDragLooking = false;
+        return;
+      }
+
+      const rawDx = e.clientX - this.lastDragX;
+      const rawDy = e.clientY - this.lastDragY;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+
+      const hasClientDelta = rawDx !== 0 || rawDy !== 0;
+      const moveX = clamp(hasClientDelta ? rawDx : e.movementX, -120, 120);
+      const moveY = clamp(hasClientDelta ? rawDy : e.movementY, -120, 120);
 
       this.applyLookDelta(
-        -moveX * BASE_MOUSE_SENSITIVITY * this.sensitivity,
-        -moveY * BASE_MOUSE_SENSITIVITY * this.sensitivity,
+        -moveX * BASE_MOUSE_SENSITIVITY * DRAG_LOOK_SENSITIVITY_MULT * this.sensitivity,
+        -moveY * BASE_MOUSE_SENSITIVITY * DRAG_LOOK_SENSITIVITY_MULT * this.sensitivity,
       );
     };
 
     this.handlePointerLockChange = () => {
       const locked = document.pointerLockElement === this.domElement;
+      this.mouseDragLooking = false;
       if (locked !== this.pointerLocked) {
         this.pointerLocked = locked;
         if (!locked) {
@@ -205,12 +396,20 @@ export class PlayerController {
 
     this.handleWindowBlur = () => {
       this.keysDown.clear();
+      this.mouseDragLooking = false;
+      this.virtualMoveX = 0;
+      this.virtualMoveY = 0;
+      this.virtualSprint = false;
     };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', this.handleKeyDown);
       window.addEventListener('keyup', this.handleKeyUp);
+      window.addEventListener('mouseup', this.handleMouseUp);
       window.addEventListener('blur', this.handleWindowBlur);
+    }
+    if (typeof this.domElement?.addEventListener === 'function') {
+      this.domElement.addEventListener('mousedown', this.handleMouseDown);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('mousemove', this.handleMouseMove);
@@ -240,6 +439,11 @@ export class PlayerController {
     this.isMoving = false;
     this.flashlightOn = true;
 
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
+    this.mouseDragLooking = false;
+
     this.wardrobeSpot = null;
     this.wardrobeEyePos = null;
     this.wardrobeBlend = 1;
@@ -248,12 +452,20 @@ export class PlayerController {
     this.bobPhase = 0;
     this.bobOffsetY = 0;
     this.bobOffsetX = 0;
+    this.breathTime = 0;
+    this.currentFov = BASE_FOV;
+    this.cameraRoll = 0;
+    this.flashlightLagYaw = 0;
+    this.flashlightLagPitch = 0;
+    this.flashlightHandBobX = 0;
+    this.flashlightHandBobY = 0;
     this.stepDistAccum = 0;
 
     this.deathCameraActive = false;
     this.deathTargetPos = null;
     this.deathElapsed = 0;
     this.cameraTrauma = 0;
+    this.downed = false;
 
     this.keysDown.clear();
 
@@ -267,10 +479,16 @@ export class PlayerController {
   public update(dt: number, world: WorldInstance, active: boolean): void {
     const safeDt = clamp(dt, 0, MAX_DELTA_TIME);
 
-    if (this.isActive && !active) {
-      this.keysDown.clear();
-      this.isMoving = false;
-      this.isSprinting = false;
+    if (!active) {
+      if (this.isActive) {
+        this.keysDown.clear();
+        this.isMoving = false;
+        this.isSprinting = false;
+      }
+      this.virtualMoveX = 0;
+      this.virtualMoveY = 0;
+      this.virtualSprint = false;
+      this.mouseDragLooking = false;
     }
     this.isActive = active;
 
@@ -280,6 +498,10 @@ export class PlayerController {
     }
 
     if (!active) {
+      this.cameraRoll = 0;
+      this.bobOffsetX = 0;
+      this.bobOffsetY = 0;
+      this.updateDynamicFov(safeDt, false);
       this.syncCameraAndLights(safeDt, false);
       return;
     }
@@ -300,14 +522,33 @@ export class PlayerController {
       );
     }
 
-    // Wardrobe hiding mode: movement locked, subtle peeking allowed, stamina regens
+    // Wardrobe & under-bed hiding mode: movement locked, subtle peeking allowed, stamina regens
     if (this.wardrobeSpot) {
       this.isMoving = false;
       this.isSprinting = false;
+      this.cameraRoll = 0;
       this.regenerateStamina(safeDt);
       this.wardrobeBlend = Math.min(1, this.wardrobeBlend + safeDt * 6.5);
-      this.bobOffsetX = lerp(this.bobOffsetX, 0, 1 - Math.exp(-12 * safeDt));
-      this.bobOffsetY = lerp(this.bobOffsetY, 0, 1 - Math.exp(-12 * safeDt));
+      this.breathTime += safeDt * 2.35;
+
+      const hideBobLerp = 1 - Math.exp(-10 * safeDt);
+      if (this.wardrobeBlend >= 1) {
+        this.bobOffsetY = lerp(
+          this.bobOffsetY,
+          Math.sin(this.breathTime) * (IDLE_BREATH_AMP_Y * 0.75),
+          hideBobLerp,
+        );
+        this.bobOffsetX = lerp(
+          this.bobOffsetX,
+          Math.cos(this.breathTime * 0.5) * (IDLE_BREATH_AMP_X * 0.75),
+          hideBobLerp,
+        );
+      } else {
+        this.bobOffsetX = lerp(this.bobOffsetX, 0, hideBobLerp);
+        this.bobOffsetY = lerp(this.bobOffsetY, 0, hideBobLerp);
+      }
+
+      this.updateDynamicFov(safeDt, false);
       this.syncCameraAndLights(safeDt, false);
       return;
     }
@@ -315,7 +556,7 @@ export class PlayerController {
     // Crouch resolution with overhead stand-up clearance check
     const controlHeld =
       this.keysDown.has('ControlLeft') || this.keysDown.has('ControlRight');
-    const wantsCrouch = this.crouchToggled || controlHeld;
+    const wantsCrouch = this.downed || this.crouchToggled || controlHeld;
 
     if (wantsCrouch) {
       this.isCrouching = true;
@@ -332,20 +573,30 @@ export class PlayerController {
       }
     }
 
-    // Horizontal movement input relative to yaw
-    const inputForward =
+    // Horizontal movement input relative to yaw (keyboard WASD + virtual stick, clamped to magnitude <= 1)
+    const keyForward =
       (this.keysDown.has('KeyW') ? 1 : 0) - (this.keysDown.has('KeyS') ? 1 : 0);
-    const inputRight =
+    const keyRight =
       (this.keysDown.has('KeyD') ? 1 : 0) - (this.keysDown.has('KeyA') ? 1 : 0);
-    const inputLen = Math.hypot(inputForward, inputRight);
+    let inputForward = keyForward + this.virtualMoveY;
+    let inputRight = keyRight + this.virtualMoveX;
+    let inputLen = Math.hypot(inputForward, inputRight);
+    if (inputLen > 1) {
+      inputForward /= inputLen;
+      inputRight /= inputLen;
+      inputLen = 1;
+    }
     const hasMoveInput = inputLen > 0.01;
 
     // Sprint & stamina rules
-    const shiftHeld =
-      this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    const sprintHeld =
+      this.keysDown.has('ShiftLeft') ||
+      this.keysDown.has('ShiftRight') ||
+      this.virtualSprint;
     const canSprint =
+      !this.downed &&
       hasMoveInput &&
-      shiftHeld &&
+      sprintHeld &&
       !this.isCrouching &&
       !this.staminaExhausted &&
       this.stamina > 0;
@@ -365,11 +616,13 @@ export class PlayerController {
       this.regenerateStamina(safeDt);
     }
 
-    const moveSpeed = this.isCrouching
-      ? PLAYER_CONFIG.crouchSpeed
-      : this.isSprinting
-        ? PLAYER_CONFIG.sprintSpeed
-        : PLAYER_CONFIG.walkSpeed;
+    const moveSpeed = this.downed
+      ? 0.85
+      : this.isCrouching
+        ? PLAYER_CONFIG.crouchSpeed
+        : this.isSprinting
+          ? PLAYER_CONFIG.sprintSpeed
+          : PLAYER_CONFIG.walkSpeed;
 
     const currentHeight = this.isCrouching
       ? PLAYER_CONFIG.crouchHeight
@@ -378,14 +631,12 @@ export class PlayerController {
     let moveX = 0;
     let moveZ = 0;
     if (hasMoveInput) {
-      const normForward = inputForward / inputLen;
-      const normRight = inputRight / inputLen;
       const fwdX = -Math.sin(this.yaw);
       const fwdZ = -Math.cos(this.yaw);
       const rightX = Math.cos(this.yaw);
       const rightZ = -Math.sin(this.yaw);
-      moveX = (fwdX * normForward + rightX * normRight) * moveSpeed * safeDt;
-      moveZ = (fwdZ * normForward + rightZ * normRight) * moveSpeed * safeDt;
+      moveX = (fwdX * inputForward + rightX * inputRight) * moveSpeed * safeDt;
+      moveZ = (fwdZ * inputForward + rightZ * inputRight) * moveSpeed * safeDt;
     }
 
     const prevX = this.position.x;
@@ -481,10 +732,12 @@ export class PlayerController {
 
     this.floor = getFloorFromY(this.position.y);
 
-    // Smooth eye height transition for crouching/standing
-    const targetEyeHeight = this.isCrouching
-      ? PLAYER_CONFIG.crouchEyeHeight
-      : PLAYER_CONFIG.standEyeHeight;
+    // Smooth eye height transition for crouching/standing/downed
+    const targetEyeHeight = this.downed
+      ? 0.54
+      : this.isCrouching
+        ? PLAYER_CONFIG.crouchEyeHeight
+        : PLAYER_CONFIG.standEyeHeight;
     this.currentEyeHeight = lerp(
       this.currentEyeHeight,
       targetEyeHeight,
@@ -498,23 +751,27 @@ export class PlayerController {
     );
     this.isMoving = hasMoveInput && actualHorizMoved > 0.002;
 
-    // Head bob & footstep sound emission
-    if (this.isMoving && this.grounded) {
-      const bobFreq = this.isCrouching ? 5.4 : this.isSprinting ? 12.6 : 8.2;
-      const bobAmpY = this.isCrouching ? 0.014 : this.isSprinting ? 0.062 : 0.036;
-      const bobAmpX = this.isCrouching ? 0.008 : this.isSprinting ? 0.03 : 0.018;
+    // Organic figure-8 gait head bob, idle breathing sway & footstep sound emission
+    this.breathTime += safeDt * (this.stamina < 35 ? 2.85 : 2.15);
 
-      this.bobPhase += bobFreq * safeDt;
-      this.bobOffsetY = lerp(
-        this.bobOffsetY,
-        Math.sin(this.bobPhase) * bobAmpY,
-        1 - Math.exp(-18 * safeDt),
-      );
-      this.bobOffsetX = lerp(
-        this.bobOffsetX,
-        Math.cos(this.bobPhase * 0.5) * bobAmpX,
-        1 - Math.exp(-18 * safeDt),
-      );
+    if (this.isMoving && this.grounded) {
+      const expectedStep = Math.max(moveSpeed * safeDt, 0.0001);
+      const speedRatio = clamp(actualHorizMoved / expectedStep, 0.25, 1.0);
+      const strideFreq = this.isCrouching ? 2.7 : this.isSprinting ? 6.1 : 4.1;
+      const bobAmpY =
+        (this.isCrouching ? 0.013 : this.isSprinting ? 0.054 : 0.032) * speedRatio;
+      const bobAmpX =
+        (this.isCrouching ? 0.009 : this.isSprinting ? 0.028 : 0.018) * speedRatio;
+
+      this.bobPhase = (this.bobPhase + strideFreq * safeDt) % (Math.PI * 2);
+      // Weighted figure-8 Lissajous curve: crisp foot-strike dip at 2x frequency, smooth horizontal sway at 1x
+      const targetBobY =
+        (-Math.cos(this.bobPhase * 2) * 0.88 - Math.cos(this.bobPhase * 4) * 0.12) *
+        bobAmpY;
+      const targetBobX = Math.sin(this.bobPhase) * bobAmpX;
+      const bobLerp = 1 - Math.exp(-16 * safeDt);
+      this.bobOffsetY = lerp(this.bobOffsetY, targetBobY, bobLerp);
+      this.bobOffsetX = lerp(this.bobOffsetX, targetBobX, bobLerp);
 
       // Crouch walking is silent (NOISE_RADII.crouchStep === 0)
       if (!this.isCrouching) {
@@ -543,11 +800,33 @@ export class PlayerController {
         }
       }
     } else {
-      this.bobOffsetY = lerp(this.bobOffsetY, 0, 1 - Math.exp(-10 * safeDt));
-      this.bobOffsetX = lerp(this.bobOffsetX, 0, 1 - Math.exp(-10 * safeDt));
+      const targetBreathY = this.grounded
+        ? Math.sin(this.breathTime) * IDLE_BREATH_AMP_Y
+        : 0;
+      const targetBreathX = this.grounded
+        ? Math.cos(this.breathTime * 0.5) * IDLE_BREATH_AMP_X
+        : 0;
+      const idleLerp = 1 - Math.exp(-8.5 * safeDt);
+      this.bobOffsetY = lerp(this.bobOffsetY, targetBreathY, idleLerp);
+      this.bobOffsetX = lerp(this.bobOffsetX, targetBreathX, idleLerp);
       if (!hasMoveInput) {
         this.stepDistAccum = Math.min(this.stepDistAccum, 0.4);
       }
+    }
+
+    // Subtle grounded strafe roll tilt (±0.018 rad max when strafing, always 0 when still/hiding)
+    const rollScale = this.isCrouching ? 0.65 : 1.0;
+    const targetRoll =
+      this.isMoving && this.grounded && Math.abs(inputRight) > 0.01
+        ? -inputRight * MAX_STRAFE_ROLL * rollScale
+        : 0;
+    this.cameraRoll = lerp(
+      this.cameraRoll,
+      targetRoll,
+      1 - Math.exp(-10 * safeDt),
+    );
+    if (targetRoll === 0 && Math.abs(this.cameraRoll) < 0.0001) {
+      this.cameraRoll = 0;
     }
 
     // Under-furniture hiding detection
@@ -557,21 +836,38 @@ export class PlayerController {
       world.hideSpots,
     );
 
+    this.updateDynamicFov(safeDt, false);
     this.syncCameraAndLights(safeDt, false);
   }
 
   public enterWardrobe(spot: HideSpot): void {
+    const isBed = spot.type === 'bed';
     this.wardrobeSpot = spot;
     this.underFurnitureSpot = null;
-    this.isCrouching = false;
+    this.isCrouching = isBed;
     this.crouchToggled = false;
     this.isSprinting = false;
     this.isMoving = false;
+    this.cameraRoll = 0;
+    this.bobOffsetX = 0;
+    this.bobOffsetY = 0;
     this.velY = 0;
 
     const floorBaseY = (spot.floor - 1) * FLOOR_HEIGHT;
     const insideRelY = spot.insidePos.y - floorBaseY;
-    if (insideRelY >= 0.7) {
+    if (isBed) {
+      // Prone eye position tucked beneath the 46cm bed frame clearance
+      this.position = {
+        x: spot.insidePos.x,
+        y: floorBaseY,
+        z: spot.insidePos.z,
+      };
+      this.wardrobeEyePos = {
+        x: spot.insidePos.x,
+        y: insideRelY >= 0.12 ? spot.insidePos.y : floorBaseY + 0.26,
+        z: spot.insidePos.z,
+      };
+    } else if (insideRelY >= 0.7) {
       // insidePos provided as eye anchor
       this.position = {
         x: spot.insidePos.x,
@@ -592,7 +888,7 @@ export class PlayerController {
     this.floor = spot.floor;
     this.wardrobeCenterYaw = normalizeAngle(spot.lookYaw);
     this.yaw = this.wardrobeCenterYaw;
-    this.pitch = 0;
+    this.pitch = isBed ? 0.04 : 0;
 
     this.wardrobeStartCamPos.copy(this.camera.position);
     this.wardrobeBlend = 0;
@@ -608,6 +904,9 @@ export class PlayerController {
 
     this.position = { ...spot.exitPos };
     this.floor = getFloorFromY(this.position.y);
+    this.isCrouching = false;
+    this.crouchToggled = false;
+    this.cameraRoll = 0;
     this.velY = 0;
     this.grounded = true;
     this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
@@ -629,6 +928,7 @@ export class PlayerController {
     this.crouchToggled = false;
     this.isSprinting = false;
     this.isMoving = false;
+    this.cameraRoll = 0;
     this.velY = 0;
     this.grounded = true;
     this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
@@ -645,7 +945,12 @@ export class PlayerController {
     this.cameraTrauma = 1.0;
     this.isMoving = false;
     this.isSprinting = false;
+    this.cameraRoll = 0;
     this.keysDown.clear();
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
+    this.mouseDragLooking = false;
 
     // Ensure flashlight stays lit during jump scare so the Stalker & cleaver are terrifyingly visible
     this.flashlightOn = true;
@@ -657,6 +962,30 @@ export class PlayerController {
     this.deathTargetPos = { ...stalkerFacePos };
   }
 
+  public setDowned(downed: boolean): void {
+    if (this.downed === downed) return;
+    this.downed = downed;
+    if (downed) {
+      if (this.wardrobeSpot) {
+        this.exitWardrobe();
+      }
+      this.underFurnitureSpot = null;
+      this.isCrouching = true;
+      this.crouchToggled = false;
+      this.isSprinting = false;
+      this.cameraTrauma = 0.65;
+    } else {
+      this.crouchToggled = false;
+      this.isCrouching = false;
+      this.stamina = Math.max(this.stamina, PLAYER_CONFIG.maxStamina * 0.6);
+      this.staminaExhausted = false;
+    }
+  }
+
+  public isDowned(): boolean {
+    return this.downed;
+  }
+
   public toggleFlashlight(): void {
     this.setFlashlight(!this.flashlightOn);
   }
@@ -664,8 +993,70 @@ export class PlayerController {
   public setFlashlight(on: boolean): void {
     if (this.flashlightOn === on) return;
     this.flashlightOn = on;
+    this.tempForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    this.updateNearFillPosition();
     this.updateFlashlightIntensity(1.0);
     this.callbacks.onFlashlightToggle?.(this.flashlightOn);
+  }
+
+  public setVirtualMove(x: number, y: number): void {
+    const safeX = Number.isFinite(x) ? clamp(x, -1, 1) : 0;
+    const safeY = Number.isFinite(y) ? clamp(y, -1, 1) : 0;
+    const len = Math.hypot(safeX, safeY);
+    if (len > 1) {
+      this.virtualMoveX = safeX / len;
+      this.virtualMoveY = safeY / len;
+    } else {
+      this.virtualMoveX = safeX;
+      this.virtualMoveY = safeY;
+    }
+  }
+
+  public setVirtualSprint(active: boolean): void {
+    this.virtualSprint = Boolean(active);
+  }
+
+  public toggleCrouch(): void {
+    if (this.deathCameraActive || this.wardrobeSpot) return;
+    this.crouchToggled = !this.crouchToggled;
+  }
+
+  public applyLookDelta(deltaYaw: number, deltaPitch: number): void {
+    if (!this.isActive || this.deathCameraActive) return;
+    if (!Number.isFinite(deltaYaw) || !Number.isFinite(deltaPitch)) return;
+
+    const prevYaw = this.yaw;
+    const prevPitch = this.pitch;
+
+    if (this.wardrobeSpot) {
+      const isBed = this.wardrobeSpot.type === 'bed';
+      const maxYaw = isBed ? 0.85 : WARDROBE_PEEK_YAW;
+      const minPitch = isBed ? -0.14 : -WARDROBE_PEEK_PITCH;
+      const maxPitch = isBed ? 0.28 : WARDROBE_PEEK_PITCH;
+      const nextRelYaw = clamp(
+        normalizeAngle(this.yaw + deltaYaw - this.wardrobeCenterYaw),
+        -maxYaw,
+        maxYaw,
+      );
+      this.yaw = normalizeAngle(this.wardrobeCenterYaw + nextRelYaw);
+      this.pitch = clamp(this.pitch + deltaPitch, minPitch, maxPitch);
+    } else {
+      this.yaw = normalizeAngle(this.yaw + deltaYaw);
+      this.pitch = clamp(this.pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
+    }
+
+    const appliedYaw = normalizeAngle(this.yaw - prevYaw);
+    const appliedPitch = this.pitch - prevPitch;
+    this.flashlightLagYaw = clamp(
+      this.flashlightLagYaw + appliedYaw * 0.16,
+      -0.045,
+      0.045,
+    );
+    this.flashlightLagPitch = clamp(
+      this.flashlightLagPitch - appliedPitch * 0.16,
+      -0.04,
+      0.04,
+    );
   }
 
   public setSensitivity(sensitivity: number): void {
@@ -678,13 +1069,17 @@ export class PlayerController {
 
   public setYawPitch(yaw: number, pitch: number): void {
     if (this.wardrobeSpot) {
+      const isBed = this.wardrobeSpot.type === 'bed';
+      const maxYaw = isBed ? 0.85 : WARDROBE_PEEK_YAW;
+      const minPitch = isBed ? -0.14 : -WARDROBE_PEEK_PITCH;
+      const maxPitch = isBed ? 0.28 : WARDROBE_PEEK_PITCH;
       const relYaw = clamp(
         normalizeAngle(yaw - this.wardrobeCenterYaw),
-        -WARDROBE_PEEK_YAW,
-        WARDROBE_PEEK_YAW,
+        -maxYaw,
+        maxYaw,
       );
       this.yaw = normalizeAngle(this.wardrobeCenterYaw + relYaw);
-      this.pitch = clamp(pitch, -WARDROBE_PEEK_PITCH, WARDROBE_PEEK_PITCH);
+      this.pitch = clamp(pitch, minPitch, maxPitch);
     } else {
       this.yaw = normalizeAngle(yaw);
       this.pitch = clamp(pitch, -MAX_PITCH, MAX_PITCH);
@@ -702,7 +1097,10 @@ export class PlayerController {
     this.floor = getFloorFromY(this.position.y);
     this.bobOffsetX = 0;
     this.bobOffsetY = 0;
+    this.breathTime = 0;
+    this.cameraRoll = 0;
     this.stepSmoothOffset = 0;
+    this.updateDynamicFov(0, true);
     this.syncCameraAndLights(0, true);
   }
 
@@ -752,7 +1150,9 @@ export class PlayerController {
         ? this.underFurnitureSpot.id
         : null;
     const hidingType = this.wardrobeSpot
-      ? 'wardrobe'
+      ? this.wardrobeSpot.type === 'bed'
+        ? 'bed'
+        : 'wardrobe'
       : this.underFurnitureSpot
         ? 'under_furniture'
         : null;
@@ -778,7 +1178,11 @@ export class PlayerController {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleKeyDown);
       window.removeEventListener('keyup', this.handleKeyUp);
+      window.removeEventListener('mouseup', this.handleMouseUp);
       window.removeEventListener('blur', this.handleWindowBlur);
+    }
+    if (typeof this.domElement?.removeEventListener === 'function') {
+      this.domElement.removeEventListener('mousedown', this.handleMouseDown);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('mousemove', this.handleMouseMove);
@@ -792,26 +1196,36 @@ export class PlayerController {
     this.scene.remove(this.flashlight.target);
     this.scene.remove(this.nearFillLight);
     this.flashlight.dispose();
+    if (this.flashlightCookie) {
+      this.flashlightCookie.dispose();
+    }
     this.nearFillLight.dispose();
     this.keysDown.clear();
+    this.mouseDragLooking = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.virtualSprint = false;
   }
 
-  private applyLookDelta(deltaYaw: number, deltaPitch: number): void {
-    if (this.wardrobeSpot) {
-      const nextRelYaw = clamp(
-        normalizeAngle(this.yaw + deltaYaw - this.wardrobeCenterYaw),
-        -WARDROBE_PEEK_YAW,
-        WARDROBE_PEEK_YAW,
-      );
-      this.yaw = normalizeAngle(this.wardrobeCenterYaw + nextRelYaw);
-      this.pitch = clamp(
-        this.pitch + deltaPitch,
-        -WARDROBE_PEEK_PITCH,
-        WARDROBE_PEEK_PITCH,
-      );
+  private updateDynamicFov(dt: number, snap: boolean): void {
+    const targetFov = !this.isActive
+      ? BASE_FOV
+      : this.wardrobeSpot || this.underFurnitureSpot || this.isCrouching
+        ? CROUCH_HIDE_FOV
+        : this.isSprinting
+          ? SPRINT_FOV
+          : BASE_FOV;
+
+    if (snap || dt <= 0) {
+      this.currentFov = targetFov;
     } else {
-      this.yaw = normalizeAngle(this.yaw + deltaYaw);
-      this.pitch = clamp(this.pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
+      const rate = 1 - Math.exp(-8.5 * dt);
+      this.currentFov = lerp(this.currentFov, targetFov, rate);
+    }
+
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.02) {
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
     }
   }
 
@@ -933,7 +1347,8 @@ export class PlayerController {
       );
     }
 
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const roll = this.isActive && !this.wardrobeSpot ? this.cameraRoll : 0;
+    this.camera.rotation.set(this.pitch, this.yaw, roll, 'YXZ');
     this.syncFlashlightTransform(dt, snap, 1.0);
   }
 
@@ -950,17 +1365,35 @@ export class PlayerController {
 
     if (snap || dt <= 0) {
       this.flashlightDir.copy(this.tempForward);
+      this.flashlightLagYaw = 0;
+      this.flashlightLagPitch = 0;
+      this.flashlightHandBobX = 0;
+      this.flashlightHandBobY = 0;
     } else {
-      const followRate = 1 - Math.exp(-16 * dt);
-      this.flashlightDir.lerp(this.tempForward, followRate).normalize();
+      const lagDecay = Math.exp(-11 * dt);
+      this.flashlightLagYaw *= lagDecay;
+      this.flashlightLagPitch *= lagDecay;
+
+      const handLerp = 1 - Math.exp(-12 * dt);
+      const targetHandX = this.bobOffsetX * 0.42;
+      const targetHandY = this.bobOffsetY * 0.55;
+      this.flashlightHandBobX = lerp(this.flashlightHandBobX, targetHandX, handLerp);
+      this.flashlightHandBobY = lerp(this.flashlightHandBobY, targetHandY, handLerp);
+
+      const followRate = 1 - Math.exp(-14.5 * dt);
+      this.flashlightDir
+        .lerp(this.tempForward, followRate)
+        .addScaledVector(this.tempRight, clamp(-this.flashlightLagYaw * 0.14, -0.08, 0.08))
+        .addScaledVector(this.tempUp, clamp(this.flashlightLagPitch * 0.12, -0.06, 0.06))
+        .normalize();
     }
 
     // Keep flashlight origin safely inside the player's collision cylinder (r=0.36)
     // so it never clips through walls or closed doors.
     this.flashlight.position
       .copy(this.camera.position)
-      .addScaledVector(this.tempRight, 0.1)
-      .addScaledVector(this.tempUp, -0.1)
+      .addScaledVector(this.tempRight, 0.1 + this.flashlightHandBobX)
+      .addScaledVector(this.tempUp, -0.1 + this.flashlightHandBobY)
       .addScaledVector(this.tempForward, 0.03);
 
     this.tempTargetPos
@@ -969,21 +1402,35 @@ export class PlayerController {
     this.flashlight.target.position.copy(this.tempTargetPos);
     this.flashlight.target.updateMatrixWorld();
 
-    this.nearFillLight.position.copy(this.camera.position);
+    this.updateNearFillPosition();
     this.updateFlashlightIntensity(intensityMultiplier);
+  }
+
+  private updateNearFillPosition(): void {
+    if (this.flashlightOn) {
+      this.nearFillLight.position
+        .copy(this.camera.position)
+        .addScaledVector(this.tempForward, 0.45);
+    } else {
+      this.nearFillLight.position.copy(this.camera.position);
+    }
   }
 
   private updateFlashlightIntensity(multiplier: number): void {
     if (this.flashlightOn) {
       this.flashlight.visible = true;
-      this.flashlight.intensity = 4.2 * multiplier;
-      this.nearFillLight.intensity = 0.24;
-      this.nearFillLight.distance = 4.2;
+      this.flashlight.intensity = FLASHLIGHT_ON_INTENSITY * multiplier;
+      this.nearFillLight.color.setHex(0xe2d0b4);
+      this.nearFillLight.intensity = 5.2 * multiplier;
+      this.nearFillLight.distance = 12.5;
+      this.nearFillLight.decay = 1.35;
     } else {
       this.flashlight.visible = false;
       this.flashlight.intensity = 0;
-      this.nearFillLight.intensity = 0.45;
-      this.nearFillLight.distance = 4.8;
+      this.nearFillLight.color.setHex(0x647ca8);
+      this.nearFillLight.intensity = 2.6;
+      this.nearFillLight.distance = 9.5;
+      this.nearFillLight.decay = 1.45;
     }
   }
 }

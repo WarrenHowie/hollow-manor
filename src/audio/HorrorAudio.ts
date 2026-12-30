@@ -100,6 +100,49 @@ export class HorrorAudio implements HorrorAudioEngine {
     return this.muted;
   }
 
+  public getAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  public playReviveChime(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    const notes = [440, 554.37, 659.25];
+    notes.forEach((hz, idx) => {
+      const t = now + idx * 0.085;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.22, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.46);
+    });
+  }
+
+  public playQuickPing(danger = false): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = danger ? 'sawtooth' : 'sine';
+    osc.frequency.setValueAtTime(danger ? 520 : 680, now);
+    osc.frequency.exponentialRampToValueAtTime(danger ? 340 : 940, now + 0.14);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(danger ? 0.14 : 0.16, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
   public update(
     dt: number,
     player: PlayerSnapshot,

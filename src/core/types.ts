@@ -6,6 +6,8 @@ export type ItemId = 'fuse' | 'bolt_cutters' | 'crowbar' | 'exit_key';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'dying' | 'dead' | 'escaped';
 
+export type GameMode = 'standard' | 'free' | 'coop';
+
 export type StalkerState = 'patrol' | 'investigate' | 'chase' | 'search' | 'attacking';
 
 export interface Vec3Like {
@@ -86,16 +88,16 @@ export interface DrawerObject {
 export interface HideSpot {
   id: string;
   name: string;
-  type: 'wardrobe' | 'under_furniture';
+  type: 'wardrobe' | 'bed' | 'under_furniture';
   floor: FloorNumber;
   room: string;
   /** Standing/interaction target center */
   anchorPos: Vec3Like;
-  /** For wardrobe: exact eye/body anchor inside wardrobe */
+  /** For wardrobe/bed: exact eye/body anchor inside hiding spot */
   insidePos: Vec3Like;
-  /** For wardrobe: yaw angle looking straight out through the louver slats */
+  /** For wardrobe/bed: yaw angle looking straight out */
   lookYaw: number;
-  /** For wardrobe: safe position outside when exiting */
+  /** For wardrobe/bed: safe position outside when exiting */
   exitPos: Vec3Like;
   /** For under_furniture: XZ bounds where crouching player counts as hidden */
   zone?: {
@@ -204,7 +206,8 @@ export interface SoundEvent {
     | 'pry_crate'
     | 'breaker_switch'
     | 'cut_chain'
-    | 'unlock_door';
+    | 'unlock_door'
+    | 'voice_shout';
   position: Vec3Like;
   floor: FloorNumber;
   radius: number;
@@ -223,7 +226,7 @@ export interface WorldItemInstance {
 }
 
 export interface InteractTarget {
-  kind: 'item' | 'door' | 'drawer' | 'wardrobe' | 'breaker' | 'crate' | 'exit';
+  kind: 'item' | 'door' | 'drawer' | 'wardrobe' | 'bed' | 'breaker' | 'crate' | 'exit' | 'revive';
   id: string;
   label: string;
   sublabel?: string;
@@ -245,7 +248,7 @@ export interface PlayerSnapshot {
   stamina: number;
   maxStamina: number;
   hidingSpotId: string | null;
-  hidingType: 'wardrobe' | 'under_furniture' | null;
+  hidingType: 'wardrobe' | 'bed' | 'under_furniture' | null;
 }
 
 export interface StalkerSnapshot {
@@ -265,8 +268,37 @@ export interface InventorySnapshot {
   selectedItem: ItemId | null;
 }
 
+export interface CoopHudSnapshot {
+  enabled: boolean;
+  status: 'disconnected' | 'connecting' | 'connected' | 'in_room' | 'error';
+  roomCode: string | null;
+  role: 'host' | 'guest' | null;
+  pingMs: number | null;
+  members: Array<{ peerId: string; name: string; role: 'host' | 'guest' }>;
+  localDowned: boolean;
+  localBleedout: number;
+  teammateConnected: boolean;
+  teammateName: string;
+  teammateFloor: FloorNumber;
+  teammateRoom: string;
+  teammateDowned: boolean;
+  teammateBleedout: number;
+  teammateDistance: number;
+  voiceSupported: boolean;
+  micEnabled: boolean;
+  micMuted: boolean;
+  voiceMode: 'spatial' | 'radio';
+  voiceAttractsStalker: boolean;
+  localVoiceLevel: number;
+  remoteVoiceLevel: number;
+  voiceConnected: boolean;
+  voiceError: string | null;
+  roomError: string | null;
+}
+
 export interface HUDStateSnapshot {
   phase: GamePhase;
+  mode: GameMode;
   pointerLocked: boolean;
   floor: FloorNumber;
   roomName: string;
@@ -274,7 +306,7 @@ export interface HUDStateSnapshot {
   maxStamina: number;
   isCrouching: boolean;
   isHiding: boolean;
-  hidingType: 'wardrobe' | 'under_furniture' | null;
+  hidingType: 'wardrobe' | 'bed' | 'under_furniture' | null;
   flashlightOn: boolean;
   inventory: InventorySnapshot;
   locks: ExitLocksState;
@@ -289,12 +321,14 @@ export interface HUDStateSnapshot {
   timesSpotted: number;
   muted: boolean;
   sensitivity: number;
+  coop?: CoopHudSnapshot;
 }
 
 export interface HorrorAudioEngine {
   unlock(): void;
   setMuted(muted: boolean): void;
   isMuted(): boolean;
+  getAudioContext(): AudioContext | null;
   update(dt: number, player: PlayerSnapshot, stalker: StalkerSnapshot, phase: GamePhase): void;
   playPlayerFootstep(sprinting: boolean): void;
   playStalkerFootstep(stalkerPos: Vec3Like, stalkerFloor: FloorNumber, playerPos: Vec3Like, playerFloor: FloorNumber): void;
@@ -311,14 +345,35 @@ export interface HorrorAudioEngine {
   playSpottedSting(): void;
   playJumpScareSlash(): void;
   playEscapeChime(): void;
+  playReviveChime(): void;
+  playQuickPing(danger?: boolean): void;
   dispose(): void;
 }
 
 export interface UICallbacks {
-  onStartGame: () => void;
+  onStartGame: (mode?: GameMode) => void;
+  onMenuModeChange?: (mode: GameMode) => void;
   onResumeGame: () => void;
   onRestartGame: () => void;
+  onSwitchMode?: (mode: GameMode) => void;
   onSensitivityChange: (value: number) => void;
   onToggleMute: () => void;
   onSelectSlot: (index: 0 | 1 | 2) => void;
+  onPauseGame?: () => void;
+  onTouchMove?: (x: number, y: number) => void;
+  onTouchLook?: (deltaYaw: number, deltaPitch: number) => void;
+  onTouchInteract?: () => void;
+  onTouchSprint?: (active: boolean) => void;
+  onTouchCrouch?: () => void;
+  onTouchFlashlight?: () => void;
+  onTouchDrop?: () => void;
+  // Co-op Room & 3D Spatial Voice Callbacks
+  onCreateCoopRoom?: (playerName: string, voiceAttractsStalker: boolean) => void;
+  onJoinCoopRoom?: (roomCode: string, playerName: string) => void;
+  onLeaveCoopRoom?: () => void;
+  onSetCoopVoiceAttracts?: (enabled: boolean) => void;
+  onStartCoopMatch?: () => void;
+  onToggleMic?: () => void;
+  onToggleVoiceMode?: () => void;
+  onSendQuickPing?: (kind: 'danger' | 'gather') => void;
 }
