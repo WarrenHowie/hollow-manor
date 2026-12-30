@@ -1,15 +1,24 @@
 import * as THREE from 'three';
-import { FLOOR_ELEVATIONS, ITEM_METADATA, NOISE_RADII, PLAYER_CONFIG } from '../core/constants.ts';
+import {
+  FLOOR_ELEVATIONS,
+  isWeaponItem,
+  ITEM_METADATA,
+  NOISE_RADII,
+  PLAYER_CONFIG,
+  WEAPON_CONFIG,
+} from '../core/constants.ts';
 import { clamp, dist3D, lerp } from '../core/math.ts';
 import type {
   ColliderBox,
   DoorObject,
+  EscapeEnding,
   ExitLocksState,
   FloorNumber,
   HideSpot,
   HorrorAudioEngine,
   InteractTarget,
   PlayerSnapshot,
+  SewerEscapeState,
   SoundEvent,
   Vec3Like,
   WorldInstance,
@@ -20,17 +29,24 @@ import { generateValidatedPlacements, type ItemPlacement } from './spawnValidato
 
 export interface PuzzleStateSnapshot {
   locks: ExitLocksState;
+  sewerState: SewerEscapeState;
+  coopBoltRequired: boolean;
   fuseInstalled: boolean;
+  wheelInstalled: boolean;
   crateOpened: boolean;
   exitOpened: boolean;
+  sewerOpened: boolean;
+  breakerDelayRemaining: number;
 }
 
 export interface PuzzleInteractCallbacks {
   emitSound: (event: SoundEvent) => void;
   audio?: HorrorAudioEngine | null;
   onToggleWardrobe?: (spot: HideSpot) => boolean | void;
+  onUseChute?: (entryPos: Vec3Like, landingPos: Vec3Like) => boolean | void;
+  onEnterCrawl?: () => void;
   onToast?: (message: string, tone?: 'info' | 'warning' | 'success') => void;
-  onEscaped?: () => void;
+  onEscaped?: (ending: EscapeEnding) => void;
 }
 
 export interface InteractResult {
@@ -39,6 +55,7 @@ export interface InteractResult {
   tone?: 'info' | 'warning' | 'success';
   soundEvent?: SoundEvent;
   escaped?: boolean;
+  escapeEnding?: EscapeEnding;
 }
 
 export interface DropItemResult {
@@ -301,6 +318,14 @@ function isBlockedByWall(
       continue;
     } else if (targetKind === 'exit' && collider.tag === 'exit') {
       continue;
+    } else if (targetKind === 'sewer_exit' && collider.tag === 'exit') {
+      continue;
+    } else if (targetKind === 'sewer_gate' && collider.tag === 'sewer_gate') {
+      continue;
+    } else if (targetKind === 'bookcase' && collider.tag === 'secret_door') {
+      continue;
+    } else if (targetKind === 'boarded' && collider.tag === 'boarded') {
+      continue;
     } else if (targetKind === 'item') {
       if (collider.tag === 'crate') {
         continue;
@@ -327,25 +352,58 @@ export class PuzzleManager {
     shutterOpen: false,
     chainCut: false,
     mainUnlocked: false,
+    coopBoltReleased: true,
   };
+  private sewerState: SewerEscapeState = {
+    steamCleared: false,
+    gateUnlocked: false,
+    grateBroken: false,
+  };
+  private coopBoltRequired = false;
   private fuseInstalled = false;
+  private wheelInstalled = false;
   private crateOpened = false;
   private exitOpened = false;
+  private sewerOpened = false;
+  private breakerDelayRemaining = 0;
+  private pendingBreakerCallbacks: PuzzleInteractCallbacks | null = null;
   private currentPlacements: ItemPlacement[] = [];
 
   private highlightedObject: THREE.Object3D | null = null;
   private highlightSwaps: HighlightSwap[] = [];
+
+  setCoopBoltRequired(required: boolean): void {
+    this.coopBoltRequired = required;
+    this.locks.coopBoltReleased = !required || this.sewerState.steamCleared;
+  }
+
+  isCoopBoltRequired(): boolean {
+    return this.coopBoltRequired;
+  }
 
   getLocks(): ExitLocksState {
     return {
       shutterOpen: this.locks.shutterOpen,
       chainCut: this.locks.chainCut,
       mainUnlocked: this.locks.mainUnlocked,
+      coopBoltReleased: this.locks.coopBoltReleased,
+    };
+  }
+
+  getSewerState(): SewerEscapeState {
+    return {
+      steamCleared: this.sewerState.steamCleared,
+      gateUnlocked: this.sewerState.gateUnlocked,
+      grateBroken: this.sewerState.grateBroken,
     };
   }
 
   isFuseInstalled(): boolean {
     return this.fuseInstalled;
+  }
+
+  isWheelInstalled(): boolean {
+    return this.wheelInstalled;
   }
 
   isCrateOpened(): boolean {
@@ -356,13 +414,55 @@ export class PuzzleManager {
     return this.exitOpened;
   }
 
+  isSewerOpened(): boolean {
+    return this.sewerOpened;
+  }
+
+  getBreakerDelayRemaining(): number {
+    return this.breakerDelayRemaining;
+  }
+
   getState(): PuzzleStateSnapshot {
     return {
       locks: this.getLocks(),
+      sewerState: this.getSewerState(),
+      coopBoltRequired: this.coopBoltRequired,
       fuseInstalled: this.fuseInstalled,
+      wheelInstalled: this.wheelInstalled,
       crateOpened: this.crateOpened,
       exitOpened: this.exitOpened,
+      sewerOpened: this.sewerOpened,
+      breakerDelayRemaining: this.breakerDelayRemaining,
     };
+  }
+
+  /**
+   * Advances the 1.8s 3F Breaker alarm lead-in delay so pulling the 3F switch gives
+   * Survivors time to dive into the NE Chute or hop into the 3F Electrical Locker
+   * before the loud 20m acoustic broadcast rings out.
+   */
+  update(dt: number, world: WorldInstance): boolean {
+    if (this.breakerDelayRemaining <= 0) return false;
+    this.breakerDelayRemaining = Math.max(0, this.breakerDelayRemaining - Math.max(0, dt));
+    if (this.breakerDelayRemaining > 0) return false;
+
+    this.locks.shutterOpen = true;
+    world.setBreakerState(true, true);
+    world.setExitLockVisuals(this.getLocks(), this.exitOpened);
+    const cb = this.pendingBreakerCallbacks;
+    this.pendingBreakerCallbacks = null;
+    if (cb) {
+      cb.audio?.playBreakerSwitch(true);
+      cb.emitSound({
+        type: 'breaker_switch',
+        position: { ...world.breakerRig.position },
+        floor: 3,
+        radius: NOISE_RADII.breakerSwitch,
+        timestamp: nowTimestamp(),
+      });
+      cb.onToast?.('1F 防盗铁闸轰鸣升起！警报已响彻全宅，立刻撤离！', 'success');
+    }
+    return true;
   }
 
   getCurrentPlacements(): ItemPlacement[] {
@@ -500,27 +600,30 @@ export class PuzzleManager {
     }
 
     // 3. Pickable world items (unpicked, not hidden in closed crate, drawer open > 0.45)
-    const hasEmptySlot = inventory.hasEmptySlot();
     for (const item of inventory.getWorldItems()) {
       if (!inventory.isItemPickable(item, world.drawers)) continue;
       if (Math.abs(item.position.y - eye.y) > 2.25) continue;
 
       const meta = ITEM_METADATA[item.itemId];
+      const canCarry = inventory.hasEmptySlotFor(item.itemId);
+      const fullHint = isWeaponItem(item.itemId)
+        ? '武器槽已有武器（切至槽3按 G 丢弃）'
+        : '解谜道具槽已满（按 G 丢弃当前物品）';
       const p = item.position;
       consider(
         'item',
         item.uid,
         `[E] 拾取 ${meta.name}`,
-        hasEmptySlot ? meta.shortDesc : '背包已满（按 G 丢弃当前物品）',
-        hasEmptySlot,
+        canCarry ? meta.shortDesc : fullHint,
+        canCarry,
         item.mesh,
         {
-          minX: p.x - 0.18,
-          maxX: p.x + 0.18,
+          minX: p.x - 0.2,
+          maxX: p.x + 0.2,
           minY: p.y - 0.04,
-          maxY: p.y + 0.24,
-          minZ: p.z - 0.18,
-          maxZ: p.z + 0.18,
+          maxY: p.y + 0.26,
+          minZ: p.z - 0.2,
+          maxZ: p.z + 0.2,
         },
       );
     }
@@ -616,9 +719,13 @@ export class PuzzleManager {
         label = '[E] 3F 配电箱（缺保险丝）';
         sublabel = '需要在 2F 寻找【保险丝】';
         canAct = false;
+      } else if (this.breakerDelayRemaining > 0) {
+        label = `配电箱正在通电 (${this.breakerDelayRemaining.toFixed(1)}s)...`;
+        sublabel = '趁 1.8 秒预警速冲东北滑道或躲入配电铁柜！';
+        canAct = false;
       } else if (!this.locks.shutterOpen) {
-        label = '[E] 拉下配电闸（升起 1F 铁闸）';
-        sublabel = '通电巨响会惊动整栋老宅的巡逻者！';
+        label = '[E] 拉下配电闸（1.8秒后通电升闸）';
+        sublabel = '拉闸后有 1.8 秒撤离预警，随后警报响彻全宅！';
         canAct = true;
       } else {
         label = '[已通电] 1F 防盗铁闸已升起';
@@ -651,8 +758,7 @@ export class PuzzleManager {
       const remainingSublabel = this.buildRemainingLocksSublabel();
       const hasBoltCutters = inventory.hasItem('bolt_cutters');
       const hasExitKey = inventory.hasItem('exit_key');
-      const allUnlocked =
-        this.locks.shutterOpen && this.locks.chainCut && this.locks.mainUnlocked;
+      const allUnlocked = this.isMainExitUnlocked();
 
       let label: string;
       let sublabel: string;
@@ -692,6 +798,226 @@ export class PuzzleManager {
           maxZ: p.z + 0.28,
         },
       );
+    }
+
+    // 9. Stage 3 — 2F Study Secret Rotating Bookcase
+    const bc = world.secretBookcase;
+    if (Math.abs(FLOOR_ELEVATIONS[bc.floor] - player.position.y) <= 2.2) {
+      const p = bc.position;
+      consider(
+        'bookcase',
+        bc.id,
+        bc.isOpen ? '[E] 合上旋转书柜' : '[E] 扳动机关书开启暗室',
+        bc.isOpen ? '2F 书柜暗室已敞开' : '似乎有一本倾斜的铜色古书可以扳动…',
+        true,
+        bc.pivot,
+        {
+          minX: p.x - 0.85,
+          maxX: p.x + 0.85,
+          minY: FLOOR_ELEVATIONS[bc.floor] + 0.2,
+          maxY: FLOOR_ELEVATIONS[bc.floor] + 2.3,
+          minZ: p.z - 0.45,
+          maxZ: p.z + 0.45,
+        },
+      );
+    }
+
+    // 10. Stage 3 — Boarded Shortcuts (pry with crowbar or blast with shotgun)
+    for (const b of world.boardedShortcuts) {
+      if (b.broken) continue;
+      const bFloorY = FLOOR_ELEVATIONS[b.floor];
+      if (Math.abs(bFloorY - player.position.y) > 2.2) continue;
+      const hasCrowbar = inventory.hasItem('crowbar');
+      const p = b.position;
+      consider(
+        'boarded',
+        b.id,
+        hasCrowbar ? `[E] 用撬棍撬开 ${b.name}` : '[E] 钉死的木板封路',
+        hasCrowbar ? '打通永久捷径（也会吸引附近追猎者）' : '需要【撬棍】撬开，或用【双管猎枪】一枪轰碎',
+        hasCrowbar,
+        b.group,
+        {
+          minX: p.x - 0.9,
+          maxX: p.x + 0.9,
+          minY: bFloorY + 0.15,
+          maxY: bFloorY + 2.2,
+          minZ: p.z - 0.9,
+          maxZ: p.z + 0.9,
+        },
+      );
+    }
+
+    // 11. Stage 3 — 3F NE Escape Chute (3F -> 1F one-way quick escape)
+    const chute = world.chuteRig;
+    if (Math.abs(FLOOR_ELEVATIONS[chute.fromFloor] - player.position.y) <= 2.2) {
+      const p = chute.entryPos;
+      consider(
+        'chute',
+        chute.id,
+        '[E] 钻入东北逃生滑道（直降 1F）',
+        '单向速撤至 1F 东礼拜堂布草堆（落地发出中等闷响）',
+        true,
+        chute.group,
+        {
+          minX: p.x - 0.65,
+          maxX: p.x + 0.65,
+          minY: p.y + 0.1,
+          maxY: p.y + 1.5,
+          minZ: p.z - 0.65,
+          maxZ: p.z + 0.65,
+        },
+      );
+    }
+
+    // 12. Stage 3 — B1 Boiler High-Pressure Steam Valve
+    const valve = world.steamValveRig;
+    if (Math.abs(FLOOR_ELEVATIONS[0] - player.position.y) <= 2.2) {
+      const p = valve.position;
+      const hasWheel = inventory.hasItem('valve_wheel');
+      let vLabel: string;
+      let vSub: string;
+      let vAct: boolean;
+      if (!this.wheelInstalled && hasWheel) {
+        vLabel = '[E] 装上阀门手轮并关闭蒸汽';
+        vSub = this.coopBoltRequired
+          ? '消除 B1 暗渠蒸汽屏障，同时释放 1F 大门地下总栓'
+          : '熄灭 B1 排水暗渠中的滚烫高压蒸汽屏障';
+        vAct = true;
+      } else if (!this.wheelInstalled) {
+        vLabel = '[E] B1 高压蒸汽总阀（缺手轮）';
+        vSub = '需在宅内找到【阀门手轮】才能关闭';
+        vAct = false;
+      } else if (!this.sewerState.steamCleared) {
+        vLabel = '[E] 旋紧关闭高压蒸汽总阀';
+        vSub = '泄压声响会惊动附近追猎者';
+        vAct = true;
+      } else {
+        vLabel = '[蒸汽已关闭] B1 暗渠通道已安全';
+        vSub = this.coopBoltRequired ? '1F 地下总栓亦已同步释放' : '可前往 B1 西南暗渠探索第二出口';
+        vAct = false;
+      }
+      consider('steam_valve', valve.id, vLabel, vSub, vAct, valve.group, {
+        minX: p.x - 0.65,
+        maxX: p.x + 0.65,
+        minY: p.y - 0.55,
+        maxY: p.y + 0.65,
+        minZ: p.z - 0.65,
+        maxZ: p.z + 0.65,
+      });
+    }
+
+    // 13. Stage 3 — B1 Sewer Iron Gate (requires cellar_key)
+    const gate = world.sewerGateRig;
+    if (!this.sewerState.gateUnlocked && Math.abs(FLOOR_ELEVATIONS[0] - player.position.y) <= 2.2) {
+      const p = gate.position;
+      const hasKey = inventory.hasItem('cellar_key');
+      consider(
+        'sewer_gate',
+        gate.id,
+        hasKey ? '[E] 用地牢钥匙打开暗渠铁栅栏' : '[E] 锁死的暗渠铁栅栏门',
+        hasKey ? '通往 B1 地下暗渠逃生出口！' : '需要【地牢钥匙】才能打开',
+        hasKey,
+        gate.group,
+        {
+          minX: p.x - 0.45,
+          maxX: p.x + 0.45,
+          minY: p.y + 0.2,
+          maxY: p.y + 2.35,
+          minZ: p.z - 0.9,
+          maxZ: p.z + 0.9,
+        },
+      );
+    }
+
+    // 14. Stage 3 — B1 Sewer Escape Grate (Escape Ending B!)
+    const sexit = world.sewerExitRig;
+    if (!this.sewerOpened && Math.abs(FLOOR_ELEVATIONS[0] - player.position.y) <= 2.2) {
+      const p = sexit.position;
+      const hasTool = inventory.hasItem('bolt_cutters') || inventory.hasItem('crowbar');
+      let sLabel: string;
+      let sSub: string;
+      let sAct: boolean;
+      if (!this.sewerState.grateBroken && hasTool) {
+        sLabel = '[E] 破开 B1 排水铁网（撬棍/断线钳）';
+        sSub = '第二逃生结局：破网即可钻出地下暗渠逃生！';
+        sAct = true;
+      } else if (!this.sewerState.grateBroken) {
+        sLabel = '[B1 排水逃生铁网已封死]';
+        sSub = '需要【断线钳】或【撬棍】破开铁网';
+        sAct = false;
+      } else {
+        sLabel = '[E] 钻出地下暗渠逃生！';
+        sSub = '月光就在眼前，立刻离开空谷凶宅！';
+        sAct = true;
+      }
+      consider('sewer_exit', sexit.id, sLabel, sSub, sAct, sexit.group, {
+        minX: p.x - 0.95,
+        maxX: p.x + 0.95,
+        minY: p.y + 0.2,
+        maxY: p.y + 2.25,
+        minZ: p.z - 0.35,
+        maxZ: p.z + 0.35,
+      });
+    }
+
+    // 14. Crouch-only Crawl Tunnel helpful prompt (only when standing and no higher-priority item/door overlaps)
+    if (!player.isCrouching && candidates.length === 0) {
+      const crawlMouths: Array<{
+        id: string;
+        floor: FloorNumber;
+        pos: Vec3Like;
+        sub: string;
+      }> = [
+        {
+          id: 'crawl_b1_boiler_dungeon',
+          floor: 0,
+          pos: { x: -4.0, y: -3.35, z: -8.6 },
+          sub: 'B1 地下管涵 · 通往 B1 锅炉房（追猎者无法进入）',
+        },
+        {
+          id: 'crawl_b1_boiler_dungeon',
+          floor: 0,
+          pos: { x: 4.0, y: -3.35, z: -8.6 },
+          sub: 'B1 地下管涵 · 通往 B1 旧地牢（追猎者无法进入）',
+        },
+        {
+          id: 'crawl_1f_kitchen_foyer',
+          floor: 1,
+          pos: { x: -4.0, y: 0.68, z: 8.4 },
+          sub: '1F 壁炉暗洞 · 连通前厅与厨房（追猎者无法进入）',
+        },
+        {
+          id: 'crawl_2f_secret_bath',
+          floor: 2,
+          pos: { x: 8.0, y: 4.68, z: 3.25 },
+          sub: '2F 密室风道 · 通往 2F 浴室（追猎者无法进入）',
+        },
+        {
+          id: 'crawl_2f_secret_bath',
+          floor: 2,
+          pos: { x: 8.65, y: 4.68, z: 2.0 },
+          sub: '2F 密室风道 · 通往 2F 书柜暗室（追猎者无法进入）',
+        },
+      ];
+      for (const cm of crawlMouths) {
+        if (Math.abs(cm.floor - player.floor) > 0) continue;
+        consider(
+          'crawl_tunnel',
+          cm.id,
+          '[E] 蹲下钻入爬行暗道（也可按 C 蹲伏）',
+          cm.sub,
+          true,
+          world.root,
+          {
+            minX: cm.pos.x - 0.65,
+            maxX: cm.pos.x + 0.65,
+            minY: cm.pos.y - 0.6,
+            maxY: cm.pos.y + 0.68,
+            minZ: cm.pos.z - 0.65,
+            maxZ: cm.pos.z + 0.65,
+          },
+        );
+      }
     }
 
     if (candidates.length === 0) {
@@ -826,19 +1152,19 @@ export class PuzzleManager {
           return { handled: false };
         }
         if (!inventory.hasItem('crowbar')) {
-          const message = '封死的木箱需要【撬棍】才能撬开（搜寻 1F 厨房/储藏室）';
+          const message = '封死的木箱需要【撬棍】才能撬开（搜寻 1F 厨房/储藏室/礼拜堂）';
           toast(message, 'warning');
           return { handled: false, toast: message, tone: 'warning' };
         }
 
-        inventory.consumeItem('crowbar');
+        // Crowbar stays reusable across boards, crate, and sewer grate!
         this.crateOpened = true;
         world.setCrateOpened(true);
         inventory.revealCrateItems();
         this.clearHighlight(inventory);
         callbacks.audio?.playPryCrate();
         const soundEvent = emit('pry_crate', world.crateRig.position, 2, NOISE_RADII.pryCrate);
-        const message = '撬开了木箱！里面藏着【大门钥匙】！（巨大声响可能引来巡逻者）';
+        const message = '撬开了木箱！里面藏着【大门钥匙】！（撬棍仍可继续撬木板/铁网）';
         toast(message, 'success');
         return { handled: true, toast: message, tone: 'success', soundEvent };
       }
@@ -861,28 +1187,25 @@ export class PuzzleManager {
             3,
             NOISE_RADII.unlockDoor,
           );
-          const message = '已装入【保险丝】！再次按 E 拉下配电闸以升起 1F 防盗铁闸';
+          const message = '已装入【保险丝】！再次按 E 拉下配电闸（1.8 秒预警延迟）';
           toast(message, 'success');
           return { handled: true, toast: message, tone: 'success', soundEvent };
         }
 
-        if (!this.locks.shutterOpen) {
-          this.locks.shutterOpen = true;
+        if (!this.locks.shutterOpen && this.breakerDelayRemaining <= 0) {
+          this.breakerDelayRemaining = WEAPON_CONFIG.breakerDelaySec;
+          this.pendingBreakerCallbacks = callbacks;
           world.setBreakerState(true, true);
-          world.setExitLockVisuals(this.getLocks(), this.exitOpened);
-          callbacks.audio?.playBreakerSwitch(true);
-          const soundEvent = emit(
-            'breaker_switch',
-            world.breakerRig.position,
-            3,
-            NOISE_RADII.breakerSwitch,
-          );
-          const message = '配电闸已合上！1F 防盗铁闸轰鸣升起！（快躲避巡逻者！）';
-          toast(message, 'success');
-          return { handled: true, toast: message, tone: 'success', soundEvent };
+          callbacks.audio?.playBreakerCharge?.();
+          const message = '继电器充能中（1.8s）！快冲向东北滑道或躲入配电铁柜！';
+          toast(message, 'warning');
+          return { handled: true, toast: message, tone: 'warning' };
         }
 
-        const message = '配电箱已通电，1F 防盗铁闸已升起';
+        const message =
+          this.breakerDelayRemaining > 0
+            ? '配电箱正在充能通电，快撤离！'
+            : '配电箱已通电，1F 防盗铁闸已升起';
         toast(message, 'info');
         return { handled: false, toast: message, tone: 'info' };
       }
@@ -893,13 +1216,11 @@ export class PuzzleManager {
         }
 
         if (!this.locks.chainCut && inventory.hasItem('bolt_cutters')) {
-          inventory.consumeItem('bolt_cutters');
           this.locks.chainCut = true;
           world.setExitLockVisuals(this.getLocks(), this.exitOpened);
           callbacks.audio?.playCutChain();
           const soundEvent = emit('cut_chain', world.exitRig.position, 1, NOISE_RADII.cutChain);
-          const allReady =
-            this.locks.shutterOpen && this.locks.chainCut && this.locks.mainUnlocked;
+          const allReady = this.isMainExitUnlocked();
           const message = allReady
             ? '剪断了铁链挂锁！所有门锁已解除，再次按 E 推开大门逃生！'
             : '用断线钳剪断了铁链挂锁！（金属断裂声响极大！）';
@@ -918,8 +1239,7 @@ export class PuzzleManager {
             1,
             NOISE_RADII.unlockDoor,
           );
-          const allReady =
-            this.locks.shutterOpen && this.locks.chainCut && this.locks.mainUnlocked;
+          const allReady = this.isMainExitUnlocked();
           const message = allReady
             ? '解开了主大门锁芯！所有门锁已解除，再次按 E 推开大门逃生！'
             : '用大门钥匙解开了主大门锁芯！';
@@ -927,22 +1247,185 @@ export class PuzzleManager {
           return { handled: true, toast: message, tone: 'success', soundEvent };
         }
 
-        if (this.locks.shutterOpen && this.locks.chainCut && this.locks.mainUnlocked) {
+        if (this.isMainExitUnlocked()) {
           this.exitOpened = true;
           world.setExitLockVisuals(this.getLocks(), true);
           this.clearHighlight(inventory);
           callbacks.audio?.playDoorCreak(0.5);
           callbacks.audio?.playEscapeChime();
           const soundEvent = emit('door_creak', world.exitRig.position, 1, NOISE_RADII.doorCreak);
-          const message = '大门敞开！你成功逃出了空谷凶宅！';
+          const message = '正门敞开！你成功从 1F 主大门逃出了空谷凶宅！';
           toast(message, 'success');
-          callbacks.onEscaped?.();
-          return { handled: true, toast: message, tone: 'success', soundEvent, escaped: true };
+          callbacks.onEscaped?.('main_exit');
+          return {
+            handled: true,
+            toast: message,
+            tone: 'success',
+            soundEvent,
+            escaped: true,
+            escapeEnding: 'main_exit',
+          };
         }
 
         const message = `大门仍被锁死 — ${this.buildRemainingLocksSublabel()}`;
         toast(message, 'warning');
         return { handled: false, toast: message, tone: 'warning' };
+      }
+
+      case 'bookcase': {
+        const nextOpen = !world.secretBookcase.isOpen;
+        world.setBookcaseOpen(nextOpen);
+        callbacks.audio?.playBookcaseSlide?.();
+        const soundEvent = emit(
+          'secret_door',
+          world.secretBookcase.position,
+          2,
+          NOISE_RADII.secretDoor,
+        );
+        const message = nextOpen
+          ? '齿轮轰鸣！2F 书房旋转书柜旋开，露出了隐藏暗室！'
+          : '合上了 2F 书房旋转书柜';
+        toast(message, 'success');
+        return { handled: true, toast: message, tone: 'success', soundEvent };
+      }
+
+      case 'boarded': {
+        const rig = world.boardedShortcuts.find((b) => b.id === target.id);
+        if (!rig || rig.broken) return { handled: false };
+        if (!inventory.hasItem('crowbar')) {
+          const message = '木板封得很死，需要【撬棍】撬开或用【双管猎枪】轰碎';
+          toast(message, 'warning');
+          return { handled: false, toast: message, tone: 'warning' };
+        }
+        world.setBoardedBroken(rig.id, true);
+        this.clearHighlight(inventory);
+        callbacks.audio?.playBoardBreak?.();
+        const soundEvent = emit('break_board', rig.position, rig.floor, NOISE_RADII.breakBoard);
+        const message = `撬碎了${rig.name}！永久捷径已打通！`;
+        toast(message, 'success');
+        return { handled: true, toast: message, tone: 'success', soundEvent };
+      }
+
+      case 'chute': {
+        const used = callbacks.onUseChute?.(
+          world.chuteRig.entryPos,
+          world.chuteRig.landingPos,
+        );
+        if (used === false) return { handled: false };
+        world.triggerChuteHatch();
+        callbacks.audio?.playChuteSlide?.();
+        const soundEvent = emit(
+          'chute_drop',
+          world.chuteRig.landingPos,
+          world.chuteRig.toFloor,
+          NOISE_RADII.chuteDrop,
+        );
+        const message = '顺着东北布草滑道直降 1F 东礼拜堂！（发出中等落地声）';
+        toast(message, 'info');
+        return { handled: true, toast: message, tone: 'info', soundEvent };
+      }
+
+      case 'steam_valve': {
+        if (this.sewerState.steamCleared) {
+          toast('高压蒸汽总阀已关闭，B1 暗渠已安全通行', 'info');
+          return { handled: false };
+        }
+        if (!this.wheelInstalled) {
+          if (!inventory.hasItem('valve_wheel')) {
+            const message = '缺少【阀门手轮】，请搜寻宅内台架或 B1 储煤厅';
+            toast(message, 'warning');
+            return { handled: false, toast: message, tone: 'warning' };
+          }
+          inventory.consumeItem('valve_wheel');
+          this.wheelInstalled = true;
+        }
+        this.sewerState.steamCleared = true;
+        this.locks.coopBoltReleased = true;
+        world.setSteamValveState(true, true);
+        world.setExitLockVisuals(this.getLocks(), this.exitOpened);
+        callbacks.audio?.playSteamValveShut?.();
+        const soundEvent = emit(
+          'steam_valve',
+          world.steamValveRig.position,
+          0,
+          NOISE_RADII.steamValve,
+        );
+        const message = this.coopBoltRequired
+          ? '高压蒸汽已切断！B1 暗渠畅通，且 1F 大门地下机械总栓已同步释放！'
+          : '高压蒸汽已切断！B1 排水暗渠滚烫蒸汽消散！';
+        toast(message, 'success');
+        return { handled: true, toast: message, tone: 'success', soundEvent };
+      }
+
+      case 'sewer_gate': {
+        if (this.sewerState.gateUnlocked) return { handled: false };
+        if (!inventory.hasItem('cellar_key')) {
+          const message = '暗渠铁栅栏锁死了，需要找到【地牢钥匙】';
+          toast(message, 'warning');
+          return { handled: false, toast: message, tone: 'warning' };
+        }
+        inventory.consumeItem('cellar_key');
+        this.sewerState.gateUnlocked = true;
+        world.setSewerGateUnlocked(true);
+        this.clearHighlight(inventory);
+        callbacks.audio?.playUnlockDoor();
+        const soundEvent = emit(
+          'sewer_gate',
+          world.sewerGateRig.position,
+          0,
+          NOISE_RADII.sewerGate,
+        );
+        const message = '用地牢钥匙打开了暗渠铁栅栏！前方就是 B1 排水出口！';
+        toast(message, 'success');
+        return { handled: true, toast: message, tone: 'success', soundEvent };
+      }
+
+      case 'sewer_exit': {
+        if (this.sewerOpened) return { handled: false };
+        if (!this.sewerState.grateBroken) {
+          const hasCutters = inventory.hasItem('bolt_cutters');
+          const hasCrowbar = inventory.hasItem('crowbar');
+          if (!hasCutters && !hasCrowbar) {
+            const message = 'B1 排水出口铁网锈死，需要【断线钳】或【撬棍】破开';
+            toast(message, 'warning');
+            return { handled: false, toast: message, tone: 'warning' };
+          }
+          this.sewerState.grateBroken = true;
+          world.setSewerExitState(true, false);
+          if (hasCutters) callbacks.audio?.playCutChain();
+          else callbacks.audio?.playPryCrate();
+          const soundEvent = emit(
+            'cut_chain',
+            world.sewerExitRig.position,
+            0,
+            NOISE_RADII.cutChain,
+          );
+          const message = '破开了排水井铁网！再次按 E 立刻钻出地下暗渠逃生！';
+          toast(message, 'success');
+          return { handled: true, toast: message, tone: 'success', soundEvent };
+        }
+
+        this.sewerOpened = true;
+        world.setSewerExitState(true, true);
+        this.clearHighlight(inventory);
+        callbacks.audio?.playEscapeChime();
+        const message = '【第二结局】你顺着冰冷的地下暗渠逃出生天！';
+        toast(message, 'success');
+        callbacks.onEscaped?.('sewer_exit');
+        return {
+          handled: true,
+          toast: message,
+          tone: 'success',
+          escaped: true,
+          escapeEnding: 'sewer_exit',
+        };
+      }
+
+      case 'crawl_tunnel': {
+        callbacks.onEnterCrawl?.();
+        const message = '已蹲下！向前移动即可钻过暗道（追猎者无法进入）';
+        toast(message, 'info');
+        return { handled: true, toast: message, tone: 'info' };
       }
 
       case 'revive':
@@ -1008,17 +1491,29 @@ export class PuzzleManager {
     world: WorldInstance,
     inventory: InventorySystem,
     rng?: () => number,
+    coopBoltRequired = false,
   ): ItemPlacement[] {
     this.clearHighlight(inventory);
 
+    this.coopBoltRequired = coopBoltRequired;
     this.locks = {
       shutterOpen: false,
       chainCut: false,
       mainUnlocked: false,
+      coopBoltReleased: !coopBoltRequired,
+    };
+    this.sewerState = {
+      steamCleared: false,
+      gateUnlocked: false,
+      grateBroken: false,
     };
     this.fuseInstalled = false;
+    this.wheelInstalled = false;
     this.crateOpened = false;
     this.exitOpened = false;
+    this.sewerOpened = false;
+    this.breakerDelayRemaining = 0;
+    this.pendingBreakerCallbacks = null;
 
     world.resetDynamicWorld();
     world.setCrateOpened(false);
@@ -1057,6 +1552,8 @@ export class PuzzleManager {
     }
     if (shutterOpen) {
       this.locks.shutterOpen = true;
+      this.breakerDelayRemaining = 0;
+      this.pendingBreakerCallbacks = null;
     }
     world.setBreakerState(this.fuseInstalled, this.locks.shutterOpen);
     world.setExitLockVisuals(this.getLocks(), this.exitOpened);
@@ -1073,9 +1570,40 @@ export class PuzzleManager {
     if (locks.shutterOpen !== undefined) this.locks.shutterOpen = locks.shutterOpen;
     if (locks.chainCut !== undefined) this.locks.chainCut = locks.chainCut;
     if (locks.mainUnlocked !== undefined) this.locks.mainUnlocked = locks.mainUnlocked;
+    if (locks.coopBoltReleased !== undefined) this.locks.coopBoltReleased = locks.coopBoltReleased;
     if (exitOpened !== undefined) this.exitOpened = exitOpened;
     world.setBreakerState(this.fuseInstalled, this.locks.shutterOpen);
     world.setExitLockVisuals(this.getLocks(), this.exitOpened);
+  }
+
+  applyRemoteSteamValve(world: WorldInstance, steamCleared: boolean): void {
+    if (!steamCleared) return;
+    this.wheelInstalled = true;
+    this.sewerState.steamCleared = true;
+    this.locks.coopBoltReleased = true;
+    world.setSteamValveState(true, true);
+    world.setExitLockVisuals(this.getLocks(), this.exitOpened);
+  }
+
+  applyRemoteSewerGate(world: WorldInstance, unlocked: boolean): void {
+    if (!unlocked) return;
+    this.sewerState.gateUnlocked = true;
+    world.setSewerGateUnlocked(true);
+  }
+
+  applyRemoteSewerExit(world: WorldInstance, grateBroken: boolean, opened?: boolean): void {
+    if (grateBroken) this.sewerState.grateBroken = true;
+    if (opened !== undefined) this.sewerOpened = opened;
+    world.setSewerExitState(this.sewerState.grateBroken, this.sewerOpened);
+  }
+
+  private isMainExitUnlocked(): boolean {
+    return (
+      this.locks.shutterOpen &&
+      this.locks.chainCut &&
+      this.locks.mainUnlocked &&
+      (!this.coopBoltRequired || Boolean(this.locks.coopBoltReleased))
+    );
   }
 
   /**
@@ -1111,9 +1639,12 @@ export class PuzzleManager {
     if (!this.locks.mainUnlocked) {
       missing.push('主门锁芯(大门钥匙)');
     }
+    if (this.coopBoltRequired && !this.locks.coopBoltReleased) {
+      missing.push('地下总栓(B1锅炉总阀)');
+    }
     return missing.length > 0
       ? `剩余未解：${missing.join(' · ')}`
-      : '三道门锁已全部解除';
+      : '全部门锁已解除';
   }
 
   private computeSafeDropPosition(
@@ -1160,6 +1691,11 @@ export class PuzzleManager {
     world: WorldInstance,
     inventory: InventorySystem,
   ): void {
+    if (target.kind === 'crawl_tunnel') {
+      this.clearHighlight(inventory);
+      return;
+    }
+
     if (target.kind === 'item') {
       this.clearHighlight();
       inventory.setHighlightedItem(target.id);
@@ -1174,11 +1710,13 @@ export class PuzzleManager {
 
     this.clearHighlight();
 
-    // Never touch dynamic status indicator materials on breaker/exit rigs.
+    // Never touch dynamic status indicator materials on breaker/exit/valve/sewer rigs.
     const excludedMaterials = new Set<THREE.Material>([
       world.breakerRig.statusLightMat,
       world.exitRig.shutterLightMat,
       world.exitRig.lockLightMat,
+      world.steamValveRig.statusLightMat,
+      world.sewerExitRig.statusLightMat,
     ]);
 
     const swaps: HighlightSwap[] = [];

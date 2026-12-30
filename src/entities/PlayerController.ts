@@ -244,6 +244,10 @@ export class PlayerController {
   private deathTargetPos: Vec3Like | null = null;
   private deathElapsed = 0;
   private cameraTrauma = 0;
+  private chuteSlideActive = false;
+  private chuteSlideProgress = 0;
+  private chuteStartPos: Vec3Like = { x: 0, y: 0, z: 0 };
+  private chuteEndPos: Vec3Like = { x: 0, y: 0, z: 0 };
   private downed = false;
   private roleProfile: VersusRole = 'survivor';
   private speedMultiplier = 1.0;
@@ -481,6 +485,8 @@ export class PlayerController {
     this.deathTargetPos = null;
     this.deathElapsed = 0;
     this.cameraTrauma = 0;
+    this.chuteSlideActive = false;
+    this.chuteSlideProgress = 0;
     this.downed = false;
     this.roleProfile = 'survivor';
     this.speedMultiplier = 1.0;
@@ -515,6 +521,39 @@ export class PlayerController {
 
     if (this.deathCameraActive) {
       this.updateDeathCamera(safeDt);
+      return;
+    }
+
+    if (this.cameraTrauma > 0) {
+      this.cameraTrauma = Math.max(0, this.cameraTrauma - safeDt * 2.8);
+    }
+
+    // Guided 3F -> 1F NE Escape Chute drop transition
+    if (this.chuteSlideActive) {
+      this.chuteSlideProgress = Math.min(1, this.chuteSlideProgress + safeDt / 0.54);
+      const t = this.chuteSlideProgress;
+      const eased = t * t * (3 - 2 * t);
+      this.position.x = lerp(this.chuteStartPos.x, this.chuteEndPos.x, eased);
+      this.position.y = lerp(this.chuteStartPos.y, this.chuteEndPos.y, eased);
+      this.position.z = lerp(this.chuteStartPos.z, this.chuteEndPos.z, eased);
+      this.floor = getFloorFromY(this.position.y);
+      this.isMoving = false;
+      this.isSprinting = false;
+      this.cameraRoll = Math.sin(t * Math.PI) * 0.09;
+      if (this.chuteSlideProgress >= 1) {
+        this.chuteSlideActive = false;
+        this.cameraRoll = 0;
+        this.cameraTrauma = 0.42;
+        this.velY = 0;
+        this.grounded = true;
+        // Step smoothly out of the linen bin into 1F East Chapel open floor
+        this.position.x = this.chuteEndPos.x - 1.05;
+        this.position.y = this.chuteEndPos.y;
+        this.position.z = this.chuteEndPos.z + 0.35;
+        this.floor = getFloorFromY(this.position.y);
+      }
+      this.updateDynamicFov(safeDt, false);
+      this.syncCameraAndLights(safeDt, false);
       return;
     }
 
@@ -729,8 +768,8 @@ export class PlayerController {
         }
       }
 
-      if (nextY < 0) {
-        nextY = 0;
+      if (nextY < -4.0) {
+        nextY = -4.0;
         this.velY = 0;
         this.grounded = true;
       }
@@ -1091,6 +1130,14 @@ export class PlayerController {
     this.crouchToggled = !this.crouchToggled;
   }
 
+  public setCrouch(crouch: boolean): void {
+    if (this.deathCameraActive || this.wardrobeSpot || this.roleProfile === 'stalker') return;
+    this.crouchToggled = crouch;
+    if (crouch) {
+      this.isCrouching = true;
+    }
+  }
+
   public applyLookDelta(deltaYaw: number, deltaPitch: number): void {
     if (!this.isActive || this.deathCameraActive) return;
     if (!Number.isFinite(deltaYaw) || !Number.isFinite(deltaPitch)) return;
@@ -1157,11 +1204,32 @@ export class PlayerController {
     this.syncCameraAndLights(0, true);
   }
 
+  public startChuteSlide(landingPos: Vec3Like): boolean {
+    if (this.chuteSlideActive || this.deathCameraActive || this.downed) return false;
+    if (this.wardrobeSpot) this.exitWardrobe();
+    this.underFurnitureSpot = null;
+    this.crouchToggled = false;
+    this.isCrouching = false;
+    this.chuteSlideActive = true;
+    this.chuteSlideProgress = 0;
+    this.chuteStartPos = { ...this.position };
+    this.chuteEndPos = { ...landingPos };
+    this.yaw = Math.PI * 0.5; // Face West into 1F East Chapel upon landing
+    this.pitch = -0.18;
+    return true;
+  }
+
+  public addCameraRecoil(pitchKick: number, trauma: number): void {
+    this.pitch = clamp(this.pitch + pitchKick, -MAX_PITCH, MAX_PITCH);
+    this.cameraTrauma = clamp(Math.max(this.cameraTrauma, trauma), 0, 1);
+  }
+
   public setPositionForTest(pos: Vec3Like): void {
     this.wardrobeSpot = null;
     this.wardrobeEyePos = null;
     this.underFurnitureSpot = null;
-    this.position = { x: pos.x, y: Math.max(0, pos.y), z: pos.z };
+    this.chuteSlideActive = false;
+    this.position = { x: pos.x, y: Math.max(-4.0, pos.y), z: pos.z };
     this.velY = 0;
     this.grounded = true;
     this.floor = getFloorFromY(this.position.y);

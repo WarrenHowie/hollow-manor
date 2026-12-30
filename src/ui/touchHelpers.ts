@@ -9,6 +9,7 @@ export function adaptCopyForTouch(text: string): string {
   let out = text;
 
   // Replace full composite hints first
+  out = out.replace(/（也可按\s*C\s*蹲伏）/g, '');
   out = out.replace(/（按\s*V\s*开麦，按\s*B\s*切\s*3D\/对讲）/g, '（右上角可开麦或切换 3D/对讲）');
   out = out.replace(/（按\s*V\s*静音，按\s*B\s*切\s*3D近距\/对讲）/g, '（右上角可静音或切换 3D/对讲）');
   out = out.replace(

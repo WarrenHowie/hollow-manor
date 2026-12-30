@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ITEM_METADATA } from '../core/constants.ts';
+import { isWeaponItem, ITEM_METADATA, WEAPON_CONFIG } from '../core/constants.ts';
 import { clamp, lerp } from '../core/math.ts';
 import type {
   DrawerObject,
@@ -7,6 +7,7 @@ import type {
   InventorySnapshot,
   ItemId,
   Vec3Like,
+  WeaponItemId,
   WorldItemInstance,
 } from '../core/types.ts';
 import type { ItemPlacement } from './spawnValidator.ts';
@@ -408,6 +409,173 @@ function createExitKeyMesh(): THREE.Group {
   return group;
 }
 
+function createValveWheelMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_valve_wheel';
+  const body = new THREE.Group();
+  body.position.y = 0.036;
+  group.add(body);
+
+  const ironMat = new THREE.MeshStandardMaterial({
+    color: ITEM_METADATA.valve_wheel.color,
+    emissive: 0x5c1e0e,
+    emissiveIntensity: 0.42,
+    metalness: 0.72,
+    roughness: 0.36,
+  });
+  const hubMat = new THREE.MeshStandardMaterial({
+    color: 0xb89448,
+    emissive: 0x523c10,
+    emissiveIntensity: 0.38,
+    metalness: 0.85,
+    roughness: 0.28,
+  });
+
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.018, 8, 18), ironMat);
+  rim.rotation.x = Math.PI * 0.5;
+  body.add(rim);
+
+  for (let i = 0; i < 4; i++) {
+    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.27, 6), ironMat);
+    spoke.rotation.z = Math.PI * 0.5;
+    spoke.rotation.y = (i * Math.PI) / 4;
+    body.add(spoke);
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.05, 10), hubMat);
+  body.add(hub);
+  return group;
+}
+
+function createCellarKeyMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_cellar_key';
+  const body = new THREE.Group();
+  body.position.y = 0.018;
+  body.rotation.y = -0.35;
+  group.add(body);
+
+  const verdigrisMat = new THREE.MeshStandardMaterial({
+    color: ITEM_METADATA.cellar_key.color,
+    emissive: 0x1e5c4a,
+    emissiveIntensity: 0.46,
+    metalness: 0.82,
+    roughness: 0.32,
+  });
+
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.009, 8, 16), verdigrisMat);
+  bow.rotation.x = Math.PI * 0.5;
+  bow.position.x = -0.085;
+  body.add(bow);
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.0085, 0.17, 8), verdigrisMat);
+  shaft.rotation.z = Math.PI * 0.5;
+  shaft.position.x = 0.035;
+  body.add(shaft);
+
+  for (const [bx, d] of [[0.075, 0.028], [0.105, 0.036]]) {
+    const bit = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.011, d), verdigrisMat);
+    bit.position.set(bx, 0, d * 0.5 + 0.005);
+    body.add(bit);
+  }
+  return group;
+}
+
+function createCrossbowMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_crossbow';
+  const body = new THREE.Group();
+  body.position.y = 0.045;
+  body.rotation.y = 0.25;
+  group.add(body);
+
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: ITEM_METADATA.crossbow.color,
+    emissive: 0x453016,
+    emissiveIntensity: 0.4,
+    roughness: 0.65,
+    metalness: 0.12,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x627080,
+    emissive: 0x263240,
+    emissiveIntensity: 0.4,
+    metalness: 0.85,
+    roughness: 0.28,
+  });
+  const dartMat = new THREE.MeshStandardMaterial({
+    color: 0x38e096,
+    emissive: 0x168a52,
+    emissiveIntensity: 0.72,
+    roughness: 0.25,
+  });
+
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 0.048), woodMat);
+  body.add(stock);
+  const prodL = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.016, 0.22), steelMat);
+  prodL.position.set(0.14, 0.016, -0.1);
+  prodL.rotation.y = -0.32;
+  body.add(prodL);
+  const prodR = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.016, 0.22), steelMat);
+  prodR.position.set(0.14, 0.016, 0.1);
+  prodR.rotation.y = 0.32;
+  body.add(prodR);
+  const dart = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.28, 6), dartMat);
+  dart.rotation.z = Math.PI * 0.5;
+  dart.position.set(0.06, 0.03, 0);
+  body.add(dart);
+  return group;
+}
+
+function createShotgunMesh(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'item_mesh_shotgun';
+  const body = new THREE.Group();
+  body.position.y = 0.042;
+  body.rotation.y = -0.22;
+  group.add(body);
+
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x6b3e24,
+    emissive: 0x3e2212,
+    emissiveIntensity: 0.42,
+    roughness: 0.65,
+    metalness: 0.1,
+  });
+  const barrelMat = new THREE.MeshStandardMaterial({
+    color: 0x48525e,
+    emissive: 0x262e38,
+    emissiveIntensity: 0.42,
+    metalness: 0.88,
+    roughness: 0.28,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xd4aa52,
+    emissive: 0x5c4416,
+    emissiveIntensity: 0.44,
+    metalness: 0.88,
+    roughness: 0.26,
+  });
+
+  const bGeo = new THREE.CylinderGeometry(0.014, 0.015, 0.46, 8);
+  for (const side of [-0.015, 0.015]) {
+    const barrel = new THREE.Mesh(bGeo, barrelMat);
+    barrel.rotation.z = Math.PI * 0.5;
+    barrel.position.set(0.11, 0.016, side);
+    body.add(barrel);
+  }
+  const forend = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.034, 0.052), woodMat);
+  forend.position.set(0.08, -0.004, 0);
+  body.add(forend);
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.046, 0.054), brassMat);
+  receiver.position.set(-0.14, 0.004, 0);
+  body.add(receiver);
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.054, 0.042), woodMat);
+  stock.position.set(-0.28, -0.016, 0);
+  stock.rotation.z = 0.16;
+  body.add(stock);
+  return group;
+}
+
 function createProceduralItemMesh(itemId: ItemId): THREE.Group {
   switch (itemId) {
     case 'fuse':
@@ -418,14 +586,27 @@ function createProceduralItemMesh(itemId: ItemId): THREE.Group {
       return createCrowbarMesh();
     case 'exit_key':
       return createExitKeyMesh();
+    case 'valve_wheel':
+      return createValveWheelMesh();
+    case 'cellar_key':
+      return createCellarKeyMesh();
+    case 'crossbow':
+      return createCrossbowMesh();
+    case 'shotgun':
+      return createShotgunMesh();
   }
 }
 
 export class InventorySystem {
   private readonly parentScene: THREE.Object3D;
   private readonly itemsGroup: THREE.Group;
+  /** Slots 0 & 1 = Puzzle tools; Slot 2 = Dedicated Weapon slot (crossbow / shotgun) */
   private readonly slots: [ItemId | null, ItemId | null, ItemId | null] = [null, null, null];
   private selectedIndex: 0 | 1 | 2 = 0;
+  private weaponAmmo: Record<WeaponItemId, number> = {
+    crossbow: WEAPON_CONFIG.crossbow.initialAmmo,
+    shotgun: WEAPON_CONFIG.shotgun.initialAmmo,
+  };
   private trackedItems: TrackedWorldItem[] = [];
   private highlightedUid: string | null = null;
   private elapsed = 0;
@@ -486,13 +667,17 @@ export class InventorySystem {
   }
 
   /**
-   * Empties all 3 player inventory slots and resets selection to slot 0.
+   * Empties all 3 player inventory slots, resets weapon ammo to defaults, and resets selection to slot 0.
    */
   clearInventory(): void {
     this.slots[0] = null;
     this.slots[1] = null;
     this.slots[2] = null;
     this.selectedIndex = 0;
+    this.weaponAmmo = {
+      crossbow: WEAPON_CONFIG.crossbow.initialAmmo,
+      shotgun: WEAPON_CONFIG.shotgun.initialAmmo,
+    };
   }
 
   selectSlot(index: 0 | 1 | 2): void {
@@ -510,7 +695,14 @@ export class InventorySystem {
   }
 
   hasEmptySlot(): boolean {
-    return this.slots[0] === null || this.slots[1] === null || this.slots[2] === null;
+    return this.slots[0] === null || this.slots[1] === null;
+  }
+
+  hasEmptySlotFor(itemId: ItemId): boolean {
+    if (isWeaponItem(itemId)) {
+      return this.slots[2] === null;
+    }
+    return this.slots[0] === null || this.slots[1] === null;
   }
 
   hasItem(itemId: ItemId): boolean {
@@ -519,6 +711,31 @@ export class InventorySystem {
 
   getSelectedItem(): ItemId | null {
     return this.slots[this.selectedIndex];
+  }
+
+  getEquippedWeapon(): WeaponItemId | null {
+    const slot2 = this.slots[2];
+    return isWeaponItem(slot2) ? slot2 : null;
+  }
+
+  getSelectedWeapon(): WeaponItemId | null {
+    const sel = this.slots[this.selectedIndex];
+    return isWeaponItem(sel) ? sel : null;
+  }
+
+  getWeaponAmmo(weaponId: WeaponItemId): number {
+    return this.weaponAmmo[weaponId] ?? 0;
+  }
+
+  consumeWeaponAmmo(weaponId: WeaponItemId): boolean {
+    if ((this.weaponAmmo[weaponId] ?? 0) <= 0) return false;
+    this.weaponAmmo[weaponId] -= 1;
+    return true;
+  }
+
+  addWeaponAmmo(weaponId: WeaponItemId, amount: number): void {
+    const max = WEAPON_CONFIG[weaponId].maxAmmo;
+    this.weaponAmmo[weaponId] = Math.min(max, (this.weaponAmmo[weaponId] ?? 0) + amount);
   }
 
   /**
@@ -555,22 +772,28 @@ export class InventorySystem {
     }
 
     let targetSlot: 0 | 1 | 2 | -1 = -1;
-    if (this.slots[this.selectedIndex] === null) {
-      targetSlot = this.selectedIndex;
-    } else {
-      for (let i = 0; i < 3; i += 1) {
-        if (this.slots[i] === null) {
-          targetSlot = i as 0 | 1 | 2;
-          break;
-        }
+    if (isWeaponItem(instance.itemId)) {
+      if (this.slots[2] === null) {
+        targetSlot = 2;
+      } else {
+        return { ok: false, reason: '武器槽已有武器（切至槽3按 G 丢弃当前武器）' };
       }
+    } else if (this.selectedIndex !== 2 && this.slots[this.selectedIndex] === null) {
+      targetSlot = this.selectedIndex;
+    } else if (this.slots[0] === null) {
+      targetSlot = 0;
+    } else if (this.slots[1] === null) {
+      targetSlot = 1;
     }
 
     if (targetSlot === -1) {
-      return { ok: false, reason: '背包已满（按 G 丢弃当前物品）' };
+      return { ok: false, reason: '解谜道具槽已满（按 G 丢弃当前物品）' };
     }
 
     this.slots[targetSlot] = instance.itemId;
+    if (isWeaponItem(instance.itemId)) {
+      this.selectedIndex = 2;
+    }
     instance.pickedUp = true;
     instance.drawerId = undefined;
     instance.hiddenInCrate = false;
@@ -837,6 +1060,10 @@ export class InventorySystem {
       slots: [this.slots[0], this.slots[1], this.slots[2]],
       selectedIndex: this.selectedIndex,
       selectedItem: this.slots[this.selectedIndex],
+      weaponAmmo: {
+        crossbow: this.weaponAmmo.crossbow,
+        shotgun: this.weaponAmmo.shotgun,
+      },
     };
   }
 

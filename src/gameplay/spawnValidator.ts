@@ -5,6 +5,10 @@ export const REQUIRED_ITEMS: readonly ItemId[] = [
   'fuse',
   'bolt_cutters',
   'exit_key',
+  'valve_wheel',
+  'cellar_key',
+  'crossbow',
+  'shotgun',
 ] as const;
 
 export interface ItemPlacement {
@@ -23,31 +27,51 @@ export interface ValidationResult {
 }
 
 interface ItemInvariantRule {
-  expectedFloor: FloorNumber;
+  allowedFloors: readonly FloorNumber[];
   requiresCrateOpen: boolean;
   description: string;
 }
 
 const ITEM_INVARIANTS: Record<ItemId, ItemInvariantRule> = {
   crowbar: {
-    expectedFloor: 1,
+    allowedFloors: [1],
     requiresCrateOpen: false,
-    description: 'crowbar must spawn on floor 1 outside any sealed crate',
+    description: 'crowbar must spawn on 1F outside any sealed crate',
   },
   fuse: {
-    expectedFloor: 2,
+    allowedFloors: [2],
     requiresCrateOpen: false,
-    description: 'fuse must spawn on floor 2 outside any sealed crate',
+    description: 'fuse must spawn on 2F outside any sealed crate',
   },
   bolt_cutters: {
-    expectedFloor: 3,
+    allowedFloors: [0, 3],
     requiresCrateOpen: false,
-    description: 'bolt_cutters must spawn on floor 3 outside any sealed crate',
+    description: 'bolt_cutters must spawn on 3F or B1 outside any sealed crate',
   },
   exit_key: {
-    expectedFloor: 2,
+    allowedFloors: [2],
     requiresCrateOpen: true,
-    description: 'exit_key must spawn in the floor 2 sealed crate (requiresCrateOpen === true)',
+    description: 'exit_key must spawn in the 2F sealed crate (requiresCrateOpen === true)',
+  },
+  valve_wheel: {
+    allowedFloors: [0, 1, 2, 3],
+    requiresCrateOpen: false,
+    description: 'valve_wheel must spawn outside any sealed crate',
+  },
+  cellar_key: {
+    allowedFloors: [0, 1, 2, 3],
+    requiresCrateOpen: false,
+    description: 'cellar_key must spawn outside any sealed crate',
+  },
+  crossbow: {
+    allowedFloors: [1, 2],
+    requiresCrateOpen: false,
+    description: 'crossbow must spawn on 1F or 2F outside any sealed crate',
+  },
+  shotgun: {
+    allowedFloors: [0, 1],
+    requiresCrateOpen: false,
+    description: 'shotgun must spawn on B1 or 1F outside any sealed crate',
   },
 };
 
@@ -56,7 +80,7 @@ function isSpotCompatibleWithInvariant(spot: ItemSpawnSpot, itemId: ItemId): boo
   const spotRequiresCrate = Boolean(spot.requiresCrateOpen);
   return (
     spot.allowedItems.includes(itemId) &&
-    spot.floor === rule.expectedFloor &&
+    rule.allowedFloors.includes(spot.floor) &&
     spotRequiresCrate === rule.requiresCrateOpen
   );
 }
@@ -75,9 +99,10 @@ export function createSeededRng(seed: number): () => number {
 }
 
 /**
- * Validates that a set of item placements satisfies all Hollow Manor structural
+ * Validates that a set of item placements satisfies all Hollow Manor Stage 3
  * invariants and passes a formal fixed-point reachability proof from empty
- * inventory to all three exit locks unlocked.
+ * inventory to BOTH Escape Ending A (1F Main Exit, including 2P Co-op B1 Bolt)
+ * AND Escape Ending B (B1 Sewer Drainage Escape).
  */
 export function validateItemPlacements(
   placements: ItemPlacement[],
@@ -148,14 +173,16 @@ export function validateItemPlacements(
       );
     }
 
-    // 3. Enforce explicit anti-deadlock floor & crate invariants.
     const rule = ITEM_INVARIANTS[placement.itemId];
-    if (placement.floor !== rule.expectedFloor) {
+    if (!rule.allowedFloors.includes(placement.floor)) {
       errors.push(
         `Anti-deadlock violation for "${placement.itemId}": placed on floor ${placement.floor}; ${rule.description}.`,
       );
     }
-    if (spotRequiresCrate !== rule.requiresCrateOpen || placement.hiddenInCrate !== rule.requiresCrateOpen) {
+    if (
+      spotRequiresCrate !== rule.requiresCrateOpen ||
+      placement.hiddenInCrate !== rule.requiresCrateOpen
+    ) {
       errors.push(
         `Anti-deadlock violation for "${placement.itemId}": crate gating mismatch at spot "${spot.id}"; ${rule.description}.`,
       );
@@ -171,10 +198,9 @@ export function validateItemPlacements(
     }
   }
 
-  // 4. Formal fixed-point reachability simulation from initial state.
-  //    Initial state: empty inventory, crate closed, breaker unpowered, all 3 exit locks locked.
-  //    Stairways connect floors 1 <-> 2 <-> 3 with zero item prerequisites; regular doors and
-  //    drawers open freely without items.
+  // 4. Formal fixed-point reachability simulation from initial state:
+  //    Main stairs connect B1 <-> 1F <-> 2F <-> 3F with zero item prerequisites;
+  //    regular doors, drawers, and the 2F Secret Bookcase open freely without items.
   const inventory = new Set<ItemId>();
   const collectedSpotIds = new Set<string>();
   let crateOpened = false;
@@ -183,10 +209,17 @@ export function validateItemPlacements(
     shutterOpen: false,
     chainCut: false,
     mainUnlocked: false,
+    coopBoltReleased: false,
   };
-  let escaped = false;
+  const sewer = {
+    steamCleared: false,
+    gateUnlocked: false,
+    grateBroken: false,
+  };
+  let mainEscaped = false;
+  let sewerEscaped = false;
 
-  const MAX_ITERATIONS = 32;
+  const MAX_ITERATIONS = 40;
   let iterations = 0;
   let progressed = true;
 
@@ -194,17 +227,11 @@ export function validateItemPlacements(
     progressed = false;
     iterations += 1;
 
-    // 4a. Collect any reachable uncollected item.
     for (const placement of placements) {
-      if (collectedSpotIds.has(placement.spotId)) {
-        continue;
-      }
+      if (collectedSpotIds.has(placement.spotId)) continue;
       const spot = spotById.get(placement.spotId);
       const gatedByCrate = placement.hiddenInCrate || Boolean(spot?.requiresCrateOpen);
-
-      if (gatedByCrate && !crateOpened) {
-        continue;
-      }
+      if (gatedByCrate && !crateOpened) continue;
 
       collectedSpotIds.add(placement.spotId);
       inventory.add(placement.itemId);
@@ -212,64 +239,91 @@ export function validateItemPlacements(
       progressed = true;
     }
 
-    // 4b. Open the 2F Study sealed crate (requires ONLY crowbar).
     if (!crateOpened && inventory.has('crowbar')) {
       crateOpened = true;
       unlockOrder.push('open_crate:crowbar');
       progressed = true;
     }
 
-    // 4c. Install fuse in 3F Electrical Room breaker box.
     if (!fuseInstalled && inventory.has('fuse')) {
       fuseInstalled = true;
       unlockOrder.push('install_fuse:fuse');
       progressed = true;
     }
 
-    // 4d. Pull 3F breaker lever to raise 1F security shutter.
     if (fuseInstalled && !locks.shutterOpen) {
       locks.shutterOpen = true;
       unlockOrder.push('unlock_shutter:breaker_switch');
       progressed = true;
     }
 
-    // 4e. Cut 1F Main Exit chain padlock using bolt cutters.
     if (!locks.chainCut && inventory.has('bolt_cutters')) {
       locks.chainCut = true;
       unlockOrder.push('unlock_chain:bolt_cutters');
       progressed = true;
     }
 
-    // 4f. Unlock 1F Main Exit cylinder using exit key.
     if (!locks.mainUnlocked && inventory.has('exit_key')) {
       locks.mainUnlocked = true;
       unlockOrder.push('unlock_main:exit_key');
       progressed = true;
     }
 
-    // 4g. Verify full escape condition once all three locks are unlocked.
-    if (!escaped && locks.shutterOpen && locks.chainCut && locks.mainUnlocked) {
-      escaped = true;
+    // B1 Boiler Steam Valve clears sewer steam AND releases 2P Co-op 4th bolt
+    if (!sewer.steamCleared && inventory.has('valve_wheel')) {
+      sewer.steamCleared = true;
+      locks.coopBoltReleased = true;
+      unlockOrder.push('shut_steam_valve:valve_wheel');
+      progressed = true;
+    }
+
+    if (sewer.steamCleared && !sewer.gateUnlocked && inventory.has('cellar_key')) {
+      sewer.gateUnlocked = true;
+      unlockOrder.push('unlock_sewer_gate:cellar_key');
+      progressed = true;
+    }
+
+    if (
+      sewer.steamCleared &&
+      sewer.gateUnlocked &&
+      !sewer.grateBroken &&
+      (inventory.has('bolt_cutters') || inventory.has('crowbar'))
+    ) {
+      sewer.grateBroken = true;
+      unlockOrder.push('break_sewer_grate:tool');
+      progressed = true;
+    }
+
+    if (
+      !mainEscaped &&
+      locks.shutterOpen &&
+      locks.chainCut &&
+      locks.mainUnlocked &&
+      locks.coopBoltReleased
+    ) {
+      mainEscaped = true;
       unlockOrder.push('escape:main_exit');
+      progressed = true;
+    }
+
+    if (!sewerEscaped && sewer.steamCleared && sewer.gateUnlocked && sewer.grateBroken) {
+      sewerEscaped = true;
+      unlockOrder.push('escape:sewer_exit');
       progressed = true;
     }
   }
 
-  // 5. Verify reachability proof completed for all 4 items and all 3 locks.
   for (const itemId of REQUIRED_ITEMS) {
     if (!inventory.has(itemId)) {
       errors.push(`Reachability deadlock: required item "${itemId}" is unreachable from initial state.`);
     }
   }
 
-  if (!locks.shutterOpen) {
-    errors.push('Reachability deadlock: exit shutter lock (shutterOpen) cannot be unlocked.');
+  if (!mainEscaped) {
+    errors.push('Reachability deadlock: Escape Ending A (1F Main Exit) cannot be completed.');
   }
-  if (!locks.chainCut) {
-    errors.push('Reachability deadlock: exit chain lock (chainCut) cannot be unlocked.');
-  }
-  if (!locks.mainUnlocked) {
-    errors.push('Reachability deadlock: exit main lock (mainUnlocked) cannot be unlocked.');
+  if (!sewerEscaped) {
+    errors.push('Reachability deadlock: Escape Ending B (B1 Sewer Exit) cannot be completed.');
   }
 
   return {
@@ -299,7 +353,6 @@ export function generateValidatedPlacements(
     );
   }
 
-  // Precompute valid candidate spots per item respecting both allowedItems and anti-deadlock invariants.
   const candidatesByItem = new Map<ItemId, ItemSpawnSpot[]>();
   for (const itemId of REQUIRED_ITEMS) {
     const candidates = spots.filter((spot) => isSpotCompatibleWithInvariant(spot, itemId));
@@ -310,6 +363,11 @@ export function generateValidatedPlacements(
     }
     candidatesByItem.set(itemId, candidates);
   }
+
+  // Assign tighter-constrained items first (fewer candidate spots) so random attempts rarely collide
+  const orderedItems = [...REQUIRED_ITEMS].sort(
+    (a, b) => (candidatesByItem.get(a)?.length ?? 0) - (candidatesByItem.get(b)?.length ?? 0),
+  );
 
   const buildPlacement = (itemId: ItemId, spot: ItemSpawnSpot): ItemPlacement => {
     const placement: ItemPlacement = {
@@ -325,14 +383,13 @@ export function generateValidatedPlacements(
     return placement;
   };
 
-  // Attempt randomized selection first, with deterministic backtracking fallback if spots overlap.
-  const MAX_RANDOM_ATTEMPTS = 24;
+  const MAX_RANDOM_ATTEMPTS = 32;
   for (let attempt = 0; attempt < MAX_RANDOM_ATTEMPTS; attempt += 1) {
     const usedSpotIds = new Set<string>();
     const placements: ItemPlacement[] = [];
     let failed = false;
 
-    for (const itemId of REQUIRED_ITEMS) {
+    for (const itemId of orderedItems) {
       const available = (candidatesByItem.get(itemId) ?? []).filter(
         (spot) => !usedSpotIds.has(spot.id),
       );
@@ -353,29 +410,23 @@ export function generateValidatedPlacements(
     }
   }
 
-  // Deterministic backtracking fallback guarantees finding a valid solution if any exists.
   const usedSpotIds = new Set<string>();
   const fallbackPlacements: ItemPlacement[] = [];
 
   const backtrack = (itemIndex: number): boolean => {
-    if (itemIndex >= REQUIRED_ITEMS.length) {
+    if (itemIndex >= orderedItems.length) {
       return validateItemPlacements(fallbackPlacements, spots).valid;
     }
-    const itemId = REQUIRED_ITEMS[itemIndex];
+    const itemId = orderedItems[itemIndex];
     const candidates = candidatesByItem.get(itemId) ?? [];
-    // Start at a random offset so fallback remains randomized across seeds.
     const startOffset = pickRandomIndex(candidates.length, rng);
 
     for (let i = 0; i < candidates.length; i += 1) {
       const spot = candidates[(startOffset + i) % candidates.length];
-      if (usedSpotIds.has(spot.id)) {
-        continue;
-      }
+      if (usedSpotIds.has(spot.id)) continue;
       usedSpotIds.add(spot.id);
       fallbackPlacements.push(buildPlacement(itemId, spot));
-      if (backtrack(itemIndex + 1)) {
-        return true;
-      }
+      if (backtrack(itemIndex + 1)) return true;
       fallbackPlacements.pop();
       usedSpotIds.delete(spot.id);
     }

@@ -2,9 +2,21 @@ import type * as THREE from 'three';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
-export type FloorNumber = 1 | 2 | 3;
+export type FloorNumber = 0 | 1 | 2 | 3;
 
-export type ItemId = 'fuse' | 'bolt_cutters' | 'crowbar' | 'exit_key';
+export type WeaponItemId = 'crossbow' | 'shotgun';
+
+export type PuzzleItemId =
+  | 'fuse'
+  | 'bolt_cutters'
+  | 'crowbar'
+  | 'exit_key'
+  | 'valve_wheel'
+  | 'cellar_key';
+
+export type ItemId = PuzzleItemId | WeaponItemId;
+
+export type EscapeEnding = 'main_exit' | 'sewer_exit';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'dying' | 'dead' | 'escaped';
 
@@ -23,7 +35,13 @@ export type P2PHandshakeStep =
   | 'guest_waiting_connect'
   | 'connected';
 
-export type StalkerState = 'patrol' | 'investigate' | 'chase' | 'search' | 'attacking';
+export type StalkerState =
+  | 'patrol'
+  | 'investigate'
+  | 'chase'
+  | 'search'
+  | 'attacking'
+  | 'stunned';
 
 export interface Vec3Like {
   x: number;
@@ -66,8 +84,21 @@ export interface ColliderBox {
   maxZ: number;
   blocksVision: boolean;
   enabled: boolean;
-  tag?: 'wall' | 'door' | 'furniture' | 'railing' | 'wardrobe' | 'exit' | 'crate';
+  tag?:
+    | 'wall'
+    | 'door'
+    | 'furniture'
+    | 'railing'
+    | 'wardrobe'
+    | 'exit'
+    | 'crate'
+    | 'boarded'
+    | 'secret_door'
+    | 'sewer_gate'
+    | 'steam_barrier'
+    | 'crawl_lintel';
   doorId?: string;
+  shortcutId?: string;
 }
 
 export interface DoorObject {
@@ -147,6 +178,8 @@ export interface WaypointNode {
   neighbors: string[];
   /** Optional doorId if traversing this node passes through a regular room door */
   doorId?: string;
+  /** Optional shortcutId if traversing this node requires a boarded/secret barrier to be opened */
+  shortcutId?: string;
   isStair?: boolean;
   /** True if safe as an initial Stalker spawn (far on 2F/3F) */
   stalkerSpawnCandidate?: boolean;
@@ -183,6 +216,85 @@ export interface SealedCrateRig {
   keyAnchorPos: Vec3Like;
 }
 
+export interface SecretBookcaseRig {
+  id: string;
+  name: string;
+  floor: FloorNumber;
+  pivot: THREE.Group;
+  mesh: THREE.Object3D;
+  position: Vec3Like;
+  colliderId: string;
+  isOpen: boolean;
+  openProgress: number;
+}
+
+export interface BoardedShortcutRig {
+  id: string;
+  name: string;
+  floor: FloorNumber;
+  room: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  colliderId: string;
+  broken: boolean;
+}
+
+export interface EscapeChuteRig {
+  id: string;
+  name: string;
+  group: THREE.Group;
+  entryPos: Vec3Like;
+  landingPos: Vec3Like;
+  fromFloor: FloorNumber;
+  toFloor: FloorNumber;
+  hatchPivot: THREE.Object3D;
+  hatchProgress: number;
+}
+
+export interface SteamValveRig {
+  id: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  wheelPivot: THREE.Object3D;
+  steamBarrierGroup: THREE.Group;
+  steamBarrierPos: Vec3Like;
+  steamColliderId: string;
+  statusLightMat: THREE.MeshStandardMaterial;
+  steamCleared: boolean;
+  wheelInstalled: boolean;
+  turnProgress: number;
+}
+
+export interface SewerGateRig {
+  id: string;
+  name: string;
+  group: THREE.Group;
+  pivot: THREE.Group;
+  position: Vec3Like;
+  colliderId: string;
+  unlocked: boolean;
+  openProgress: number;
+}
+
+export interface SewerExitRig {
+  id: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  grateMesh: THREE.Object3D;
+  gratePivot: THREE.Group;
+  colliderId: string;
+  statusLightMat: THREE.MeshStandardMaterial;
+  grateBroken: boolean;
+  exitOpened: boolean;
+  openProgress: number;
+}
+
+export interface SewerEscapeState {
+  steamCleared: boolean;
+  gateUnlocked: boolean;
+  grateBroken: boolean;
+}
+
 export interface WorldInstance {
   root: THREE.Group;
   floorSlabs: FloorSlab[];
@@ -196,6 +308,12 @@ export interface WorldInstance {
   exitRig: ExitDoorRig;
   breakerRig: BreakerBoxRig;
   crateRig: SealedCrateRig;
+  secretBookcase: SecretBookcaseRig;
+  boardedShortcuts: BoardedShortcutRig[];
+  chuteRig: EscapeChuteRig;
+  steamValveRig: SteamValveRig;
+  sewerGateRig: SewerGateRig;
+  sewerExitRig: SewerExitRig;
   update(dt: number, focusPos?: Vec3Like): void;
   setQualityProfile?(quality: GraphicsQuality): void;
   setDoorOpen(doorId: string, open: boolean): void;
@@ -203,6 +321,13 @@ export interface WorldInstance {
   setCrateOpened(opened: boolean): void;
   setBreakerState(fuseInstalled: boolean, powerOn: boolean): void;
   setExitLockVisuals(locks: ExitLocksState, exitOpened: boolean): void;
+  setBookcaseOpen(open: boolean): void;
+  setBoardedBroken(shortcutId: string, broken: boolean): void;
+  setSteamValveState(wheelInstalled: boolean, steamCleared: boolean): void;
+  setSewerGateUnlocked(unlocked: boolean): void;
+  setSewerExitState(grateBroken: boolean, opened: boolean): void;
+  triggerChuteHatch(): void;
+  getOpenShortcutIds(): Set<string>;
   resetDynamicWorld(): void;
 }
 
@@ -210,6 +335,7 @@ export interface ExitLocksState {
   shutterOpen: boolean;
   chainCut: boolean;
   mainUnlocked: boolean;
+  coopBoltReleased?: boolean;
 }
 
 export interface SoundEvent {
@@ -223,7 +349,15 @@ export interface SoundEvent {
     | 'breaker_switch'
     | 'cut_chain'
     | 'unlock_door'
-    | 'voice_shout';
+    | 'voice_shout'
+    | 'chute_drop'
+    | 'secret_door'
+    | 'steam_valve'
+    | 'break_board'
+    | 'sewer_gate'
+    | 'crossbow_shot'
+    | 'shotgun_blast'
+    | 'stalker_stunned';
   position: Vec3Like;
   floor: FloorNumber;
   radius: number;
@@ -252,7 +386,14 @@ export interface InteractTarget {
     | 'crate'
     | 'exit'
     | 'revive'
-    | 'check_hide';
+    | 'check_hide'
+    | 'bookcase'
+    | 'boarded'
+    | 'chute'
+    | 'steam_valve'
+    | 'sewer_gate'
+    | 'sewer_exit'
+    | 'crawl_tunnel';
   id: string;
   label: string;
   sublabel?: string;
@@ -292,6 +433,7 @@ export interface InventorySnapshot {
   slots: [ItemId | null, ItemId | null, ItemId | null];
   selectedIndex: 0 | 1 | 2;
   selectedItem: ItemId | null;
+  weaponAmmo?: Record<WeaponItemId, number>;
 }
 
 export interface CoopHudSnapshot {
@@ -352,6 +494,13 @@ export interface HUDStateSnapshot {
   flashlightOn: boolean;
   inventory: InventorySnapshot;
   locks: ExitLocksState;
+  sewerState?: SewerEscapeState;
+  coopBoltRequired?: boolean;
+  escapeEnding?: EscapeEnding;
+  breakerDelayRemaining?: number;
+  stalkerStunRemaining?: number;
+  localStunnedRemaining?: number;
+  weaponCooldown?: number;
   fuseInstalled: boolean;
   crateOpened: boolean;
   target: InteractTarget | null;
@@ -398,6 +547,15 @@ export interface HorrorAudioEngine {
   playCleaverSwing(): void;
   playStalkerHit(): void;
   playSensePulse(): void;
+  playCrossbowFire?(): void;
+  playShotgunBlast?(): void;
+  playDryFire?(): void;
+  playBoardBreak?(): void;
+  playBookcaseSlide?(): void;
+  playChuteSlide?(): void;
+  playSteamValveShut?(): void;
+  playStalkerStunned?(): void;
+  playBreakerCharge?(): void;
   dispose(): void;
 }
 
@@ -423,6 +581,7 @@ export interface UICallbacks {
   onTouchCrouch?: () => void;
   onTouchFlashlight?: () => void;
   onTouchDrop?: () => void;
+  onFireWeapon?: () => void;
   // Co-op / Versus Room, Channel A/B & 3D Spatial Voice Callbacks
   onSelectTransportChannel?: (channel: TransportChannel) => void;
   onCreateCoopRoom?: (

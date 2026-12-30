@@ -73,6 +73,8 @@ export class HorrorAudio implements HorrorAudioEngine {
   private wasExhausted = false;
   private lastSpottedStingAt = -10;
   private stepParity = 0;
+  private clockTickTimer = 0.5;
+  private dripTimer = 3.2;
 
   public unlock(): void {
     if (this.disposed || this.audioUnavailable) return;
@@ -266,6 +268,253 @@ export class HorrorAudio implements HorrorAudioEngine {
     osc2.stop(now + 0.82);
   }
 
+  public playCrossbowFire(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+
+    // Taut bowstring metallic twang
+    const twang = ctx.createOscillator();
+    const tg = ctx.createGain();
+    twang.type = 'triangle';
+    twang.frequency.setValueAtTime(245, now);
+    twang.frequency.exponentialRampToValueAtTime(118, now + 0.18);
+    tg.gain.setValueAtTime(0.0001, now);
+    tg.gain.linearRampToValueAtTime(0.36, now + 0.006);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    twang.connect(tg).connect(out);
+    twang.start(now);
+    twang.stop(now + 0.24);
+
+    // Sharp bolt zip
+    if (this.whiteNoiseBuffer) {
+      const zip = ctx.createBufferSource();
+      zip.buffer = this.whiteNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2400, now);
+      bp.frequency.exponentialRampToValueAtTime(920, now + 0.14);
+      bp.Q.setValueAtTime(3.0, now);
+      const zg = ctx.createGain();
+      zg.gain.setValueAtTime(0.0001, now);
+      zg.gain.linearRampToValueAtTime(0.28, now + 0.01);
+      zg.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+      zip.connect(bp).connect(zg).connect(out);
+      zip.start(now, Math.random() * 1.4, 0.18);
+    }
+  }
+
+  public playShotgunBlast(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+
+    // Chest-thumping sub cannon boom
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(165, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.42);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(0.88, now + 0.005);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+    sub.connect(sg).connect(out);
+    sub.start(now);
+    sub.stop(now + 0.5);
+
+    // Explosive wide-band muzzle crack + hollow manor tail
+    if (this.whiteNoiseBuffer) {
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.whiteNoiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(4200, now);
+      lp.frequency.exponentialRampToValueAtTime(260, now + 0.72);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0001, now);
+      cg.gain.linearRampToValueAtTime(0.82, now + 0.004);
+      cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.78);
+      crack.connect(lp).connect(cg).connect(out);
+      crack.start(now, Math.random() * 0.8, 0.82);
+    }
+  }
+
+  public playDryFire(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1450, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.045);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.06);
+  }
+
+  public playBoardBreak(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.065;
+      if (this.pinkNoiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.pinkNoiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(640 + i * 240, t);
+        bp.Q.setValueAtTime(1.6, t);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.45, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        src.connect(bp).connect(g).connect(out);
+        src.start(t, Math.random() * 1.5, 0.2);
+      }
+    }
+  }
+
+  public playBookcaseSlide(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    if (this.brownNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.brownNoiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(240, now);
+      lp.frequency.linearRampToValueAtTime(120, now + 0.85);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.55, now + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.92);
+      src.connect(lp).connect(g).connect(out);
+      src.start(now, Math.random() * 1.0, 0.95);
+    }
+  }
+
+  public playChuteSlide(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    if (this.pinkNoiseBuffer) {
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(720, now);
+      bp.frequency.exponentialRampToValueAtTime(260, now + 0.5);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.42, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+      whoosh.connect(bp).connect(g).connect(out);
+      whoosh.start(now, Math.random() * 1.2, 0.55);
+    }
+    // Soft linen-bin landing thud at t + 0.48s
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(105, now + 0.46);
+    thud.frequency.exponentialRampToValueAtTime(34, now + 0.68);
+    tg.gain.setValueAtTime(0.0001, now + 0.46);
+    tg.gain.linearRampToValueAtTime(0.52, now + 0.48);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+    thud.connect(tg).connect(out);
+    thud.start(now + 0.46);
+    thud.stop(now + 0.74);
+  }
+
+  public playSteamValveShut(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    // Squeaking iron wheel + fading pressure hiss
+    const squeak = ctx.createOscillator();
+    const sqg = ctx.createGain();
+    squeak.type = 'sawtooth';
+    squeak.frequency.setValueAtTime(420, now);
+    squeak.frequency.linearRampToValueAtTime(580, now + 0.16);
+    squeak.frequency.linearRampToValueAtTime(340, now + 0.36);
+    sqg.gain.setValueAtTime(0.0001, now);
+    sqg.gain.linearRampToValueAtTime(0.14, now + 0.06);
+    sqg.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+    squeak.connect(sqg).connect(out);
+    squeak.start(now);
+    squeak.stop(now + 0.42);
+
+    if (this.whiteNoiseBuffer) {
+      const hiss = ctx.createBufferSource();
+      hiss.buffer = this.whiteNoiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(1600, now + 0.15);
+      const hg = ctx.createGain();
+      hg.gain.setValueAtTime(0.0001, now + 0.15);
+      hg.gain.linearRampToValueAtTime(0.32, now + 0.24);
+      hg.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
+      hiss.connect(hp).connect(hg).connect(out);
+      hiss.start(now + 0.15, Math.random() * 1.0, 1.0);
+    }
+  }
+
+  public playStalkerStunned(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(195, now);
+    osc.frequency.exponentialRampToValueAtTime(64, now + 0.62);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(680, now);
+    lp.frequency.exponentialRampToValueAtTime(180, now + 0.62);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.36, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
+    osc.connect(lp).connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.72);
+  }
+
+  public playBreakerCharge(): void {
+    if (!this.canPlaySfx()) return;
+    const ctx = this.ctx!;
+    const out = this.sfxBus!;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(75, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 1.72);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.15);
+    g.gain.linearRampToValueAtTime(0.28, now + 1.65);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
+    osc.connect(lp).connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 1.82);
+  }
+
   public update(
     dt: number,
     player: PlayerSnapshot,
@@ -300,13 +549,56 @@ export class HorrorAudio implements HorrorAudioEngine {
           : 0;
       const tension = clamp(proximity + chaseBoost, 0, 1);
 
-      const targetDroneFreq = lerp(145, 310, tension);
+      const targetDroneFreq = player.floor === 0 ? lerp(95, 220, tension) : lerp(145, 310, tension);
       const targetTensionGain = phase === 'playing' ? lerp(0.0001, 0.045, tension * tension) : 0.0001;
-      const targetWindFreq = player.floor === 3 ? 310 : player.floor === 2 ? 255 : 210;
+      const targetWindFreq =
+        player.floor === 3 ? 340 : player.floor === 2 ? 255 : player.floor === 1 ? 210 : 120;
 
       this.droneFilter.frequency.setTargetAtTime(targetDroneFreq, now, 0.25);
       this.tensionOscGain.gain.setTargetAtTime(targetTensionGain, now, 0.25);
       this.windFilter.frequency.setTargetAtTime(targetWindFreq, now, 0.5);
+
+      // Spatial environmental cues during gameplay: 1F Grandfather Clock tick-tock & B1 water drips!
+      if (phase === 'playing' && !this.muted && this.sfxBus) {
+        if (player.floor === 1) {
+          const clockDist = Math.hypot(player.position.x, player.position.z + 9.5);
+          if (clockDist < 7.5) {
+            this.clockTickTimer -= safeDt;
+            if (this.clockTickTimer <= 0) {
+              this.clockTickTimer = 0.92;
+              const vol = clamp((1 - clockDist / 7.5) * 0.12, 0.01, 0.12);
+              const tick = ctx.createOscillator();
+              const tg = ctx.createGain();
+              tick.type = 'triangle';
+              tick.frequency.setValueAtTime(this.stepParity === 0 ? 780 : 620, now);
+              tg.gain.setValueAtTime(0.0001, now);
+              tg.gain.linearRampToValueAtTime(vol, now + 0.004);
+              tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+              tick.connect(tg).connect(this.sfxBus);
+              tick.start(now);
+              tick.stop(now + 0.04);
+              this.stepParity = 1 - this.stepParity;
+            }
+          }
+        } else if (player.floor === 0) {
+          this.dripTimer -= safeDt;
+          if (this.dripTimer <= 0) {
+            this.dripTimer = 2.6 + Math.random() * 3.8;
+            const drip = ctx.createOscillator();
+            const dg = ctx.createGain();
+            drip.type = 'sine';
+            const f0 = 920 + Math.random() * 360;
+            drip.frequency.setValueAtTime(f0, now);
+            drip.frequency.exponentialRampToValueAtTime(f0 * 1.65, now + 0.065);
+            dg.gain.setValueAtTime(0.0001, now);
+            dg.gain.linearRampToValueAtTime(0.065, now + 0.006);
+            dg.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+            drip.connect(dg).connect(this.sfxBus);
+            drip.start(now);
+            drip.stop(now + 0.1);
+          }
+        }
+      }
     }
 
     // 1b. Haunting procedural lobby music (active during Title / Waiting Room menu phase)

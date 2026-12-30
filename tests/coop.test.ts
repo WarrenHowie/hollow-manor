@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { WebSocket } from 'ws';
-import { lerpAngle, normalizeAngle } from '../src/core/math.ts';
+import { formatFloorLabel, lerpAngle, normalizeAngle } from '../src/core/math.ts';
 import {
   decodeP2PSignalToken,
   encodeP2PSignalToken,
@@ -14,6 +14,7 @@ import {
   cameraYawToStalkerMeshYaw,
   describeSoundForStalker,
   evaluateStalkerSlashHit,
+  evaluateWeaponShot,
 } from '../src/gameplay/versusRules.ts';
 import {
   adaptCopyForTouch,
@@ -392,6 +393,77 @@ test('1v1 Versus yaw mapping and slash hit validation respect range, cone, walls
   );
 
   assert.equal(describeSoundForStalker('pry_crate'), '撬开木箱巨响');
+  assert.equal(describeSoundForStalker('shotgun_blast'), '震耳猎枪枪声');
+  assert.equal(describeSoundForStalker('chute_drop'), '布草滑道落地闷响');
+  assert.equal(formatFloorLabel(0), 'B1');
+  assert.equal(formatFloorLabel(3), '3F');
+});
+
+test('Stage 3 weapon shot evaluation validates crossbow precision/headshot, shotgun cone, and wall occlusion', () => {
+  const shooterEye = { x: 0, y: 1.65, z: 0 };
+  const targetFeet = { x: 0, y: 0, z: -6.0 };
+
+  // Crossbow aimed directly at head (y=1.85 from y=1.65 at 6m)
+  const headShot = evaluateWeaponShot(
+    'crossbow',
+    shooterEye,
+    { x: 0, y: 1.85 - 1.65, z: -6.0 },
+    targetFeet,
+    [],
+  );
+  assert.equal(headShot.hitStalker, true);
+  assert.equal(headShot.headshot, true);
+
+  // Crossbow aimed at torso center (y=1.15) -> body hit, not headshot
+  const bodyShot = evaluateWeaponShot(
+    'crossbow',
+    shooterEye,
+    { x: 0.1, y: 1.15 - 1.65, z: -6.0 },
+    targetFeet,
+    [],
+  );
+  assert.equal(bodyShot.hitStalker, true);
+  assert.equal(bodyShot.headshot, false);
+
+  // Shotgun wide cone hits at 6m even with horizontal offset, but misses beyond maxRange (10.5m)
+  const closeShotgun = evaluateWeaponShot(
+    'shotgun',
+    shooterEye,
+    { x: 0.85, y: -0.35, z: -6.0 },
+    targetFeet,
+    [],
+  );
+  assert.equal(closeShotgun.hitStalker, true);
+  const farShotgun = evaluateWeaponShot(
+    'shotgun',
+    shooterEye,
+    { x: 0, y: 0, z: -1 },
+    { x: 0, y: 0, z: -13.0 },
+    [],
+  );
+  assert.equal(farShotgun.hitStalker, false);
+
+  // Wall between shooter and target blocks both crossbow and shotgun
+  const wall: ColliderBox = {
+    id: 'shot_wall',
+    minX: -2,
+    maxX: 2,
+    minY: 0,
+    maxY: 3.5,
+    minZ: -3.2,
+    maxZ: -2.9,
+    blocksVision: true,
+    enabled: true,
+    tag: 'wall',
+  };
+  assert.equal(
+    evaluateWeaponShot('crossbow', shooterEye, { x: 0, y: 0.2, z: -6.0 }, targetFeet, [wall]).hitStalker,
+    false,
+  );
+  assert.equal(
+    evaluateWeaponShot('shotgun', shooterEye, { x: 0, y: -0.3, z: -6.0 }, targetFeet, [wall]).hitStalker,
+    false,
+  );
 });
 
 test('adaptCopyForTouch eliminates all desktop keyboard prompts cleanly for mobile players', () => {

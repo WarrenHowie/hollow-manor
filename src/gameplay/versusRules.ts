@@ -1,4 +1,4 @@
-import { FLOOR_ELEVATIONS, PLAYER_CONFIG, VERSUS_CONFIG } from '../core/constants.ts';
+import { FLOOR_ELEVATIONS, PLAYER_CONFIG, VERSUS_CONFIG, WEAPON_CONFIG } from '../core/constants.ts';
 import { clamp, dist2D, dist3D, lerp, normalizeAngle } from '../core/math.ts';
 import type {
   ColliderBox,
@@ -7,6 +7,7 @@ import type {
   PlayerSnapshot,
   SoundEvent,
   Vec3Like,
+  WeaponItemId,
   WorldInstance,
 } from '../core/types.ts';
 import { hasLineOfSight } from '../entities/collision.ts';
@@ -178,6 +179,72 @@ export function findStalkerInteractTarget(
   return best ? (best as { target: InteractTarget; score: number }).target : null;
 }
 
+export interface WeaponShotResult {
+  hitStalker: boolean;
+  headshot: boolean;
+  distance: number;
+}
+
+/**
+ * Pure ray/cone hit-validation for Survivor weapons (Tranquilizer Crossbow & Double-Barrel Shotgun)
+ * against either an AI Stalker or a human 1v1 Stalker.
+ */
+export function evaluateWeaponShot(
+  weapon: WeaponItemId,
+  shooterEye: Vec3Like,
+  aimDir: Vec3Like,
+  stalkerFootPos: Vec3Like,
+  colliders: ColliderBox[],
+): WeaponShotResult {
+  const len = Math.hypot(aimDir.x, aimDir.y, aimDir.z);
+  if (len < 1e-6) return { hitStalker: false, headshot: false, distance: Infinity };
+  const dir = { x: aimDir.x / len, y: aimDir.y / len, z: aimDir.z / len };
+
+  const cfg = WEAPON_CONFIG[weapon];
+  const bodyCenter: Vec3Like = { x: stalkerFootPos.x, y: stalkerFootPos.y + 1.15, z: stalkerFootPos.z };
+  const headCenter: Vec3Like = { x: stalkerFootPos.x, y: stalkerFootPos.y + 1.85, z: stalkerFootPos.z };
+
+  const checkSphere = (center: Vec3Like, radius: number, minDot?: number): number | null => {
+    const dx = center.x - shooterEye.x;
+    const dy = center.y - shooterEye.y;
+    const dz = center.z - shooterEye.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist > cfg.range || dist < 0.15) return null;
+    const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
+    if (minDot !== undefined && dot < minDot) return null;
+    // Perpendicular distance from ray to target center
+    const proj = dx * dir.x + dy * dir.y + dz * dir.z;
+    if (proj <= 0) return null;
+    const perpSq = Math.max(0, dist * dist - proj * proj);
+    if (minDot === undefined && perpSq > radius * radius) return null;
+    if (!hasLineOfSight(shooterEye, center, colliders)) return null;
+    return dist;
+  };
+
+  if (weapon === 'crossbow') {
+    const headDist = checkSphere(headCenter, 0.34);
+    if (headDist !== null) {
+      return { hitStalker: true, headshot: true, distance: headDist };
+    }
+    const bodyDist = checkSphere(bodyCenter, 0.56);
+    if (bodyDist !== null) {
+      return { hitStalker: true, headshot: false, distance: bodyDist };
+    }
+    return { hitStalker: false, headshot: false, distance: Infinity };
+  }
+
+  // Shotgun: wide forgiving close-mid cone!
+  const shotDist = checkSphere(bodyCenter, 0.95, WEAPON_CONFIG.shotgun.spreadDot);
+  if (shotDist !== null) {
+    return { hitStalker: true, headshot: false, distance: shotDist };
+  }
+  const headDist = checkSphere(headCenter, 0.75, WEAPON_CONFIG.shotgun.spreadDot);
+  if (headDist !== null) {
+    return { hitStalker: true, headshot: true, distance: headDist };
+  }
+  return { hitStalker: false, headshot: false, distance: Infinity };
+}
+
 export function describeSoundForStalker(type: SoundEvent['type']): string {
   switch (type) {
     case 'footstep_sprint':
@@ -200,5 +267,21 @@ export function describeSoundForStalker(type: SoundEvent['type']): string {
       return '主门开锁声';
     case 'voice_shout':
       return '惊呼声响';
+    case 'chute_drop':
+      return '布草滑道落地闷响';
+    case 'secret_door':
+      return '暗门书柜转动声';
+    case 'steam_valve':
+      return '锅炉蒸汽泄压轰鸣';
+    case 'break_board':
+      return '木板碎裂巨响';
+    case 'sewer_gate':
+      return '暗渠铁门开启声';
+    case 'crossbow_shot':
+      return '弓弦轻颤声';
+    case 'shotgun_blast':
+      return '震耳猎枪枪声';
+    case 'stalker_stunned':
+      return '追猎者受创哀嚎';
   }
 }

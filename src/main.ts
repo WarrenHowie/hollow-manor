@@ -1,10 +1,11 @@
 import './style.css';
 import * as THREE from 'three';
 import { createHorrorAudio } from './audio/HorrorAudio.ts';
-import { ITEM_METADATA, PLAYER_CONFIG, VERSUS_CONFIG } from './core/constants.ts';
-import { clamp, dist2D, dist3D, getRoomLabel } from './core/math.ts';
+import { ITEM_METADATA, NOISE_RADII, PLAYER_CONFIG, VERSUS_CONFIG, WEAPON_CONFIG } from './core/constants.ts';
+import { clamp, dist2D, dist3D, formatFloorLabel, getRoomLabel } from './core/math.ts';
 import type {
   CoopHudSnapshot,
+  EscapeEnding,
   FloorNumber,
   GameMode,
   GamePhase,
@@ -25,6 +26,7 @@ import { RemoteTeammate } from './entities/RemoteTeammate.ts';
 import { SoundBeaconManager } from './entities/SoundBeaconManager.ts';
 import { StalkerAI, type CoopTargetPlayer } from './entities/StalkerAI.ts';
 import { StalkerViewModel } from './entities/StalkerViewModel.ts';
+import { WeaponViewModel } from './entities/WeaponViewModel.ts';
 import { InventorySystem } from './gameplay/InventorySystem.ts';
 import { PuzzleManager } from './gameplay/PuzzleManager.ts';
 import type { PuzzleInteractCallbacks } from './gameplay/PuzzleManager.ts';
@@ -33,6 +35,7 @@ import {
   cameraYawToStalkerMeshYaw,
   describeSoundForStalker,
   evaluateStalkerSlashHit,
+  evaluateWeaponShot,
   findStalkerInteractTarget,
 } from './gameplay/versusRules.ts';
 import { CoopTransportSwitch } from './net/CoopTransportSwitch.ts';
@@ -334,9 +337,10 @@ function main(): void {
   let latestHostTick: HostWorldTickPayload | null = null;
   const remoteHeldItems = new Map<string, ItemId>();
 
-  // 1v1 Asymmetric Versus state
+  // 1v1 Asymmetric Versus & Stage 3 Weapon/Ending state
   let survivorHp: number = VERSUS_CONFIG.survivorMaxHp;
   let versusResult: 'survivor_escaped' | 'stalker_killed' | null = null;
+  let escapeEnding: EscapeEnding = 'main_exit';
   let versusHeadstartRemaining = 0;
   let stalkerAttackCooldown = 0;
   let stalkerHitRecoveryTimer = 0;
@@ -347,6 +351,10 @@ function main(): void {
   let stalkerLastNoiseText: string | null = null;
   let stalkerLastNoiseTimer = 0;
   let survivorHitBoostTimer = 0;
+  let weaponCooldown = 0;
+  let localStunnedRemaining = 0;
+  let localStunSlowRemaining = 0;
+  let localStunImmunityRemaining = 0;
   let remoteStalkerPose: {
     position: Vec3Like;
     meshYaw: number;
@@ -433,6 +441,7 @@ function main(): void {
     },
   });
   const stalkerViewModel = new StalkerViewModel(player.camera);
+  const weaponViewModel = new WeaponViewModel(player.camera);
 
   // 3D Spatial Voice Chat Engine (shares unlocked AudioContext from HorrorAudio)
   const voice = new SpatialVoiceChat({
@@ -611,10 +620,21 @@ function main(): void {
       }
       return true;
     },
+    onUseChute: (_entryPos: Vec3Like, landingPos: Vec3Like) => {
+      if (localDowned) {
+        hud.showToast('倒地状态无法钻入滑道', 'warn');
+        return false;
+      }
+      return player.startChuteSlide(landingPos);
+    },
+    onEnterCrawl: () => {
+      player.setCrouch(true);
+    },
     onToast: (message, tone) => {
       hud.showToast(message, mapTone(tone));
     },
-    onEscaped: () => {
+    onEscaped: (ending: EscapeEnding) => {
+      escapeEnding = ending;
       if (isLocalVersusSurvivor()) {
         versusResult = 'survivor_escaped';
       }
@@ -663,9 +683,10 @@ function main(): void {
     latestHostTick = null;
     remoteHeldItems.clear();
 
-    // Reset 1v1 Versus state
+    // Reset 1v1 Versus & Stage 3 Weapon/Ending state
     survivorHp = VERSUS_CONFIG.survivorMaxHp;
     versusResult = null;
+    escapeEnding = 'main_exit';
     versusHeadstartRemaining = 0;
     stalkerAttackCooldown = 0;
     stalkerHitRecoveryTimer = 0;
@@ -676,10 +697,15 @@ function main(): void {
     stalkerLastNoiseText = null;
     stalkerLastNoiseTimer = 0;
     survivorHitBoostTimer = 0;
+    weaponCooldown = 0;
+    localStunnedRemaining = 0;
+    localStunSlowRemaining = 0;
+    localStunImmunityRemaining = 0;
     remoteStalkerPose = null;
     soundBeacons.clear();
+    weaponViewModel.setWeapon(null, 0);
 
-    puzzle.reset(world, inventory, rng);
+    puzzle.reset(world, inventory, rng, gameMode === 'coop');
     player.reset();
     stalker.reset(world, rng);
     const stalkerStartPos = stalker.getSnapshot().position;
@@ -856,7 +882,11 @@ function main(): void {
       soundType === 'cut_chain' ||
       soundType === 'unlock_door' ||
       soundType === 'item_drop' ||
-      soundType === 'voice_shout';
+      soundType === 'voice_shout' ||
+      soundType === 'shotgun_blast' ||
+      soundType === 'steam_valve' ||
+      soundType === 'break_board' ||
+      soundType === 'chute_drop';
 
     if (!alwaysLoud && effectiveDist > radius * 1.2) {
       return;
@@ -1003,11 +1033,17 @@ function main(): void {
       }
 
       case 'exit_escape': {
-        puzzle.applyRemoteExitLocks(
-          world,
-          { shutterOpen: true, chainCut: true, mainUnlocked: true },
-          true,
-        );
+        const ending: EscapeEnding = ev.ending ?? 'main_exit';
+        escapeEnding = ending;
+        if (ending === 'sewer_exit') {
+          puzzle.applyRemoteSewerExit(world, true, true);
+        } else {
+          puzzle.applyRemoteExitLocks(
+            world,
+            { shutterOpen: true, chainCut: true, mainUnlocked: true, coopBoltReleased: true },
+            true,
+          );
+        }
         audio.playDoorCreak(1.0);
         if (isLocalVersusStalker()) {
           versusResult = 'survivor_escaped';
@@ -1015,15 +1051,156 @@ function main(): void {
           currentTarget = null;
           player.exitPointerLock();
           audio.playSpottedSting();
-          hud.showToast('猎物推开大门逃脱了！猎杀失败！', 'danger');
+          hud.showToast(
+            ending === 'sewer_exit'
+              ? '猎物从 B1 地下暗渠逃脱了！猎杀失败！'
+              : '猎物推开大门逃脱了！猎杀失败！',
+            'danger',
+          );
           return;
         }
         audio.playEscapeChime();
-        hud.showToast(`${ev.actorName} 推开了大门！你们一起逃出了空宅！`, 'success');
+        hud.showToast(
+          ending === 'sewer_exit'
+            ? `${ev.actorName} 破开了 B1 地下暗渠出口！你们从下水道成功逃生！`
+            : `${ev.actorName} 推开了大门！你们一起逃出了空宅！`,
+          'success',
+        );
         phase = 'escaped';
         currentTarget = null;
         puzzle.clearHighlight(inventory);
         player.exitPointerLock();
+        return;
+      }
+
+      case 'bookcase_set': {
+        world.setBookcaseOpen(ev.open);
+        audio.playBookcaseSlide?.();
+        if (isCoopMatch()) {
+          hud.showToast(
+            ev.open ? `${ev.actorName} 开启了 2F 书房旋转暗室！` : `${ev.actorName} 合上了旋转书柜`,
+            'info',
+          );
+        }
+        return;
+      }
+
+      case 'boarded_break': {
+        world.setBoardedBroken(ev.shortcutId, true);
+        audio.playBoardBreak?.();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者破开了一处封死木板捷径！'
+            : `${ev.actorName} ${ev.viaWeapon ? '用猎枪轰碎了' : '撬开了'}封死木板捷径！`,
+          isLocalVersusStalker() ? 'warn' : 'success',
+        );
+        return;
+      }
+
+      case 'chute_use': {
+        world.triggerChuteHatch();
+        audio.playChuteSlide?.();
+        if (isLocalVersusStalker()) {
+          handleStalkerNoiseAlert(
+            world.chuteRig.landingPos,
+            world.chuteRig.toFloor,
+            NOISE_RADII.chuteDrop,
+            'chute_drop',
+          );
+        } else if (isCoopMatch()) {
+          hud.showToast(`${ev.actorName} 顺着 3F 东北滑道速降到了 1F！`, 'info');
+        }
+        return;
+      }
+
+      case 'steam_valve_shut': {
+        puzzle.applyRemoteSteamValve(world, true);
+        for (const [uid, id] of remoteHeldItems.entries()) {
+          if (id === 'valve_wheel') remoteHeldItems.delete(uid);
+        }
+        audio.playSteamValveShut?.();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者关闭了 B1 锅炉房高压蒸汽！暗渠通道已畅通！'
+            : `${ev.actorName} 关闭了 B1 高压蒸汽总阀！（暗渠畅通 · 地下总栓已释放）`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
+        return;
+      }
+
+      case 'sewer_gate_unlock': {
+        puzzle.applyRemoteSewerGate(world, true);
+        for (const [uid, id] of remoteHeldItems.entries()) {
+          if (id === 'cellar_key') remoteHeldItems.delete(uid);
+        }
+        audio.playUnlockDoor();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者打开了 B1 排水暗渠铁栅栏！快去地下室拦截！'
+            : `${ev.actorName} 打开了 B1 暗渠铁栅栏门！`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
+        return;
+      }
+
+      case 'sewer_grate_break': {
+        puzzle.applyRemoteSewerExit(world, true, false);
+        audio.playCutChain();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '紧急警报：逃生者破开了 B1 地下暗渠出口铁网！'
+            : `${ev.actorName} 破开了 B1 排水出口铁网！随时可钻出逃生！`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
+        return;
+      }
+
+      case 'weapon_fire': {
+        if (ev.weapon === 'shotgun') {
+          audio.playShotgunBlast?.();
+          if (isLocalVersusStalker()) {
+            handleStalkerNoiseAlert(ev.position, ev.floor, NOISE_RADII.shotgunBlast, 'shotgun_blast');
+          }
+        } else {
+          audio.playCrossbowFire?.();
+        }
+        return;
+      }
+
+      case 'weapon_stun_stalker': {
+        if (isCoopHost()) {
+          stalker.applyStun(
+            ev.durationSec,
+            world,
+            ev.knockbackDir,
+            ev.weapon === 'shotgun' ? WEAPON_CONFIG.shotgun.knockbackDist : 0,
+          );
+          audio.playStalkerStunned?.();
+          hud.showToast(
+            ev.weapon === 'shotgun'
+              ? `队友的猎枪将追猎者轰倒昏厥 ${ev.durationSec} 秒！`
+              : `队友的麻醉箭命中追猎者，昏厥 ${ev.durationSec} 秒！`,
+            'success',
+          );
+        } else if (isLocalVersusStalker()) {
+          if (localStunImmunityRemaining > 0) {
+            hud.showToast('韧性保护生效，抵挡了控制效果！', 'info');
+            return;
+          }
+          const cfg = WEAPON_CONFIG[ev.weapon];
+          localStunnedRemaining = cfg.versusStunSec;
+          localStunSlowRemaining = cfg.versusSlowSec;
+          localStunImmunityRemaining = cfg.versusImmunitySec;
+          player.setMovementLocked(true);
+          player.addCameraRecoil(0.14, 0.85);
+          audio.playStalkerStunned?.();
+          hud.showToast(
+            ev.weapon === 'shotgun'
+              ? `遭逃生者双管猎枪轰中！眩晕 ${cfg.versusStunSec} 秒！`
+              : `被逃生者麻醉手弩命中！麻痹眩晕 ${cfg.versusStunSec} 秒！`,
+            'danger',
+          );
+        }
         return;
       }
 
@@ -1120,7 +1297,10 @@ function main(): void {
       case 'versus_sense_pulse': {
         if (isLocalVersusSurvivor()) {
           audio.playSensePulse();
-          hud.showToast(`一股寒意袭来…追猎者（${ev.stalkerFloor}F）释放了猎手直觉！`, 'warn');
+          hud.showToast(
+            `一股寒意袭来…追猎者（${formatFloorLabel(ev.stalkerFloor)}）释放了猎手直觉！`,
+            'warn',
+          );
         }
         return;
       }
@@ -1197,7 +1377,7 @@ function main(): void {
       case 'quick_ping': {
         audio.playQuickPing(ev.pingKind === 'danger');
         const tag = ev.pingKind === 'danger' ? '警告怪物接近' : '发出集合/求救信号';
-        hud.showToast(`${ev.actorName} ${tag}：${ev.floor}F ${ev.roomName}`, 'warn');
+        hud.showToast(`${ev.actorName} ${tag}：${formatFloorLabel(ev.floor)} ${ev.roomName}`, 'warn');
         return;
       }
 
@@ -1343,6 +1523,11 @@ function main(): void {
         if (tick.crateOpened) {
           puzzle.applyRemoteCrateOpened(world, inventory);
         }
+        if (tick.sewerState) {
+          puzzle.applyRemoteSteamValve(world, tick.sewerState.steamCleared);
+          puzzle.applyRemoteSewerGate(world, tick.sewerState.gateUnlocked);
+          puzzle.applyRemoteSewerExit(world, tick.sewerState.grateBroken, tick.sewerOpened);
+        }
 
         // Sync downed/bleedout timers authoritatively from Host
         localDowned = tick.guestDowned;
@@ -1370,6 +1555,9 @@ function main(): void {
     }
     if (versusHeadstartRemaining > 0) {
       hud.showToast(`猎杀倒计时中（还剩 ${Math.ceil(versusHeadstartRemaining)} 秒）`, 'info');
+      return { hit: false, killed: false };
+    }
+    if (localStunnedRemaining > 0) {
       return { hit: false, killed: false };
     }
     if (stalkerAttackCooldown > 0) {
@@ -1459,7 +1647,7 @@ function main(): void {
     const preyFloor = teammate.isActive() ? teammate.getFloor() : 1;
     const preyPos = teammate.getPosition();
     const preyDist = dist3D(mySnap.position, preyPos);
-    stalkerSenseActiveText = `猎手直觉：猎物正在 ${preyFloor}F${preyDist < 10 ? '（附近有微弱心跳！）' : ''}`;
+    stalkerSenseActiveText = `猎手直觉：猎物正在 ${formatFloorLabel(preyFloor)}${preyDist < 10 ? '（附近有微弱心跳！）' : ''}`;
 
     if (teammate.isActive() && preyDist < 10 && !teammate.getPlayerSnapshot().hidingSpotId) {
       soundBeacons.spawn(preyPos, 0.9, 3.0);
@@ -1471,6 +1659,152 @@ function main(): void {
     });
     hud.showToast(stalkerSenseActiveText, 'warn');
     return true;
+  };
+
+  const triggerSurvivorWeaponFire = (): { fired: boolean; hitStalker: boolean; brokeBoard?: string } => {
+    if (phase !== 'playing' || isLocalVersusStalker() || localDowned) {
+      return { fired: false, hitStalker: false };
+    }
+    const weapon = inventory.getSelectedWeapon();
+    if (!weapon) {
+      return { fired: false, hitStalker: false };
+    }
+    const snap = player.getSnapshot();
+    if (snap.hidingType === 'wardrobe' || snap.hidingType === 'bed') {
+      hud.showToast('藏身处内空间狭小，无法开火！', 'warn');
+      return { fired: false, hitStalker: false };
+    }
+    if (weaponCooldown > 0) {
+      return { fired: false, hitStalker: false };
+    }
+    if (!inventory.consumeWeaponAmmo(weapon)) {
+      audio.playDryFire?.();
+      hud.showToast(`【${ITEM_METADATA[weapon].name}】弹药已耗尽！`, 'warn');
+      return { fired: false, hitStalker: false };
+    }
+
+    const cfg = WEAPON_CONFIG[weapon];
+    weaponCooldown = cfg.cooldownSec;
+    weaponViewModel.triggerFire(weapon);
+    player.addCameraRecoil(weapon === 'shotgun' ? 0.085 : 0.032, weapon === 'shotgun' ? 0.65 : 0.22);
+
+    if (weapon === 'shotgun') {
+      audio.playShotgunBlast?.();
+    } else {
+      audio.playCrossbowFire?.();
+    }
+
+    player.camera.getWorldDirection(tempCamDir);
+    const camDir: Vec3Like = { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z };
+
+    emitSound({
+      type: weapon === 'shotgun' ? 'shotgun_blast' : 'crossbow_shot',
+      position: { ...snap.position },
+      floor: snap.floor,
+      radius: cfg.noiseRadius,
+      timestamp: performance.now() / 1000,
+    });
+
+    if (isMultiplayerMatch()) {
+      transport.sendGameEvent({
+        kind: 'weapon_fire',
+        weapon,
+        position: { ...snap.position },
+        floor: snap.floor,
+      });
+    }
+
+    // 1. Shotgun can blast apart boarded wooden shortcuts within 6.5m!
+    let brokeBoard: string | undefined;
+    if (weapon === 'shotgun') {
+      for (const b of world.boardedShortcuts) {
+        if (b.broken) continue;
+        const dx = b.position.x - snap.eyePosition.x;
+        const dy = b.position.y - snap.eyePosition.y;
+        const dz = b.position.z - snap.eyePosition.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d <= 6.5 && d > 0.2) {
+          const dot = (dx * camDir.x + dy * camDir.y + dz * camDir.z) / d;
+          if (dot >= 0.84) {
+            world.setBoardedBroken(b.id, true);
+            audio.playBoardBreak?.();
+            brokeBoard = b.id;
+            if (isMultiplayerMatch()) {
+              transport.sendGameEvent({
+                kind: 'boarded_break',
+                shortcutId: b.id,
+                actorName: localPlayerName,
+                viaWeapon: true,
+              });
+            }
+            hud.showToast(`双管猎枪轰碎了${b.name}！永久捷径已打通！`, 'success');
+            break;
+          }
+        }
+      }
+    }
+
+    // 2. Evaluate hit against AI Stalker or 1v1 Human Stalker
+    let targetFootPos: Vec3Like | null = null;
+    if (gameMode === 'standard' || isCoopMatch()) {
+      targetFootPos = stalker.getSnapshot().position;
+    } else if (isLocalVersusSurvivor() && remoteStalkerPose) {
+      targetFootPos = remoteStalkerPose.position;
+    }
+
+    if (targetFootPos) {
+      const hit = evaluateWeaponShot(weapon, snap.eyePosition, camDir, targetFootPos, world.colliders);
+      if (hit.hitStalker) {
+        const aiDuration =
+          weapon === 'crossbow'
+            ? hit.headshot
+              ? WEAPON_CONFIG.crossbow.aiHeadshotStunSec
+              : WEAPON_CONFIG.crossbow.aiStunSec
+            : WEAPON_CONFIG.shotgun.aiStunSec;
+        const versusDuration = cfg.versusStunSec;
+        const duration = isLocalVersusSurvivor() ? versusDuration : aiDuration;
+
+        if (gameMode === 'standard' || isCoopHost()) {
+          stalker.applyStun(
+            aiDuration,
+            world,
+            camDir,
+            weapon === 'shotgun' ? WEAPON_CONFIG.shotgun.knockbackDist : 0,
+          );
+          audio.playStalkerStunned?.();
+        } else if (isCoopGuest() || isLocalVersusSurvivor()) {
+          audio.playStalkerStunned?.();
+          transport.sendGameEvent({
+            kind: 'weapon_stun_stalker',
+            weapon,
+            durationSec: duration,
+            headshot: hit.headshot,
+            knockbackDir: camDir,
+          });
+        }
+
+        const remAmmo = inventory.getWeaponAmmo(weapon);
+        const msg =
+          weapon === 'shotgun'
+            ? `猎枪正中目标！追猎者被轰退昏厥 ${duration} 秒！（剩余弹药 ${remAmmo}）`
+            : hit.headshot
+              ? `精准爆头！麻醉箭令追猎者昏厥 ${duration} 秒！（剩余箭矢 ${remAmmo}）`
+              : `麻醉箭命中！追猎者昏厥 ${duration} 秒！（剩余箭矢 ${remAmmo}）`;
+        hud.showToast(msg, 'success');
+        return { fired: true, hitStalker: true, brokeBoard };
+      }
+    }
+
+    const remAmmo = inventory.getWeaponAmmo(weapon);
+    if (!brokeBoard) {
+      hud.showToast(
+        weapon === 'shotgun'
+          ? `双管猎枪开火！（巨响 34m · 剩余鹿弹 ${remAmmo}）`
+          : `射出麻醉箭！（剩余箭矢 ${remAmmo}）`,
+        weapon === 'shotgun' ? 'warn' : 'info',
+      );
+    }
+    return { fired: true, hitStalker: false, brokeBoard };
   };
 
   const sendQuickPing = (kind: QuickPingKind): void => {
@@ -1590,6 +1924,10 @@ function main(): void {
     onTouchDrop: () => {
       audio.unlock();
       tryDropItem();
+    },
+    onFireWeapon: () => {
+      audio.unlock();
+      triggerSurvivorWeaponFire();
     },
     onSelectTransportChannel: (channel: TransportChannel) => {
       transport.setChannel(channel);
@@ -1829,6 +2167,8 @@ function main(): void {
     const prevCrate = puzzle.isCrateOpened();
     const prevLocks = puzzle.getLocks();
     const prevExit = puzzle.isExitOpened();
+    const prevSewer = puzzle.getSewerState();
+    const prevSewerOpen = puzzle.isSewerOpened();
     const targetItem =
       prevTarget?.kind === 'item' ? inventory.getItemByUid(prevTarget.id) : null;
 
@@ -1884,11 +2224,62 @@ function main(): void {
         case 'exit': {
           const nowLocks = puzzle.getLocks();
           if (!prevExit && puzzle.isExitOpened()) {
-            transport.sendGameEvent({ kind: 'exit_escape', actorName: localPlayerName });
+            transport.sendGameEvent({
+              kind: 'exit_escape',
+              actorName: localPlayerName,
+              ending: 'main_exit',
+            });
           } else if (!prevLocks.chainCut && nowLocks.chainCut) {
             transport.sendGameEvent({ kind: 'exit_chain', actorName: localPlayerName });
           } else if (!prevLocks.mainUnlocked && nowLocks.mainUnlocked) {
             transport.sendGameEvent({ kind: 'exit_unlock', actorName: localPlayerName });
+          }
+          break;
+        }
+        case 'bookcase': {
+          transport.sendGameEvent({
+            kind: 'bookcase_set',
+            open: world.secretBookcase.isOpen,
+            actorName: localPlayerName,
+          });
+          break;
+        }
+        case 'boarded': {
+          transport.sendGameEvent({
+            kind: 'boarded_break',
+            shortcutId: prevTarget.id,
+            actorName: localPlayerName,
+          });
+          break;
+        }
+        case 'chute': {
+          transport.sendGameEvent({ kind: 'chute_use', actorName: localPlayerName });
+          break;
+        }
+        case 'steam_valve': {
+          const nowSewer = puzzle.getSewerState();
+          if (!prevSewer.steamCleared && nowSewer.steamCleared) {
+            transport.sendGameEvent({ kind: 'steam_valve_shut', actorName: localPlayerName });
+          }
+          break;
+        }
+        case 'sewer_gate': {
+          const nowSewer = puzzle.getSewerState();
+          if (!prevSewer.gateUnlocked && nowSewer.gateUnlocked) {
+            transport.sendGameEvent({ kind: 'sewer_gate_unlock', actorName: localPlayerName });
+          }
+          break;
+        }
+        case 'sewer_exit': {
+          const nowSewer = puzzle.getSewerState();
+          if (!prevSewerOpen && puzzle.isSewerOpened()) {
+            transport.sendGameEvent({
+              kind: 'exit_escape',
+              actorName: localPlayerName,
+              ending: 'sewer_exit',
+            });
+          } else if (!prevSewer.grateBroken && nowSewer.grateBroken) {
+            transport.sendGameEvent({ kind: 'sewer_grate_break', actorName: localPlayerName });
           }
           break;
         }
@@ -1958,9 +2349,13 @@ function main(): void {
     if (e.code === 'KeyE') {
       audio.unlock();
       tryInteract();
-    } else if (e.code === 'Space' && isLocalVersusStalker()) {
+    } else if (e.code === 'Space') {
       audio.unlock();
-      tryStalkerAttack();
+      if (isLocalVersusStalker()) {
+        tryStalkerAttack();
+      } else if (inventory.getSelectedWeapon()) {
+        triggerSurvivorWeaponFire();
+      }
     } else if (e.code === 'KeyR' && isLocalVersusStalker()) {
       audio.unlock();
       tryStalkerSense();
@@ -1998,9 +2393,14 @@ function main(): void {
 
   const onCanvasMouseDown = (e: MouseEvent): void => {
     if (phase !== 'playing') return;
-    if (e.button === 0 && isLocalVersusStalker() && player.isPointerLocked()) {
-      audio.unlock();
-      tryStalkerAttack();
+    if (e.button === 0 && player.isPointerLocked()) {
+      if (isLocalVersusStalker()) {
+        audio.unlock();
+        tryStalkerAttack();
+      } else if (inventory.getSelectedWeapon()) {
+        audio.unlock();
+        triggerSurvivorWeaponFire();
+      }
     }
   };
 
@@ -2125,17 +2525,31 @@ function main(): void {
 
       localReviveImmune = Math.max(0, localReviveImmune - dt);
       remoteReviveImmune = Math.max(0, remoteReviveImmune - dt);
+      weaponCooldown = Math.max(0, weaponCooldown - dt);
 
-      // 1v1 Versus cooldowns, headstart freeze & speed buffs/debuffs
+      // Tick 1.8s 3F Breaker relay delay and broadcast breaker_power upon completion
+      if (puzzle.update(dt, world) && isMultiplayerMatch()) {
+        transport.sendGameEvent({ kind: 'breaker_power', actorName: localPlayerName });
+      }
+
+      // 1v1 Versus cooldowns, headstart freeze, weapon stun & speed buffs/debuffs
       if (isVersusMatch()) {
         if (versusHeadstartRemaining > 0) {
           versusHeadstartRemaining = Math.max(0, versusHeadstartRemaining - dt);
-          if (versusHeadstartRemaining <= 0 && isLocalVersusStalker()) {
+          if (versusHeadstartRemaining <= 0 && isLocalVersusStalker() && localStunnedRemaining <= 0) {
             player.setMovementLocked(false);
             audio.playSensePulse();
             hud.showToast('猎杀开始！循声追踪逃生者！', 'danger');
           }
         }
+        if (localStunnedRemaining > 0) {
+          localStunnedRemaining = Math.max(0, localStunnedRemaining - dt);
+          if (localStunnedRemaining <= 0 && isLocalVersusStalker() && versusHeadstartRemaining <= 0) {
+            player.setMovementLocked(false);
+          }
+        }
+        localStunSlowRemaining = Math.max(0, localStunSlowRemaining - dt);
+        localStunImmunityRemaining = Math.max(0, localStunImmunityRemaining - dt);
         stalkerAttackCooldown = Math.max(0, stalkerAttackCooldown - dt);
         stalkerHitRecoveryTimer = Math.max(0, stalkerHitRecoveryTimer - dt);
         stalkerSenseCooldown = Math.max(0, stalkerSenseCooldown - dt);
@@ -2156,9 +2570,13 @@ function main(): void {
         }
 
         if (isLocalVersusStalker()) {
-          player.setSpeedMultiplier(
-            stalkerHitRecoveryTimer > 0 ? VERSUS_CONFIG.stalkerHitRecoverySpeedMult : 1.0,
-          );
+          const speedMult =
+            localStunSlowRemaining > 0
+              ? 0.6
+              : stalkerHitRecoveryTimer > 0
+                ? VERSUS_CONFIG.stalkerHitRecoverySpeedMult
+                : 1.0;
+          player.setSpeedMultiplier(speedMult);
         } else {
           player.setSpeedMultiplier(
             survivorHitBoostTimer > 0 ? VERSUS_CONFIG.survivorHitBoostMult : 1.0,
@@ -2176,6 +2594,12 @@ function main(): void {
       soundBeacons.update(dt);
 
       stalkerViewModel.update(dt, playerSnap.isMoving, playerSnap.isSprinting);
+      const equippedWep =
+        !isLocalVersusStalker() && !localDowned && playerSnap.hidingSpotId === null
+          ? inventory.getSelectedWeapon()
+          : null;
+      weaponViewModel.setWeapon(equippedWep, equippedWep ? inventory.getWeaponAmmo(equippedWep) : 0);
+      weaponViewModel.update(dt, playerSnap.isMoving, playerSnap.isSprinting);
 
       player.camera.getWorldDirection(tempCamDir);
       const camDir = { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z };
@@ -2381,6 +2805,13 @@ function main(): void {
       flashlightOn: playerSnap.flashlightOn,
       inventory: inventory.getSnapshot(),
       locks: puzzle.getLocks(),
+      sewerState: puzzle.getSewerState(),
+      coopBoltRequired: puzzle.isCoopBoltRequired(),
+      escapeEnding,
+      breakerDelayRemaining: puzzle.getBreakerDelayRemaining(),
+      stalkerStunRemaining: stalker.getStunRemaining(),
+      localStunnedRemaining,
+      weaponCooldown,
       fuseInstalled: puzzle.isFuseInstalled(),
       crateOpened: puzzle.isCrateOpened(),
       target: phase === 'playing' ? currentTarget : null,
@@ -2434,9 +2865,12 @@ function main(): void {
         elapsedSeconds,
         stalker: stalker.getNetworkState(),
         locks: puzzle.getLocks(),
+        sewerState: puzzle.getSewerState(),
         fuseInstalled: puzzle.isFuseInstalled(),
         crateOpened: puzzle.isCrateOpened(),
         exitOpened: puzzle.isExitOpened(),
+        sewerOpened: puzzle.isSewerOpened(),
+        stalkerStunRemaining: stalker.getStunRemaining(),
         hostDowned: localDowned,
         hostBleedout: localBleedout,
         guestDowned: remoteDowned,
@@ -2462,9 +2896,27 @@ function main(): void {
         stalker: s,
         inventory: inventory.getSnapshot(),
         locks: puzzle.getLocks(),
+        sewerState: puzzle.getSewerState(),
+        coopBoltRequired: puzzle.isCoopBoltRequired(),
+        escapeEnding,
+        breakerDelayRemaining: puzzle.getBreakerDelayRemaining(),
+        stalkerStunRemaining: stalker.getStunRemaining(),
+        localStunnedRemaining,
         fuseInstalled: puzzle.isFuseInstalled(),
         crateOpened: puzzle.isCrateOpened(),
         exitOpened: puzzle.isExitOpened(),
+        sewerOpened: puzzle.isSewerOpened(),
+        secretBookcaseOpen: world.secretBookcase.isOpen,
+        boardedShortcuts: world.boardedShortcuts.map((b) => ({
+          id: b.id,
+          floor: b.floor,
+          broken: b.broken,
+          position: b.position,
+        })),
+        chutePos: world.chuteRig.entryPos,
+        steamValvePos: world.steamValveRig.position,
+        sewerGatePos: world.sewerGateRig.position,
+        sewerExitPos: world.sewerExitRig.position,
         coop: {
           ...roomState,
           autoFallbackNotice: transport.getAutoFallbackNotice(),
@@ -2570,6 +3022,7 @@ function main(): void {
     startGame: (seed?: number, mode?: GameMode) => startGame(seed, mode),
     restartGame: (seed?: number, mode?: GameMode) => startGame(seed, mode),
     interact: () => tryInteract(),
+    fireWeapon: () => triggerSurvivorWeaponFire(),
     dropItem: () => tryDropItem(),
     selectSlot: (index: 0 | 1 | 2) => inventory.selectSlot(index),
     setPlayerPose: (pos: Vec3Like, yaw: number, pitch = 0) => {
@@ -2662,6 +3115,7 @@ function main(): void {
       voice.dispose();
       transport.disconnect();
       soundBeacons.dispose();
+      weaponViewModel.dispose();
       stalkerViewModel.dispose();
       teammate.dispose();
       player.dispose();

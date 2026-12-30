@@ -1,6 +1,7 @@
-import { ITEM_METADATA } from '../core/constants.ts';
-import { clamp } from '../core/math.ts';
+import { isWeaponItem, ITEM_METADATA } from '../core/constants.ts';
+import { clamp, formatFloorLabel } from '../core/math.ts';
 import type {
+  FloorNumber,
   GameMode,
   GamePhase,
   GraphicsQuality,
@@ -45,6 +46,26 @@ const ITEM_SVG_ICONS: Record<ItemId, string> = {
     <circle cx="11" cy="16" r="5" stroke="currentColor" stroke-width="2.1"/>
     <circle cx="11" cy="16" r="1.6" fill="currentColor"/>
     <path d="M16 16 L27 16 M22 16 L22 20.5 M25.5 16 L25.5 19.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+  </svg>`,
+  valve_wheel: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <circle cx="16" cy="16" r="9.5" stroke="currentColor" stroke-width="2.6"/>
+    <circle cx="16" cy="16" r="2.6" fill="currentColor"/>
+    <path d="M16 6.5V25.5M6.5 16H25.5M9.5 9.5L22.5 22.5M22.5 9.5L9.5 22.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`,
+  cellar_key: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <circle cx="10.5" cy="16" r="4.6" stroke="currentColor" stroke-width="2.2"/>
+    <path d="M15.1 16H27.5M21 16V21M25 16V20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+  </svg>`,
+  crossbow: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <path d="M6 22L24 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M14 6C19.5 8 23.5 12 26 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M14 6L12 18L26 18" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 2"/>
+    <path d="M22 8.5L27 8L24.5 12.5" fill="currentColor"/>
+  </svg>`,
+  shotgun: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <path d="M4.5 20.5L11 17.5L27.5 11.5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    <path d="M12.5 19.5L28 13.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <path d="M4.5 20.5L6.5 24.5L12 21.5" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
   </svg>`,
 };
 
@@ -169,6 +190,20 @@ function getTouchInteractLabel(target: InteractTarget | null): string {
       return '配电';
     case 'revive':
       return '救援';
+    case 'bookcase':
+      return '暗门';
+    case 'boarded':
+      return '撬木板';
+    case 'chute':
+      return '滑道';
+    case 'steam_valve':
+      return '关阀';
+    case 'sewer_gate':
+      return '开栅';
+    case 'sewer_exit':
+      return target.label.includes('钻出') ? '逃生' : '破网';
+    case 'crawl_tunnel':
+      return '蹲钻';
     case 'exit':
       if (target.label.includes('逃生') || target.label.includes('推开')) {
         return '逃生';
@@ -188,8 +223,8 @@ function itemColorHex(itemId: ItemId): string {
   return `#${ITEM_METADATA[itemId].color.toString(16).padStart(6, '0')}`;
 }
 
-function stripFloorPrefix(roomName: string, floor: number): string {
-  const prefix = `${floor}F `;
+function stripFloorPrefix(roomName: string, floor: FloorNumber): string {
+  const prefix = `${formatFloorLabel(floor)} `;
   if (roomName.startsWith(prefix)) {
     return roomName.slice(prefix.length).trim();
   }
@@ -206,6 +241,7 @@ export class HUDManager {
 
   // Atmospheric overlays
   private readonly dangerVignette: HTMLDivElement;
+  private readonly stunOverlay: HTMLDivElement;
   private readonly wardrobeOverlay: HTMLDivElement;
   private readonly underHideOverlay: HTMLDivElement;
   private readonly jumpScareOverlay: HTMLDivElement;
@@ -233,6 +269,8 @@ export class HUDManager {
   private readonly lockChainNote: HTMLSpanElement;
   private readonly lockMainRow: HTMLLIElement;
   private readonly lockMainNote: HTMLSpanElement;
+  private readonly lockSewerRow: HTMLLIElement;
+  private readonly lockSewerNote: HTMLSpanElement;
 
   // Top-center pointer lock pill & toast
   private readonly pointerPill: HTMLDivElement;
@@ -408,6 +446,7 @@ export class HUDManager {
   private currentMode: GameMode = 'standard';
   private isLocalStalker = false;
   private lastHasInteractTarget = false;
+  private lastSelectedWeapon = false;
   private lastP2PSignalToken = '';
   private toastTimer: number | null = null;
   private jumpScareTimer: number | null = null;
@@ -449,6 +488,7 @@ export class HUDManager {
 
     // Query cached DOM refs
     this.dangerVignette = this.mustQuery<HTMLDivElement>('.hm-danger-vignette');
+    this.stunOverlay = this.mustQuery<HTMLDivElement>('.hm-stun-overlay');
     this.wardrobeOverlay = this.mustQuery<HTMLDivElement>('.hm-wardrobe-overlay');
     this.underHideOverlay = this.mustQuery<HTMLDivElement>('.hm-underhide-overlay');
     this.jumpScareOverlay = this.mustQuery<HTMLDivElement>('.hm-jumpscare-overlay');
@@ -474,6 +514,8 @@ export class HUDManager {
     this.lockChainNote = this.mustQuery<HTMLSpanElement>('[data-hm="lock-chain-note"]');
     this.lockMainRow = this.mustQuery<HTMLLIElement>('[data-hm="lock-main"]');
     this.lockMainNote = this.mustQuery<HTMLSpanElement>('[data-hm="lock-main-note"]');
+    this.lockSewerRow = this.mustQuery<HTMLLIElement>('[data-hm="lock-sewer"]');
+    this.lockSewerNote = this.mustQuery<HTMLSpanElement>('[data-hm="lock-sewer-note"]');
 
     this.pointerPill = this.mustQuery<HTMLDivElement>('.hm-pointer-pill');
     this.toastEl = this.mustQuery<HTMLDivElement>('.hm-toast');
@@ -755,13 +797,27 @@ export class HUDManager {
       }
     }
 
+    const coopBoltNeeded = Boolean(state.coopBoltRequired);
+    const totalMainLocks = coopBoltNeeded ? 4 : 3;
     const locksCleared =
       (state.locks.shutterOpen ? 1 : 0) +
       (state.locks.chainCut ? 1 : 0) +
-      (state.locks.mainUnlocked ? 1 : 0);
+      (state.locks.mainUnlocked ? 1 : 0) +
+      (coopBoltNeeded && state.locks.coopBoltReleased ? 1 : 0);
+    const sewer = state.sewerState;
+    const sewerStepsCleared =
+      (sewer?.steamCleared ? 1 : 0) +
+      (sewer?.gateUnlocked ? 1 : 0) +
+      (sewer?.grateBroken ? 1 : 0);
+    const inBasement = state.floor === 0;
+
+    const isPlaying = state.phase === 'playing';
+
+    // 1v1 Human Stalker weapon-stun purple blur overlay
+    const stunnedRem = state.localStunnedRemaining ?? 0;
+    this.stunOverlay.classList.toggle('is-active', isPlaying && stunnedRem > 0.05);
 
     // Update ambient hiding & danger overlays during gameplay
-    const isPlaying = state.phase === 'playing';
     const showWardrobe = isPlaying && state.isHiding && state.hidingType === 'wardrobe';
     const showBedHide = isPlaying && state.isHiding && state.hidingType === 'bed';
     const showUnderHide =
@@ -846,8 +902,8 @@ export class HUDManager {
 
     // Update In-Game HUD elements when playing or paused
     if (isPlaying || state.phase === 'paused') {
-      // Floor & room
-      const floorText = `${state.floor}F`;
+      // Floor & room (supports B1 / 1F / 2F / 3F)
+      const floorText = formatFloorLabel(state.floor);
       if (this.floorBadge.textContent !== floorText) {
         this.floorBadge.textContent = floorText;
       }
@@ -856,33 +912,46 @@ export class HUDManager {
         this.roomLabel.textContent = cleanRoom;
       }
 
-      // 3-Lock Escape Checklist
-      const countText = `${locksCleared} / 3`;
+      // Dual-Ending Escape Checklist (auto-surfaces B1 Sewer progress when on B1!)
+      const countText = inBasement ? `暗渠 ${sewerStepsCleared}/3` : `${locksCleared} / ${totalMainLocks}`;
       if (this.locksCount.textContent !== countText) {
         this.locksCount.textContent = countText;
       }
+
+      const chip1Done = inBasement ? Boolean(sewer?.steamCleared) : state.locks.shutterOpen;
+      const chip2Done = inBasement ? Boolean(sewer?.gateUnlocked) : state.locks.chainCut;
+      const chip3Done = inBasement ? Boolean(sewer?.grateBroken) : state.locks.mainUnlocked;
+      const chip1Txt = inBasement ? '蒸汽' : '电闸';
+      const chip2Txt = inBasement ? '铁栅' : '铁链';
+      const chip3Txt = inBasement ? '铁网' : coopBoltNeeded && !state.locks.coopBoltReleased ? '主锁·总栓' : '主锁';
+
+      if (this.lockShutterChip.textContent !== chip1Txt) this.lockShutterChip.textContent = chip1Txt;
+      if (this.lockChainChip.textContent !== chip2Txt) this.lockChainChip.textContent = chip2Txt;
+      if (this.lockMainChip.textContent !== chip3Txt) this.lockMainChip.textContent = chip3Txt;
 
       this.lockShutterRow.classList.toggle('is-done', state.locks.shutterOpen);
       this.lockShutterRow.classList.toggle(
         'is-progress',
         !state.locks.shutterOpen && state.fuseInstalled,
       );
-      this.lockShutterChip.classList.toggle('is-done', state.locks.shutterOpen);
+      this.lockShutterChip.classList.toggle('is-done', chip1Done);
       this.lockShutterChip.classList.toggle(
         'is-progress',
-        !state.locks.shutterOpen && state.fuseInstalled,
+        !inBasement && !state.locks.shutterOpen && state.fuseInstalled,
       );
       const shutterNote = state.locks.shutterOpen
         ? '已升起'
-        : state.fuseInstalled
-          ? '已装保险丝·待拉闸'
-          : '需3F通电';
+        : (state.breakerDelayRemaining ?? 0) > 0
+          ? `充能中 ${(state.breakerDelayRemaining ?? 0).toFixed(1)}s`
+          : state.fuseInstalled
+            ? '已装保险丝·待拉闸'
+            : '需3F通电';
       if (this.lockShutterNote.textContent !== shutterNote) {
         this.lockShutterNote.textContent = shutterNote;
       }
 
       this.lockChainRow.classList.toggle('is-done', state.locks.chainCut);
-      this.lockChainChip.classList.toggle('is-done', state.locks.chainCut);
+      this.lockChainChip.classList.toggle('is-done', chip2Done);
       const chainNote = state.locks.chainCut ? '已剪断' : '需断线钳';
       if (this.lockChainNote.textContent !== chainNote) {
         this.lockChainNote.textContent = chainNote;
@@ -893,18 +962,36 @@ export class HUDManager {
         'is-progress',
         !state.locks.mainUnlocked && state.crateOpened,
       );
-      this.lockMainChip.classList.toggle('is-done', state.locks.mainUnlocked);
+      this.lockMainChip.classList.toggle('is-done', chip3Done);
       this.lockMainChip.classList.toggle(
         'is-progress',
-        !state.locks.mainUnlocked && state.crateOpened,
+        !inBasement && !state.locks.mainUnlocked && state.crateOpened,
       );
       const mainNote = state.locks.mainUnlocked
-        ? '已开锁'
+        ? coopBoltNeeded && !state.locks.coopBoltReleased
+          ? '待关B1总阀'
+          : '已开锁'
         : state.crateOpened
           ? '木箱已撬开'
           : '需大门钥匙';
       if (this.lockMainNote.textContent !== mainNote) {
         this.lockMainNote.textContent = mainNote;
+      }
+
+      // Expanded B1 Second Ending row
+      this.lockSewerRow.classList.toggle('is-done', sewerStepsCleared >= 3);
+      this.lockSewerRow.classList.toggle('is-progress', sewerStepsCleared > 0 && sewerStepsCleared < 3);
+      const sewerNote = !sewer
+        ? 'B1 关阀→开栅→破网'
+        : sewer.grateBroken
+          ? '铁网已破·可钻出逃生'
+          : sewer.gateUnlocked
+            ? '需撬棍/断线钳破网'
+            : sewer.steamCleared
+              ? '蒸汽已清·需地牢钥匙'
+              : '需B1手轮关蒸汽';
+      if (this.lockSewerNote.textContent !== sewerNote) {
+        this.lockSewerNote.textContent = sewerNote;
       }
 
       // Pointer-Lock reminder pill (hidden whenever touchMode is enabled)
@@ -933,15 +1020,28 @@ export class HUDManager {
         this.interactSublabel.classList.toggle('is-empty', sub.length === 0);
       } else {
         this.interactPrompt.classList.remove('is-visible', 'is-blocked');
+        if (this.interactLabel.textContent) {
+          this.interactLabel.textContent = '';
+        }
+        if (this.interactSublabel.textContent) {
+          this.interactSublabel.textContent = '';
+        }
       }
 
       // Touch Action Cluster dynamic labels & state highlights
+      const selectedWeaponItem =
+        !isStalkerRole && isWeaponItem(state.inventory.selectedItem)
+          ? state.inventory.selectedItem
+          : null;
       this.lastHasInteractTarget = target !== null;
-      const touchInteractText = getTouchInteractLabel(target);
+      this.lastSelectedWeapon = selectedWeaponItem !== null;
+      const touchInteractText =
+        !target && selectedWeaponItem ? '开火' : getTouchInteractLabel(target);
       if (this.touchInteractLabel.textContent !== touchInteractText) {
         this.touchInteractLabel.textContent = touchInteractText;
       }
       this.btnTouchInteract.classList.toggle('is-ready', Boolean(target?.canAct));
+      this.btnTouchInteract.classList.toggle('is-weapon-ready', !target && Boolean(selectedWeaponItem));
       this.btnTouchInteract.classList.toggle('is-blocked', Boolean(target && !target.canAct));
 
       this.btnTouchCrouch.classList.toggle('is-active', state.isCrouching);
@@ -986,7 +1086,7 @@ export class HUDManager {
       this.staminaWrap.classList.toggle('is-warn', staminaPct >= 25 && staminaPct < 45);
 
       // Posture badge
-      let postureText = '站立';
+      let postureText = this.touchMode ? '站立' : '[C] 站立';
       let postureMode = 'stand';
       if (isStalkerRole) {
         const hs = state.coop?.versusHeadstartRemaining ?? 0;
@@ -1001,7 +1101,7 @@ export class HUDManager {
               : '躲藏中·隐蔽处';
         postureMode = 'hiding';
       } else if (state.isCrouching) {
-        postureText = '蹲伏静音';
+        postureText = this.touchMode ? '蹲伏静音' : '[C] 蹲伏静音';
         postureMode = 'crouch';
       }
       if (this.postureBadge.textContent !== postureText) {
@@ -1062,7 +1162,8 @@ export class HUDManager {
         }
       }
 
-      // 3-Slot Inventory Bar
+      // 3-Slot Inventory Bar (Slots 1-2 = Puzzle Tools, Slot 3 = Dedicated Weapon Slot)
+      const ammoMap = state.inventory.weaponAmmo;
       for (let i = 0; i < 3; i++) {
         const slotRef = this.slots[i];
         const itemId = state.inventory.slots[i];
@@ -1080,16 +1181,38 @@ export class HUDManager {
           } else {
             slotRef.icon.innerHTML = '';
             slotRef.icon.style.color = '';
-            slotRef.name.textContent = '空';
+            slotRef.name.textContent = i === 2 ? '武器槽' : '空';
+          }
+        }
+        if (itemId && isWeaponItem(itemId) && ammoMap) {
+          const ammo = ammoMap[itemId] ?? 0;
+          const label = `${ITEM_METADATA[itemId].name}·${ammo}发`;
+          if (slotRef.name.textContent !== label) {
+            slotRef.name.textContent = label;
           }
         }
       }
 
       const selectedItem = state.inventory.selectedItem;
       if (selectedItem) {
-        const desc = ITEM_METADATA[selectedItem].shortDesc;
+        const isWep = isWeaponItem(selectedItem);
+        const desc = isWep
+          ? this.touchMode
+            ? `${ITEM_METADATA[selectedItem].shortDesc} · 点击「开火」射击`
+            : `${ITEM_METADATA[selectedItem].shortDesc} · [左键/空格] 开火`
+          : ITEM_METADATA[selectedItem].shortDesc;
         if (this.selectedDesc.textContent !== desc) {
           this.selectedDesc.textContent = desc;
+        }
+        const dropText = isWep
+          ? this.touchMode
+            ? '点击丢弃武器'
+            : '[G] 丢弃武器'
+          : this.touchMode
+            ? '点击丢弃引怪'
+            : '[G] 丢弃引怪';
+        if (this.dropHint.textContent !== dropText) {
+          this.dropHint.textContent = dropText;
         }
         this.selectedHintWrap.classList.add('is-visible');
         this.dropHint.classList.add('is-visible');
@@ -1172,30 +1295,39 @@ export class HUDManager {
       }
     }
 
-    // Update Escape / Victory Screen stats
+    // Update Escape / Victory Screen stats (supports Dual Endings: Main Exit A & B1 Sewer Exit B!)
     if (state.phase === 'escaped') {
+      const isSewerEnding = state.escapeEnding === 'sewer_exit';
       const winEyebrow =
-        isVersusMode && isStalkerRole ? '血月终局 · 猎杀完胜' : '月色破雾 · 生还归来';
+        isVersusMode && isStalkerRole
+          ? '血月终局 · 猎杀完胜'
+          : isSewerEnding
+            ? '第二结局 · 地下暗渠脱险'
+            : '第一结局 · 正门破雾生还';
       const winTitle =
         isVersusMode && isStalkerRole
           ? '猎杀成功！'
-          : isVersusMode
-            ? '成功逃离猎杀！'
-            : isCoopMode
-              ? '双人合作逃出生天！'
-              : isFreeMode
-                ? '自由探索通关！'
-                : '成功逃离空宅！';
+          : isSewerEnding
+            ? '从地下暗渠成功逃生！'
+            : isVersusMode
+              ? '成功逃离猎杀！'
+              : isCoopMode
+                ? '双人合作逃出生天！'
+                : isFreeMode
+                  ? '自由探索通关！'
+                  : '成功逃离空宅！';
       const winDesc =
         isVersusMode && isStalkerRole
           ? '逃生者终究没能逃出你的掌心，整栋古宅重归死寂。返回房间可互换阵营再战！'
-          : isVersusMode
-            ? '你在真人追猎者的步步紧逼下破解三道封锁，推开大门逃出生天！'
-            : isCoopMode
-              ? '你们默契配合破解三道封锁，推开沉重的古宅大门，一起逃入了冰冷月色之中！'
-              : isFreeMode
-                ? '你已摸清三层古宅动线与三道门锁解法，准备好挑战持械追猎者了吗？'
-                : '你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。';
+          : isSewerEnding
+            ? '你深入 B1 地下室切断高压蒸汽、打开地牢铁栅并破开排水铁网，顺着冰冷月色下的地下暗渠悄然逃离了空谷凶宅！'
+            : isVersusMode
+              ? '你在真人追猎者的步步紧逼下破解大门封锁，推开正门逃出生天！'
+              : isCoopMode
+                ? '你们默契配合破解全部封锁与地下总栓，推开沉重的古宅大门，一起逃入了冰冷月色之中！'
+                : isFreeMode
+                  ? '你已摸清四层古宅、密道与双逃生结局路线，准备好挑战持械追猎者了吗？'
+                  : '你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。';
       const restartWinText = isVersusMode
         ? '返回房间再战 / 互换阵营'
         : isCoopMode
@@ -1213,7 +1345,7 @@ export class HUDManager {
 
       const timeStr = formatDuration(state.elapsedSeconds);
       const spottedStr = isFreeMode ? '无追猎者' : `${state.timesSpotted} 次`;
-      const locksStr = `${locksCleared} / 3`;
+      const locksStr = isSewerEnding ? `暗渠 ${sewerStepsCleared}/3` : `${locksCleared} / ${totalMainLocks}`;
       if (this.winTimeVal.textContent !== timeStr) this.winTimeVal.textContent = timeStr;
       if (this.winSpottedVal.textContent !== spottedStr) {
         this.winSpottedVal.textContent = spottedStr;
@@ -1397,16 +1529,28 @@ export class HUDManager {
     );
 
     const showHeadstart = Boolean(
-      isVersusMatch && coop && coop.versusHeadstartRemaining > 0.05,
+      (isVersusMatch && coop && coop.versusHeadstartRemaining > 0.05) ||
+        (state.phase === 'playing' && (state.breakerDelayRemaining ?? 0) > 0.05) ||
+        (state.phase === 'playing' && (state.localStunnedRemaining ?? 0) > 0.05) ||
+        (state.phase === 'playing' && (state.stalkerStunRemaining ?? 0) > 0.05),
     );
     this.headstartBanner.classList.toggle('is-visible', showHeadstart);
-    if (showHeadstart && coop) {
-      const secs = Math.ceil(coop.versusHeadstartRemaining);
-      const txt =
-        coop.localVersusRole === 'stalker'
-          ? `猎杀准备倒计时：${secs} 秒 · 逃生者正在大厅出发`
-          : `先手逃生倒计时：${secs} 秒 · 真人追猎者即将出动！`;
-      if (this.headstartBannerText.textContent !== txt) {
+    if (showHeadstart) {
+      let txt = '';
+      if ((state.localStunnedRemaining ?? 0) > 0.05) {
+        txt = `遭到武器命中眩晕：剩余 ${(state.localStunnedRemaining ?? 0).toFixed(1)} 秒`;
+      } else if ((state.breakerDelayRemaining ?? 0) > 0.05) {
+        txt = `3F 配电继电器充能：${(state.breakerDelayRemaining ?? 0).toFixed(1)} 秒 · 快钻东北滑道或躲入配电铁柜！`;
+      } else if (isVersusMatch && coop && coop.versusHeadstartRemaining > 0.05) {
+        const secs = Math.ceil(coop.versusHeadstartRemaining);
+        txt =
+          coop.localVersusRole === 'stalker'
+            ? `猎杀准备倒计时：${secs} 秒 · 逃生者正在大厅出发`
+            : `先手逃生倒计时：${secs} 秒 · 真人追猎者即将出动！`;
+      } else if ((state.stalkerStunRemaining ?? 0) > 0.05) {
+        txt = `追猎者已昏厥倒地：剩余 ${Math.ceil(state.stalkerStunRemaining ?? 0)} 秒`;
+      }
+      if (txt && this.headstartBannerText.textContent !== txt) {
         this.headstartBannerText.textContent = txt;
       }
     }
@@ -1518,9 +1662,10 @@ export class HUDManager {
         if (coop.teammateConnected) {
           const distM = Math.max(0, Math.round(coop.teammateDistance));
           const cleanRoom = stripFloorPrefix(coop.teammateRoom, coop.teammateFloor);
+          const floorLbl = formatFloorLabel(coop.teammateFloor);
           locText = coop.teammateDowned
-            ? `倒地呼救 ${Math.max(0, Math.ceil(coop.teammateBleedout))}s · ${coop.teammateFloor}F ${cleanRoom}`
-            : `${coop.teammateFloor}F ${cleanRoom} · ${distM}m${speaking ? ' · 说话中' : ''}`;
+            ? `倒地呼救 ${Math.max(0, Math.ceil(coop.teammateBleedout))}s · ${floorLbl} ${cleanRoom}`
+            : `${floorLbl} ${cleanRoom} · ${distM}m${speaking ? ' · 说话中' : ''}`;
         }
         if (this.coopHudTeammateLoc.textContent !== locText) {
           this.coopHudTeammateLoc.textContent = locText;
@@ -2648,6 +2793,8 @@ export class HUDManager {
       if (this.currentPhase === 'playing') {
         if (this.isLocalStalker && !this.lastHasInteractTarget) {
           this.callbacks.onStalkerAttack?.();
+        } else if (!this.isLocalStalker && !this.lastHasInteractTarget && this.lastSelectedWeapon) {
+          this.callbacks.onFireWeapon?.();
         } else {
           this.callbacks.onTouchInteract?.();
         }
@@ -2826,6 +2973,7 @@ export class HUDManager {
     return `
       <!-- Atmospheric Overlays -->
       <div class="hm-danger-vignette" aria-hidden="true"></div>
+      <div class="hm-stun-overlay" aria-hidden="true"></div>
 
       <div class="hm-wardrobe-overlay" aria-hidden="true">
         <div class="hm-wardrobe-frame-top"></div>
@@ -2956,6 +3104,11 @@ export class HUDManager {
                 <span class="hm-lock-name">主门锁芯</span>
                 <span class="hm-lock-note" data-hm="lock-main-note">需大门钥匙</span>
               </li>
+              <li class="hm-lock-item hm-lock-item-sewer" data-hm="lock-sewer">
+                <span class="hm-lock-mark" aria-hidden="true"></span>
+                <span class="hm-lock-name">B1 暗渠线</span>
+                <span class="hm-lock-note" data-hm="lock-sewer-note">需B1手轮关蒸汽</span>
+              </li>
             </ul>
           </div>
         </div>
@@ -3051,10 +3204,10 @@ export class HUDManager {
               <span class="hm-slot-icon"></span>
               <span class="hm-slot-name">空</span>
             </button>
-            <button type="button" class="hm-inv-slot" data-slot="2">
-              <span class="hm-slot-key">3</span>
+            <button type="button" class="hm-inv-slot hm-inv-slot-weapon" data-slot="2">
+              <span class="hm-slot-key">3·武</span>
               <span class="hm-slot-icon"></span>
-              <span class="hm-slot-name">空</span>
+              <span class="hm-slot-name">武器槽</span>
             </button>
           </div>
         </div>
@@ -3065,7 +3218,7 @@ export class HUDManager {
         <header class="hm-lobby-topbar">
           <div class="hm-lobby-pill">
             <span class="hm-lobby-dot" aria-hidden="true"></span>
-            <span>三层阴暗古宅 · 潜行逃生</span>
+            <span>四层阴暗古宅 · 密道与双结局逃生</span>
           </div>
 
           <div class="hm-lobby-tools">
@@ -3155,7 +3308,7 @@ export class HUDManager {
           </div>
 
           <div class="hm-lobby-info-row">
-            <span class="hm-lobby-info-pill">逃生三锁：防盗铁闸 · 铁链挂锁 · 主门锁芯</span>
+            <span class="hm-lobby-info-pill">双结局逃生：1F 正门三锁 · B1 地下暗渠</span>
             <span class="hm-lobby-info-pill hm-lobby-info-hint" data-hm="menu-mode-hint">
               持械追猎者跨层巡逻 · 可藏衣柜与床底
             </span>
@@ -3521,17 +3674,17 @@ export class HUDManager {
             </div>
 
             <p class="hm-guide-intro">
-              楼上木地板正吱呀作响——在提刀追猎者循声而来之前，破解一楼大门的三重封锁，逃出生天。支持单人潜行、双人合作、1v1 非对称追逃对抗（支持通道 A 房间服与通道 B 免代理直连）以及移动端触控。
+              四层阴森古宅（B1 地下室至 3F 阁楼）暗藏旋转暗门、低矮爬行暗道、木板封路捷径与 3F 滑槽退路。在追猎者逼近之前，选择任一逃生路线突破封锁，或寻获防身武器反制脱身。支持单人潜行、双人合作与 1v1 追逃对抗。
             </p>
 
             <div class="hm-briefing-grid">
               <div class="hm-briefing-box">
-                <h3 class="hm-briefing-heading">逃生三锁与 1v1 对抗</h3>
+                <h3 class="hm-briefing-heading">双逃生路线与防身反制</h3>
                 <ol class="hm-objective-list">
-                  <li><strong>3F 配电箱升铁闸</strong><span>搜寻 2F 保险丝合闸通电，升起一楼防盗铁闸</span></li>
-                  <li><strong>3F 断线钳剪铁链</strong><span>在阁楼寻获断线钳，剪断大门上的铁链挂锁</span></li>
-                  <li><strong>1F 撬棍开 2F 木箱取钥匙</strong><span>撬开二楼书房封死木箱，取大门钥匙开锁</span></li>
-                  <li><strong>1v1 追逃对抗</strong><span>1 人扮演追猎者（左键/空格挥刀、E 搜衣柜床底、R 猎手直觉），1 人扮演 2 血逃生者</span></li>
+                  <li><strong>结局一 · 1F 正门逃生</strong><span>装保险丝拉 3F 配电闸（1.8 秒蓄能预警，可走东北滑槽撤至 1F）、剪断大门铁链、撬开 2F 木箱取钥匙；双人合作还需关闭 B1 蒸汽阀卸除机械总栓</span></li>
+                  <li><strong>结局二 · B1 地下暗渠</strong><span>用阀门手轮关闭 B1 锅炉房高压蒸汽阀，拿地窖铁钥开暗渠铁门，再用断线钳或撬棍破开排水栅栏逃生</span></li>
+                  <li><strong>防身武器与暗道</strong><span>3 号专属武器栏可装配静音「古董麻醉手弩」或高威「双管猎枪」（可震退追猎者并轰开封板捷径）；下蹲可钻过 3 处低矮暗道，书房暗柜后藏有秘密密室</span></li>
+                  <li><strong>1v1 追逃对抗</strong><span>1 人扮演追猎者（左键/空格挥刀、E 搜查躲藏点、R 猎手直觉），1 人扮演 2 血逃生者（可借 3F 滑槽、暗道与防身武器周旋）</span></li>
                 </ol>
               </div>
               <div class="hm-briefing-box">
@@ -3539,12 +3692,12 @@ export class HUDManager {
                 <div class="hm-controls-list">
                   <div class="hm-ctrl-row"><kbd>W A S D</kbd><span>移动脚步</span></div>
                   <div class="hm-ctrl-row"><kbd>Shift</kbd><span>奔跑（耗体力且发声）</span></div>
-                  <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行 / 钻桌底</span></div>
+                  <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行 / 钻桌底与暗道</span></div>
                   <div class="hm-ctrl-row"><kbd>F</kbd><span>开关手电筒</span></div>
-                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 躲藏 / 救援 / 追猎者搜查</span></div>
-                  <div class="hm-ctrl-row"><kbd>左键/空格/R</kbd><span>追猎者挥刀斩击 / 猎手直觉</span></div>
-                  <div class="hm-ctrl-row"><kbd>1 - 3 / G</kbd><span>切换或丢弃物品诱敌</span></div>
-                  <div class="hm-ctrl-row"><kbd>V / B / Q</kbd><span>开麦静音 / 3D语音与对讲 / 信号</span></div>
+                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 躲藏 / 滑槽 / 救援 / 搜查</span></div>
+                  <div class="hm-ctrl-row"><kbd>左键 / 空格</kbd><span>逃生者开火（3 号武器栏）/ 追猎者挥刀</span></div>
+                  <div class="hm-ctrl-row"><kbd>1-2 / 3 / G</kbd><span>工具栏 / 武器栏 / 丢弃诱敌</span></div>
+                  <div class="hm-ctrl-row"><kbd>V / B / Q / R</kbd><span>开麦静音 / 3D与对讲 / 信号 / 猎手直觉</span></div>
                 </div>
               </div>
             </div>

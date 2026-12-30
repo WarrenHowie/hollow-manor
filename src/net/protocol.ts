@@ -1,14 +1,17 @@
 import type {
+  EscapeEnding,
   ExitLocksState,
   FloorNumber,
   ItemId,
   MultiplayerMatchMode,
   P2PHandshakeStep,
+  SewerEscapeState,
   SoundEvent,
   StalkerState,
   TransportChannel,
   Vec3Like,
   VersusRole,
+  WeaponItemId,
 } from '../core/types.ts';
 
 export type RoomRole = 'host' | 'guest';
@@ -85,9 +88,12 @@ export interface HostWorldTickPayload {
     attackProgress: number;
   };
   locks: ExitLocksState;
+  sewerState?: SewerEscapeState;
   fuseInstalled: boolean;
   crateOpened: boolean;
   exitOpened: boolean;
+  sewerOpened?: boolean;
+  stalkerStunRemaining?: number;
   hostDowned: boolean;
   hostBleedout: number;
   guestDowned: boolean;
@@ -106,7 +112,15 @@ export type GameEventPayload =
   | { kind: 'breaker_power'; actorName: string }
   | { kind: 'exit_chain'; actorName: string }
   | { kind: 'exit_unlock'; actorName: string }
-  | { kind: 'exit_escape'; actorName: string }
+  | { kind: 'exit_escape'; actorName: string; ending?: EscapeEnding }
+  | { kind: 'bookcase_set'; open: boolean; actorName: string }
+  | { kind: 'boarded_break'; shortcutId: string; actorName: string; viaWeapon?: boolean }
+  | { kind: 'chute_use'; actorName: string }
+  | { kind: 'steam_valve_shut'; actorName: string }
+  | { kind: 'sewer_gate_unlock'; actorName: string }
+  | { kind: 'sewer_grate_break'; actorName: string }
+  | { kind: 'weapon_fire'; weapon: WeaponItemId; position: Vec3Like; floor: FloorNumber }
+  | { kind: 'weapon_stun_stalker'; weapon: WeaponItemId; durationSec: number; headshot?: boolean; knockbackDir?: Vec3Like }
   | {
       kind: 'sound_event';
       event: Omit<SoundEvent, 'timestamp'>;

@@ -1972,6 +1972,7 @@ export class StalkerAI {
   private attackKillFired = false;
   private activeTargetPeerId: string | undefined = undefined;
   private postStrikeCooldown = 0;
+  private stunTimer = 0;
   private lastMovedSpeed = 0;
 
   private stridePhase = 0;
@@ -2022,6 +2023,7 @@ export class StalkerAI {
     this.attackKillFired = false;
     this.activeTargetPeerId = undefined;
     this.postStrikeCooldown = 0;
+    this.stunTimer = 0;
     this.lastMovedSpeed = 0;
 
     this.stridePhase = 0;
@@ -2062,7 +2064,7 @@ export class StalkerAI {
   }
 
   public onSoundEvent(event: SoundEvent): void {
-    if (this.state === 'attacking') return;
+    if (this.state === 'attacking' || this.state === 'stunned') return;
     if (
       this.hasUpdated &&
       this.lastElapsedSec < STALKER_CONFIG.spawnProtectionSec
@@ -2169,6 +2171,19 @@ export class StalkerAI {
     this.activeTargetPeerId = activePeerId;
     this.distanceToPlayer = dist3D(this.position, player.position);
 
+    // Stunned state (hit by Tranquilizer Crossbow or Double-Barrel Shotgun)
+    if (this.state === 'stunned') {
+      this.stunTimer = Math.max(0, this.stunTimer - safeDt);
+      this.hasDirectLOS = false;
+      this.witnessedHideSpotId = null;
+      this.lastMovedSpeed = 0;
+      if (this.stunTimer <= 0) {
+        this.enterSearch(world, this.position);
+      }
+      this.syncMeshAndAnimate(safeDt, 0);
+      return;
+    }
+
     // Always allow automatic door opening when walking near a closed door
     this.tryOpenNearbyDoors(world, player);
 
@@ -2242,6 +2257,53 @@ export class StalkerAI {
 
     this.lastMovedSpeed = movedSpeed;
     this.syncMeshAndAnimate(safeDt, movedSpeed);
+  }
+
+  public applyStun(
+    durationSec: number,
+    world?: WorldInstance,
+    knockbackDir?: Vec3Like,
+    knockbackDist = 0,
+  ): void {
+    this.state = 'stunned';
+    this.stunTimer = Math.max(this.stunTimer, durationSec);
+    this.attackTimer = 0;
+    this.attackKillFired = false;
+    this.hasDirectLOS = false;
+    this.witnessedHideSpotId = null;
+    this.hadDirectSightRecentlyTimer = 0;
+    this.path = [];
+    this.pathIndex = 0;
+
+    if (knockbackDir && knockbackDist > 0.05) {
+      const horizLen = Math.hypot(knockbackDir.x, knockbackDir.z);
+      if (horizLen > 1e-4) {
+        const kx = (knockbackDir.x / horizLen) * knockbackDist;
+        const kz = (knockbackDir.z / horizLen) * knockbackDist;
+        const target = {
+          x: this.position.x + kx,
+          y: this.position.y,
+          z: this.position.z + kz,
+        };
+        const resolved =
+          world && world.colliders.length > 0
+            ? resolveCylinderCollisions(target, STALKER_CONFIG.radius, STALKER_CONFIG.height, world.colliders, 4)
+            : target;
+        this.position.x = resolved.x;
+        this.position.z = resolved.z;
+        if (world && (world.floorSlabs.length > 0 || world.slopes.length > 0)) {
+          this.position.y = Math.max(
+            -4.0,
+            resolveGroundY(this.position.x, this.position.y, this.position.z, world.floorSlabs, world.slopes, 0.85),
+          );
+          this.floor = getFloorFromY(this.position.y);
+        }
+      }
+    }
+  }
+
+  public getStunRemaining(): number {
+    return this.state === 'stunned' ? this.stunTimer : 0;
   }
 
   /**
@@ -2349,7 +2411,7 @@ export class StalkerAI {
   }
 
   public setPositionForTest(pos: Vec3Like, yaw?: number): void {
-    this.position = { x: pos.x, y: Math.max(0, pos.y), z: pos.z };
+    this.position = { x: pos.x, y: Math.max(-4.0, pos.y), z: pos.z };
     this.floor = getFloorFromY(this.position.y);
     if (yaw !== undefined) {
       this.yaw = normalizeAngle(yaw);
@@ -2881,7 +2943,7 @@ export class StalkerAI {
     );
 
     this.position.x = resolved.x;
-    this.position.y = Math.max(0, nextY);
+    this.position.y = Math.max(-4.0, nextY);
     this.position.z = resolved.z;
     this.floor = getFloorFromY(this.position.y);
 
@@ -2935,7 +2997,8 @@ export class StalkerAI {
 
     const startWp = findNearestWaypoint(this.position, world.waypoints, true);
     const goalWp = findNearestWaypoint(targetPos, world.waypoints, true);
-    const computed = findWaypointPath(startWp.id, goalWp.id, world.waypoints);
+    const openShortcuts = world.getOpenShortcutIds?.();
+    const computed = findWaypointPath(startWp.id, goalWp.id, world.waypoints, openShortcuts);
 
     this.path = computed;
     this.pathIndex = 0;
@@ -3013,6 +3076,31 @@ export class StalkerAI {
     this.mesh.rotation.set(0, this.yaw, 0);
 
     const { rig } = this;
+
+    // --- Stunned Animation: Kneeling & clutching head in shuddering agony ---
+    if (this.state === 'stunned') {
+      const blend = dt > 0 ? 1 - Math.exp(-10 * dt) : 1;
+      const tremor = Math.sin(this.animTime * 22.0) * 0.08;
+      rig.eyeMaterial.emissiveIntensity = 0.55 + 0.35 * Math.abs(Math.sin(this.animTime * 8.0));
+      rig.pelvisPivot.position.y = lerp(rig.pelvisPivot.position.y, 0.56, blend);
+      rig.pelvisPivot.rotation.x = lerp(rig.pelvisPivot.rotation.x, 0.56, blend);
+      rig.pelvisPivot.rotation.y = lerp(rig.pelvisPivot.rotation.y, tremor * 1.4, blend);
+      rig.leftLegPivot.rotation.x = lerp(rig.leftLegPivot.rotation.x, -0.92, blend);
+      rig.leftKneePivot.rotation.x = lerp(rig.leftKneePivot.rotation.x, 1.45, blend);
+      rig.rightLegPivot.rotation.x = lerp(rig.rightLegPivot.rotation.x, -0.58, blend);
+      rig.rightKneePivot.rotation.x = lerp(rig.rightKneePivot.rotation.x, 1.12, blend);
+      rig.leftArmPivot.rotation.x = lerp(rig.leftArmPivot.rotation.x, -2.1, blend);
+      rig.leftForearmPivot.rotation.x = lerp(rig.leftForearmPivot.rotation.x, -1.35, blend);
+      rig.rightArmPivot.rotation.x = lerp(rig.rightArmPivot.rotation.x, -1.85, blend);
+      rig.rightForearmPivot.rotation.x = lerp(rig.rightForearmPivot.rotation.x, -1.25, blend);
+      rig.headPivot.rotation.set(0.32 + tremor, tremor * 2.2, Math.sin(this.animTime * 15) * 0.16);
+      return;
+    }
+
+    // Reset knee bends smoothly when standing back up from stun
+    const kneeBlend = dt > 0 ? 1 - Math.exp(-10 * dt) : 1;
+    rig.leftKneePivot.rotation.x = lerp(rig.leftKneePivot.rotation.x, 0, kneeBlend);
+    rig.rightKneePivot.rotation.x = lerp(rig.rightKneePivot.rotation.x, 0, kneeBlend);
 
     // --- Attacking Animation: Dramatic overhead windup + vicious downward slash ---
     if (this.state === 'attacking') {
