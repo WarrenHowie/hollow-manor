@@ -711,6 +711,72 @@ export class InventorySystem {
   }
 
   /**
+   * Mirrors a remote teammate picking up a world item without adding it to local slots.
+   */
+  markPickedUpByRemote(uid: string): boolean {
+    const tracked = this.trackedItems.find((entry) => entry.instance.uid === uid);
+    if (!tracked) return false;
+    tracked.instance.pickedUp = true;
+    tracked.instance.drawerId = undefined;
+    tracked.instance.hiddenInCrate = false;
+    tracked.instance.mesh.visible = false;
+    if (this.highlightedUid === uid) {
+      this.highlightedUid = null;
+    }
+    return true;
+  }
+
+  /**
+   * Mirrors a remote teammate dropping an item onto the floor so the local player can pick it up.
+   */
+  placeDroppedByRemote(
+    uid: string,
+    itemId: ItemId,
+    dropPos: Vec3Like,
+    floor: FloorNumber,
+  ): WorldItemInstance {
+    let tracked = this.trackedItems.find((entry) => entry.instance.uid === uid);
+    if (!tracked) {
+      tracked = this.trackedItems.find(
+        (entry) => entry.instance.itemId === itemId && entry.instance.pickedUp,
+      );
+    }
+
+    if (!tracked) {
+      const mesh = createProceduralItemMesh(itemId);
+      mesh.userData.itemUid = uid;
+      mesh.userData.itemId = itemId;
+      mesh.userData.isWorldItemMesh = true;
+      const emissiveTracks = enableShadowAndCollectEmissive(mesh);
+      this.itemsGroup.add(mesh);
+      tracked = {
+        instance: {
+          uid,
+          itemId,
+          position: { x: dropPos.x, y: dropPos.y, z: dropPos.z },
+          floor,
+          mesh,
+          pickedUp: false,
+          hiddenInCrate: false,
+        },
+        pulsePhase: 0,
+        emissiveTracks,
+      };
+      this.trackedItems.push(tracked);
+    }
+
+    const { instance } = tracked;
+    instance.pickedUp = false;
+    instance.drawerId = undefined;
+    instance.hiddenInCrate = false;
+    instance.floor = floor;
+    instance.position = { x: dropPos.x, y: dropPos.y, z: dropPos.z };
+    instance.mesh.position.set(dropPos.x, dropPos.y, dropPos.z);
+    instance.mesh.visible = true;
+    return instance;
+  }
+
+  /**
    * Sets which unpicked world item (if any) currently receives the aimed highlight boost.
    */
   setHighlightedItem(uid: string | null): void {

@@ -12,7 +12,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
-    "three": "^0.172.0"
+    "three": "^0.172.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/three": "^0.172.0",

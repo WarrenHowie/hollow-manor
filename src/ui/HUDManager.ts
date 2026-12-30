@@ -102,6 +102,20 @@ const MENU_SVG_ICONS = {
     <path d="M3.8 8H6.8L10.8 4.6V15.4L6.8 12H3.8V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
     <path d="M13.5 7.5L17.2 12.5M17.2 7.5L13.5 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
   </svg>`,
+  coop: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <circle cx="7.2" cy="7.2" r="2.7" stroke="currentColor" stroke-width="1.5"/>
+    <path d="M2.8 15.8C3.2 12.9 5 11.4 7.2 11.4C9.4 11.4 11.2 12.9 11.6 15.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="13.5" cy="7.8" r="2.2" stroke="currentColor" stroke-width="1.5"/>
+    <path d="M11.8 11.8C12.3 11.6 12.9 11.5 13.5 11.5C15.4 11.5 16.9 12.8 17.3 15.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+  </svg>`,
+  micOn: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <rect x="7.2" y="2.8" width="5.6" height="9.2" rx="2.8" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M4.8 9.8C4.8 12.8 7.1 15 10 15C12.9 15 15.2 12.8 15.2 9.8M10 15V17.6M7.4 17.6H12.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+  </svg>`,
+  micOff: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <rect x="7.2" y="2.8" width="5.6" height="9.2" rx="2.8" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M4.8 9.8C4.8 12.8 7.1 15 10 15C12.9 15 15.2 12.8 15.2 9.8M10 15V17.6M3.5 3.5L16.5 16.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>`,
 };
 
 function detectInitialTouchMode(): boolean {
@@ -133,6 +147,8 @@ function getTouchInteractLabel(target: InteractTarget | null): string {
       return '撬箱';
     case 'breaker':
       return '配电';
+    case 'revive':
+      return '救援';
     case 'exit':
       if (target.label.includes('逃生') || target.label.includes('推开')) {
         return '逃生';
@@ -219,6 +235,7 @@ export class HUDManager {
 
   // Menu & Mode controls
   private readonly btnModeStandard: HTMLButtonElement;
+  private readonly btnModeCoop: HTMLButtonElement;
   private readonly btnModeFree: HTMLButtonElement;
   private readonly btnStart: HTMLButtonElement;
   private readonly btnStartLabel: HTMLSpanElement;
@@ -232,6 +249,41 @@ export class HUDManager {
   private readonly menuGuideModal: HTMLDivElement;
   private readonly btnGuideClose: HTMLButtonElement;
   private lastMenuMuted: boolean | null = null;
+
+  // Co-op Room Modal & In-Game Voice/Teammate HUD
+  private readonly coopModal: HTMLDivElement;
+  private readonly btnCoopClose: HTMLButtonElement;
+  private readonly coopPreView: HTMLDivElement;
+  private readonly coopLobbyView: HTMLDivElement;
+  private readonly coopNameInput: HTMLInputElement;
+  private readonly coopCodeInput: HTMLInputElement;
+  private readonly coopVoiceAttractsCreate: HTMLInputElement;
+  private readonly btnCoopCreate: HTMLButtonElement;
+  private readonly btnCoopJoin: HTMLButtonElement;
+  private readonly coopModalError: HTMLDivElement;
+  private readonly coopRoomCodeEl: HTMLElement;
+  private readonly coopPingEl: HTMLElement;
+  private readonly btnCoopCopyLink: HTMLButtonElement;
+  private readonly coopMembersList: HTMLDivElement;
+  private readonly btnCoopLobbyMic: HTMLButtonElement;
+  private readonly coopLobbyMicBar: HTMLDivElement;
+  private readonly btnCoopLobbyVoiceMode: HTMLButtonElement;
+  private readonly coopVoiceAttractsRoom: HTMLInputElement;
+  private readonly btnCoopStartMatch: HTMLButtonElement;
+  private readonly coopGuestWaitNote: HTMLDivElement;
+  private readonly btnCoopLeave: HTMLButtonElement;
+
+  private readonly coopHudPanel: HTMLDivElement;
+  private readonly coopHudTeammateName: HTMLSpanElement;
+  private readonly coopHudTeammateLoc: HTMLSpanElement;
+  private readonly coopHudTeammateDot: HTMLSpanElement;
+  private readonly coopHudRoomChip: HTMLSpanElement;
+  private readonly btnHudMic: HTMLButtonElement;
+  private readonly hudMicBar: HTMLDivElement;
+  private readonly btnHudVoiceMode: HTMLButtonElement;
+  private readonly btnHudPing: HTMLButtonElement;
+  private readonly downedBanner: HTMLDivElement;
+  private readonly downedBannerTimer: HTMLElement;
 
   // Pause controls
   private readonly pauseSubEl: HTMLElement;
@@ -255,6 +307,8 @@ export class HUDManager {
   private readonly btnTouchDrop: HTMLButtonElement;
 
   // Death & Win stat values
+  private readonly deathTitleEl: HTMLElement;
+  private readonly deathCauseEl: HTMLElement;
   private readonly deathTimeVal: HTMLElement;
   private readonly deathLocksVal: HTMLElement;
   private readonly deathSpottedVal: HTMLElement;
@@ -285,6 +339,8 @@ export class HUDManager {
   private lastIsWardrobeHiding = false;
   private lastIsCrouching = false;
   private lastPointerLocked = false;
+  private lastCoopMembersKey = '';
+  private lastCoopRoomCode: string | null = null;
   private readonly touchClickTimers = new Set<number>();
 
   constructor(container: HTMLElement, callbacks: UICallbacks) {
@@ -355,6 +411,7 @@ export class HUDManager {
     this.slots = [makeSlotRef(0), makeSlotRef(1), makeSlotRef(2)];
 
     this.btnModeStandard = this.mustQuery<HTMLButtonElement>('#btn-mode-standard');
+    this.btnModeCoop = this.mustQuery<HTMLButtonElement>('#btn-mode-coop');
     this.btnModeFree = this.mustQuery<HTMLButtonElement>('#btn-mode-free');
     this.btnStart = this.mustQuery<HTMLButtonElement>('#btn-start');
     this.btnStartLabel = this.mustQuery<HTMLSpanElement>('[data-hm="btn-start-label"]');
@@ -367,6 +424,41 @@ export class HUDManager {
     this.btnMenuTouchLabel = this.mustQuery<HTMLSpanElement>('[data-hm="menu-touch-label"]');
     this.menuGuideModal = this.mustQuery<HTMLDivElement>('#menu-guide-modal');
     this.btnGuideClose = this.mustQuery<HTMLButtonElement>('#btn-guide-close');
+
+    // Co-op modal & HUD queries
+    this.coopModal = this.mustQuery<HTMLDivElement>('#menu-coop-modal');
+    this.btnCoopClose = this.mustQuery<HTMLButtonElement>('#btn-coop-close');
+    this.coopPreView = this.mustQuery<HTMLDivElement>('[data-hm="coop-pre-view"]');
+    this.coopLobbyView = this.mustQuery<HTMLDivElement>('[data-hm="coop-lobby-view"]');
+    this.coopNameInput = this.mustQuery<HTMLInputElement>('#coop-name-input');
+    this.coopCodeInput = this.mustQuery<HTMLInputElement>('#coop-code-input');
+    this.coopVoiceAttractsCreate = this.mustQuery<HTMLInputElement>('#coop-voice-attracts-create');
+    this.btnCoopCreate = this.mustQuery<HTMLButtonElement>('#btn-coop-create');
+    this.btnCoopJoin = this.mustQuery<HTMLButtonElement>('#btn-coop-join');
+    this.coopModalError = this.mustQuery<HTMLDivElement>('[data-hm="coop-modal-error"]');
+    this.coopRoomCodeEl = this.mustQuery<HTMLElement>('[data-hm="coop-room-code"]');
+    this.coopPingEl = this.mustQuery<HTMLElement>('[data-hm="coop-ping"]');
+    this.btnCoopCopyLink = this.mustQuery<HTMLButtonElement>('#btn-coop-copy-link');
+    this.coopMembersList = this.mustQuery<HTMLDivElement>('[data-hm="coop-members-list"]');
+    this.btnCoopLobbyMic = this.mustQuery<HTMLButtonElement>('#btn-coop-lobby-mic');
+    this.coopLobbyMicBar = this.mustQuery<HTMLDivElement>('[data-hm="coop-lobby-mic-bar"]');
+    this.btnCoopLobbyVoiceMode = this.mustQuery<HTMLButtonElement>('#btn-coop-lobby-voice-mode');
+    this.coopVoiceAttractsRoom = this.mustQuery<HTMLInputElement>('#coop-voice-attracts-room');
+    this.btnCoopStartMatch = this.mustQuery<HTMLButtonElement>('#btn-coop-start-match');
+    this.coopGuestWaitNote = this.mustQuery<HTMLDivElement>('[data-hm="coop-guest-wait"]');
+    this.btnCoopLeave = this.mustQuery<HTMLButtonElement>('#btn-coop-leave');
+
+    this.coopHudPanel = this.mustQuery<HTMLDivElement>('.hm-coop-panel');
+    this.coopHudTeammateName = this.mustQuery<HTMLSpanElement>('[data-hm="coop-hud-name"]');
+    this.coopHudTeammateLoc = this.mustQuery<HTMLSpanElement>('[data-hm="coop-hud-loc"]');
+    this.coopHudTeammateDot = this.mustQuery<HTMLSpanElement>('[data-hm="coop-hud-dot"]');
+    this.coopHudRoomChip = this.mustQuery<HTMLSpanElement>('[data-hm="coop-hud-room"]');
+    this.btnHudMic = this.mustQuery<HTMLButtonElement>('#btn-hud-mic');
+    this.hudMicBar = this.mustQuery<HTMLDivElement>('[data-hm="hud-mic-bar"]');
+    this.btnHudVoiceMode = this.mustQuery<HTMLButtonElement>('#btn-hud-voice-mode');
+    this.btnHudPing = this.mustQuery<HTMLButtonElement>('#btn-hud-ping');
+    this.downedBanner = this.mustQuery<HTMLDivElement>('.hm-downed-banner');
+    this.downedBannerTimer = this.mustQuery<HTMLElement>('[data-hm="downed-timer"]');
 
     this.pauseSubEl = this.mustQuery<HTMLElement>('[data-hm="pause-sub"]');
     this.sensitivitySlider = this.mustQuery<HTMLInputElement>('#slider-sensitivity');
@@ -389,6 +481,8 @@ export class HUDManager {
     this.btnTouchFlashlight = this.mustQuery<HTMLButtonElement>('#btn-touch-flashlight');
     this.btnTouchDrop = this.mustQuery<HTMLButtonElement>('#btn-touch-drop');
 
+    this.deathTitleEl = this.mustQuery<HTMLElement>('[data-hm="death-title"]');
+    this.deathCauseEl = this.mustQuery<HTMLElement>('[data-hm="death-cause"]');
     this.deathTimeVal = this.mustQuery<HTMLElement>('[data-hm="death-time"]');
     this.deathLocksVal = this.mustQuery<HTMLElement>('[data-hm="death-locks"]');
     this.deathSpottedVal = this.mustQuery<HTMLElement>('[data-hm="death-spotted"]');
@@ -400,10 +494,28 @@ export class HUDManager {
     this.btnRestartWin = this.mustQuery<HTMLButtonElement>('#btn-restart-win');
     this.btnTryStandardWin = this.mustQuery<HTMLButtonElement>('#btn-try-standard-win');
 
+    // Restore persisted player nickname & auto-fill invite room code from ?room=XXXX
+    try {
+      const savedName = window.localStorage.getItem('hm_player_name');
+      if (savedName) this.coopNameInput.value = savedName.slice(0, 12);
+    } catch {
+      // Ignore storage errors
+    }
+
     this.bindEvents();
     this.syncMenuModeSelection();
     this.applyPhaseVisibility('menu');
     this.setTouchMode(detectInitialTouchMode());
+
+    if (typeof window !== 'undefined') {
+      const inviteRoom = new URLSearchParams(window.location.search).get('room');
+      if (inviteRoom && inviteRoom.trim().length >= 3) {
+        this.coopCodeInput.value = inviteRoom.trim().toUpperCase().slice(0, 6);
+        this.selectedMenuMode = 'coop';
+        this.syncMenuModeSelection();
+        this.setCoopModalOpen(true);
+      }
+    }
   }
 
   public setTouchMode(enabled: boolean): void {
@@ -480,7 +592,13 @@ export class HUDManager {
 
     this.currentMode = state.mode;
     const isFreeMode = state.mode === 'free';
-    this.modeBadge.classList.toggle('is-visible', isFreeMode);
+    const isCoopMode = state.mode === 'coop';
+    this.modeBadge.classList.toggle('is-visible', isFreeMode || isCoopMode);
+    this.modeBadge.classList.toggle('is-coop', isCoopMode);
+    const modeBadgeText = isCoopMode ? '双人联机' : '自由';
+    if (this.modeBadge.textContent !== modeBadgeText) {
+      this.modeBadge.textContent = modeBadgeText;
+    }
 
     if (isPlaying && !isFreeMode) {
       const floorGap =
@@ -702,26 +820,37 @@ export class HUDManager {
       this.muteButton.classList.toggle('is-muted', state.muted);
       this.muteButton.setAttribute('aria-pressed', String(state.muted));
 
-      const pauseSubText = isFreeMode
-        ? '自由探索模式（无追猎者），随时可切回标准模式。'
-        : '屏住呼吸，黑暗中的脚步尚未远去。';
+      const pauseSubText = isCoopMode
+        ? '联机对局进行中：注意暂停菜单不会冻结古宅中的追猎者！'
+        : isFreeMode
+          ? '自由探索模式（无追猎者），随时可切回标准模式。'
+          : '屏住呼吸，黑暗中的脚步尚未远去。';
       if (this.pauseSubEl.textContent !== pauseSubText) {
         this.pauseSubEl.textContent = pauseSubText;
       }
 
-      const switchLabel = isFreeMode
-        ? '切为标准模式（开启追猎者）'
-        : '切为自由模式（无追猎者）';
+      const switchLabel = isCoopMode
+        ? '退出联机房间返回主界面'
+        : isFreeMode
+          ? '切为标准模式（开启追猎者）'
+          : '切为自由模式（无追猎者）';
       if (this.modeSwitchPauseButton.textContent !== switchLabel) {
         this.modeSwitchPauseButton.textContent = switchLabel;
       }
-      this.modeSwitchPauseButton.classList.toggle('is-free-target', !isFreeMode);
+      this.modeSwitchPauseButton.classList.toggle('is-free-target', !isFreeMode && !isCoopMode);
 
       this.syncTouchToggleButton();
     }
 
     // Update Death Screen stats
     if (state.phase === 'dead') {
+      const deadTitle = isCoopMode ? '全员倒下 · 逃生失败' : '你死在了空宅之中';
+      const deadCause = isCoopMode
+        ? '两名探索者都倒在了古宅的阴影之中'
+        : '追猎者的利刃终结了你的逃亡';
+      if (this.deathTitleEl.textContent !== deadTitle) this.deathTitleEl.textContent = deadTitle;
+      if (this.deathCauseEl.textContent !== deadCause) this.deathCauseEl.textContent = deadCause;
+
       const timeStr = formatDuration(state.elapsedSeconds);
       const locksStr = `${locksCleared} / 3`;
       const spottedStr = `${state.timesSpotted} 次`;
@@ -734,11 +863,21 @@ export class HUDManager {
 
     // Update Escape Victory Screen stats
     if (state.phase === 'escaped') {
-      const winTitle = isFreeMode ? '自由探索通关！' : '成功逃离空宅！';
-      const winDesc = isFreeMode
-        ? '你已摸清三层古宅动线与三道门锁解法，准备好挑战持械追猎者了吗？'
-        : '你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。';
-      const restartWinText = isFreeMode ? '再次自由探索' : '再次逃生';
+      const winTitle = isCoopMode
+        ? '双人合作逃出生天！'
+        : isFreeMode
+          ? '自由探索通关！'
+          : '成功逃离空宅！';
+      const winDesc = isCoopMode
+        ? '你们默契配合破解三道封锁，推开沉重的古宅大门，一起逃入了冰冷月色之中！'
+        : isFreeMode
+          ? '你已摸清三层古宅动线与三道门锁解法，准备好挑战持械追猎者了吗？'
+          : '你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。';
+      const restartWinText = isCoopMode
+        ? '返回房间再来一局'
+        : isFreeMode
+          ? '再次自由探索'
+          : '再次逃生';
       if (this.winTitleEl.textContent !== winTitle) this.winTitleEl.textContent = winTitle;
       if (this.winDescEl.textContent !== winDesc) this.winDescEl.textContent = winDesc;
       if (this.btnRestartWin.textContent !== restartWinText) {
@@ -755,6 +894,9 @@ export class HUDManager {
       }
       if (this.winLocksVal.textContent !== locksStr) this.winLocksVal.textContent = locksStr;
     }
+
+    // Sync Co-op Lobby Modal & In-Game Teammate / 3D Voice HUD
+    this.syncCoopUI(state);
   }
 
   public showToast(message: string, tone: ToastTone = 'info'): void {
@@ -833,6 +975,7 @@ export class HUDManager {
     this.menuScreen.classList.toggle('is-visible', phase === 'menu');
     if (phase !== 'menu') {
       this.setGuideModalOpen(false);
+      this.setCoopModalOpen(false);
     }
     this.hudLayer.classList.toggle('is-visible', phase === 'playing' || phase === 'paused');
     this.hudLayer.classList.toggle('is-dimmed', phase === 'paused');
@@ -847,9 +990,180 @@ export class HUDManager {
     this.syncTouchLayerVisibility();
   }
 
+  public setCoopModalOpen(open: boolean): void {
+    this.coopModal.classList.toggle('is-open', open);
+    this.coopModal.setAttribute('aria-hidden', String(!open));
+  }
+
   private setGuideModalOpen(open: boolean): void {
     this.menuGuideModal.classList.toggle('is-open', open);
     this.menuGuideModal.setAttribute('aria-hidden', String(!open));
+  }
+
+  private syncCoopUI(state: HUDStateSnapshot): void {
+    const coop = state.coop;
+    const isCoopMatch =
+      state.mode === 'coop' && (state.phase === 'playing' || state.phase === 'paused');
+
+    this.coopHudPanel.classList.toggle('is-visible', Boolean(isCoopMatch && coop));
+    this.downedBanner.classList.toggle(
+      'is-visible',
+      Boolean(isCoopMatch && coop && coop.localDowned),
+    );
+
+    if (!coop) return;
+
+    // 1. Sync In-Game Co-op Panel & Downed Banner
+    if (isCoopMatch) {
+      if (coop.localDowned) {
+        const secs = String(Math.max(0, Math.ceil(coop.localBleedout)));
+        if (this.downedBannerTimer.textContent !== secs) {
+          this.downedBannerTimer.textContent = secs;
+        }
+      }
+
+      const nameText = coop.teammateConnected ? coop.teammateName : '队友已断开';
+      if (this.coopHudTeammateName.textContent !== nameText) {
+        this.coopHudTeammateName.textContent = nameText;
+      }
+
+      const roomBadge = coop.roomCode ? `#${coop.roomCode}` : '联机';
+      if (this.coopHudRoomChip.textContent !== roomBadge) {
+        this.coopHudRoomChip.textContent = roomBadge;
+      }
+
+      const speaking = coop.remoteVoiceLevel > 0.08;
+      this.coopHudTeammateDot.classList.toggle('is-offline', !coop.teammateConnected);
+      this.coopHudTeammateDot.classList.toggle(
+        'is-downed',
+        coop.teammateConnected && coop.teammateDowned,
+      );
+      this.coopHudTeammateDot.classList.toggle(
+        'is-speaking',
+        coop.teammateConnected && !coop.teammateDowned && speaking,
+      );
+
+      let locText = '等待重连...';
+      if (coop.teammateConnected) {
+        const distM = Math.max(0, Math.round(coop.teammateDistance));
+        const cleanRoom = stripFloorPrefix(coop.teammateRoom, coop.teammateFloor);
+        locText = coop.teammateDowned
+          ? `倒地呼救 ${Math.max(0, Math.ceil(coop.teammateBleedout))}s · ${coop.teammateFloor}F ${cleanRoom}`
+          : `${coop.teammateFloor}F ${cleanRoom} · ${distM}m${speaking ? ' · 说话中' : ''}`;
+      }
+      if (this.coopHudTeammateLoc.textContent !== locText) {
+        this.coopHudTeammateLoc.textContent = locText;
+      }
+      this.coopHudTeammateLoc.classList.toggle('is-downed', coop.teammateDowned);
+
+      // Mic button & live RMS meter
+      const micLive = coop.micEnabled && !coop.micMuted;
+      this.btnHudMic.classList.toggle('is-live', micLive);
+      this.btnHudMic.classList.toggle('is-muted', coop.micEnabled && coop.micMuted);
+      const micLabel = !coop.micEnabled ? '[V] 开麦' : coop.micMuted ? '[V] 已静音' : '[V] 麦开';
+      const micIcon = micLive ? MENU_SVG_ICONS.micOn : MENU_SVG_ICONS.micOff;
+      const micHtml = `${micIcon}<span>${micLabel}</span>`;
+      if (this.btnHudMic.dataset.key !== micLabel) {
+        this.btnHudMic.dataset.key = micLabel;
+        this.btnHudMic.innerHTML = micHtml;
+      }
+      this.hudMicBar.style.width = `${Math.round(clamp(coop.localVoiceLevel, 0, 1) * 100)}%`;
+
+      const vmText = coop.voiceMode === 'spatial' ? '[B] 3D空间' : '[B] 全图对讲';
+      if (this.btnHudVoiceMode.textContent !== vmText) {
+        this.btnHudVoiceMode.textContent = vmText;
+      }
+      this.btnHudVoiceMode.classList.toggle('is-live', coop.voiceMode === 'spatial');
+    }
+
+    // 2. Sync Co-op Room Modal (Pre-Room vs In-Room Lobby)
+    const inRoom = coop.status === 'in_room' && Boolean(coop.roomCode);
+    this.coopPreView.classList.toggle('is-active', !inRoom);
+    this.coopLobbyView.classList.toggle('is-active', inRoom);
+
+    const errMsg = coop.roomError || coop.voiceError || '';
+    this.coopModalError.classList.toggle('is-visible', errMsg.length > 0);
+    if (this.coopModalError.textContent !== errMsg) {
+      this.coopModalError.textContent = errMsg;
+    }
+
+    const connecting = coop.status === 'connecting';
+    this.btnCoopCreate.disabled = connecting;
+    this.btnCoopJoin.disabled = connecting;
+    this.btnCoopCreate.textContent = connecting ? '连接服务器中...' : '创建双人房间';
+    this.btnCoopJoin.textContent = connecting ? '连接中...' : '加入房间';
+
+    if (inRoom && coop.roomCode) {
+      this.lastCoopRoomCode = coop.roomCode;
+      if (this.coopRoomCodeEl.textContent !== coop.roomCode) {
+        this.coopRoomCodeEl.textContent = coop.roomCode;
+      }
+      const pingText = coop.pingMs !== null ? `服务器延迟 ${coop.pingMs} ms` : '已连接房间服务器';
+      if (this.coopPingEl.textContent !== pingText) {
+        this.coopPingEl.textContent = pingText;
+      }
+
+      const membersKey = coop.members.map((m) => `${m.peerId}:${m.name}:${m.role}`).join('|');
+      if (membersKey !== this.lastCoopMembersKey) {
+        this.lastCoopMembersKey = membersKey;
+        const host = coop.members.find((m) => m.role === 'host');
+        const guest = coop.members.find((m) => m.role === 'guest');
+        const hostHtml = host
+          ? `<div class="hm-coop-member-slot"><span>${this.escapeHtml(host.name)}</span><span class="hm-coop-role-tag">房主</span></div>`
+          : `<div class="hm-coop-member-slot is-empty"><span>等待房主...</span></div>`;
+        const guestHtml = guest
+          ? `<div class="hm-coop-member-slot"><span>${this.escapeHtml(guest.name)}</span><span class="hm-coop-role-tag is-guest">已就绪</span></div>`
+          : `<div class="hm-coop-member-slot is-empty"><span>等待队友加入房间...</span></div>`;
+        this.coopMembersList.innerHTML = hostHtml + guestHtml;
+      }
+
+      // Lobby mic test & voice settings
+      const lobbyMicText = !coop.micEnabled
+        ? '开启麦克风试音'
+        : coop.micMuted
+          ? '取消静音（已静音）'
+          : '静音麦克风（已开启）';
+      if (this.btnCoopLobbyMic.textContent !== lobbyMicText) {
+        this.btnCoopLobbyMic.textContent = lobbyMicText;
+      }
+      this.btnCoopLobbyMic.classList.toggle('is-live', coop.micEnabled && !coop.micMuted);
+      this.coopLobbyMicBar.style.width = `${Math.round(clamp(coop.localVoiceLevel, 0, 1) * 100)}%`;
+
+      const lobbyVmText =
+        coop.voiceMode === 'spatial' ? '语音：3D 近距空间' : '语音：全图对讲';
+      if (this.btnCoopLobbyVoiceMode.textContent !== lobbyVmText) {
+        this.btnCoopLobbyVoiceMode.textContent = lobbyVmText;
+      }
+
+      this.coopVoiceAttractsRoom.checked = coop.voiceAttractsStalker;
+      this.coopVoiceAttractsRoom.disabled = coop.role !== 'host';
+
+      const isHost = coop.role === 'host';
+      const hasTwo = coop.members.length >= 2;
+      this.btnCoopStartMatch.style.display = isHost ? '' : 'none';
+      this.btnCoopStartMatch.disabled = !hasTwo;
+      this.btnCoopStartMatch.textContent = hasTwo ? '开始双人逃生' : '等待队友加入 (1/2)';
+      this.coopGuestWaitNote.classList.toggle('is-visible', !isHost);
+    }
+  }
+
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private readPlayerNickname(): string {
+    const raw = this.coopNameInput.value.trim().slice(0, 12);
+    const finalName = raw || '探索者';
+    try {
+      window.localStorage.setItem('hm_player_name', finalName);
+    } catch {
+      // Ignore storage errors
+    }
+    return finalName;
   }
 
   private syncTouchToggleButton(): void {
@@ -1011,18 +1325,34 @@ export class HUDManager {
   }
 
   private syncMenuModeSelection(): void {
+    const isStandard = this.selectedMenuMode === 'standard';
+    const isCoop = this.selectedMenuMode === 'coop';
     const isFree = this.selectedMenuMode === 'free';
-    this.btnModeStandard.classList.toggle('is-selected', !isFree);
-    this.btnModeStandard.setAttribute('aria-pressed', String(!isFree));
+
+    this.btnModeStandard.classList.toggle('is-selected', isStandard);
+    this.btnModeStandard.setAttribute('aria-pressed', String(isStandard));
+    this.btnModeCoop.classList.toggle('is-selected', isCoop);
+    this.btnModeCoop.setAttribute('aria-pressed', String(isCoop));
     this.btnModeFree.classList.toggle('is-selected', isFree);
     this.btnModeFree.setAttribute('aria-pressed', String(isFree));
-    this.btnStartLabel.textContent = '开始游戏';
+
+    this.btnStartLabel.textContent = isCoop ? '双人联机房间' : '开始游戏';
     this.btnStart.classList.toggle('is-free-mode', isFree);
-    this.menuTopModeChip.textContent = isFree ? '自由探索模式' : '标准生存模式';
+    this.btnStart.classList.toggle('is-coop-mode', isCoop);
+
+    this.menuTopModeChip.textContent = isCoop
+      ? '双人联机 · 3D语音'
+      : isFree
+        ? '自由探索模式'
+        : '标准生存模式';
     this.menuTopModeChip.classList.toggle('is-free', isFree);
-    this.menuModeHint.textContent = isFree
-      ? '无追猎者干扰 · 安心熟悉路线与三道门锁'
-      : '持械追猎者跨层巡逻 · 可藏衣柜与床底';
+    this.menuTopModeChip.classList.toggle('is-coop', isCoop);
+
+    this.menuModeHint.textContent = isCoop
+      ? '双人合作分工解谜 · 倒地互救 · 3D 近距空间语音'
+      : isFree
+        ? '无追猎者干扰 · 安心熟悉路线与三道门锁'
+        : '持械追猎者跨层巡逻 · 可藏衣柜与床底';
     this.callbacks.onMenuModeChange?.(this.selectedMenuMode);
   }
 
@@ -1044,6 +1374,16 @@ export class HUDManager {
       { signal },
     );
 
+    this.btnModeCoop.addEventListener(
+      'click',
+      () => {
+        this.btnModeCoop.blur();
+        this.selectedMenuMode = 'coop';
+        this.syncMenuModeSelection();
+      },
+      { signal },
+    );
+
     this.btnModeFree.addEventListener(
       'click',
       () => {
@@ -1059,10 +1399,145 @@ export class HUDManager {
       () => {
         this.btnStart.blur();
         this.setGuideModalOpen(false);
+        if (this.selectedMenuMode === 'coop') {
+          this.setCoopModalOpen(true);
+          return;
+        }
         this.callbacks.onStartGame(this.selectedMenuMode);
       },
       { signal },
     );
+
+    // Co-op Room Modal & Voice Controls
+    this.btnCoopClose.addEventListener(
+      'click',
+      () => {
+        this.btnCoopClose.blur();
+        this.setCoopModalOpen(false);
+      },
+      { signal },
+    );
+
+    this.coopModal.addEventListener(
+      'click',
+      (ev) => {
+        if (ev.target === this.coopModal) {
+          this.setCoopModalOpen(false);
+        }
+      },
+      { signal },
+    );
+
+    this.btnCoopCreate.addEventListener(
+      'click',
+      () => {
+        this.btnCoopCreate.blur();
+        const name = this.readPlayerNickname();
+        this.callbacks.onCreateCoopRoom?.(name, this.coopVoiceAttractsCreate.checked);
+      },
+      { signal },
+    );
+
+    this.btnCoopJoin.addEventListener(
+      'click',
+      () => {
+        this.btnCoopJoin.blur();
+        const code = this.coopCodeInput.value.trim().toUpperCase();
+        if (!code) {
+          this.showToast('请输入 4 位房间码', 'warn');
+          this.coopCodeInput.focus();
+          return;
+        }
+        const name = this.readPlayerNickname();
+        this.callbacks.onJoinCoopRoom?.(code, name);
+      },
+      { signal },
+    );
+
+    this.coopCodeInput.addEventListener(
+      'keydown',
+      (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          this.btnCoopJoin.click();
+        }
+      },
+      { signal },
+    );
+
+    this.btnCoopCopyLink.addEventListener(
+      'click',
+      () => {
+        this.btnCoopCopyLink.blur();
+        if (!this.lastCoopRoomCode) return;
+        const shareUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(this.lastCoopRoomCode)}`;
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard
+            .writeText(shareUrl)
+            .then(() => this.showToast(`已复制邀请链接（房间 ${this.lastCoopRoomCode}）`, 'success'))
+            .catch(() => this.showToast(`房间码：${this.lastCoopRoomCode}`, 'info'));
+        } else {
+          this.showToast(`房间码：${this.lastCoopRoomCode}`, 'info');
+        }
+      },
+      { signal },
+    );
+
+    this.btnCoopLobbyMic.addEventListener(
+      'click',
+      () => {
+        this.btnCoopLobbyMic.blur();
+        this.callbacks.onToggleMic?.();
+      },
+      { signal },
+    );
+
+    this.btnCoopLobbyVoiceMode.addEventListener(
+      'click',
+      () => {
+        this.btnCoopLobbyVoiceMode.blur();
+        this.callbacks.onToggleVoiceMode?.();
+      },
+      { signal },
+    );
+
+    this.coopVoiceAttractsRoom.addEventListener(
+      'change',
+      () => {
+        this.callbacks.onSetCoopVoiceAttracts?.(this.coopVoiceAttractsRoom.checked);
+      },
+      { signal },
+    );
+
+    this.btnCoopStartMatch.addEventListener(
+      'click',
+      () => {
+        this.btnCoopStartMatch.blur();
+        this.callbacks.onStartCoopMatch?.();
+      },
+      { signal },
+    );
+
+    this.btnCoopLeave.addEventListener(
+      'click',
+      () => {
+        this.btnCoopLeave.blur();
+        this.callbacks.onLeaveCoopRoom?.();
+      },
+      { signal },
+    );
+
+    this.bindTouchAction(this.btnHudMic, () => {
+      this.callbacks.onToggleMic?.();
+    });
+
+    this.bindTouchAction(this.btnHudVoiceMode, () => {
+      this.callbacks.onToggleVoiceMode?.();
+    });
+
+    this.bindTouchAction(this.btnHudPing, () => {
+      this.callbacks.onSendQuickPing?.('gather');
+    });
 
     const openGuide = (btn: HTMLButtonElement): void => {
       btn.blur();
@@ -1097,8 +1572,12 @@ export class HUDManager {
     window.addEventListener(
       'keydown',
       (ev) => {
-        if (ev.code === 'Escape' && this.menuGuideModal.classList.contains('is-open')) {
-          this.setGuideModalOpen(false);
+        if (ev.code === 'Escape') {
+          if (this.menuGuideModal.classList.contains('is-open')) {
+            this.setGuideModalOpen(false);
+          } else if (this.coopModal.classList.contains('is-open')) {
+            this.setCoopModalOpen(false);
+          }
         }
       },
       { signal },
@@ -1126,6 +1605,10 @@ export class HUDManager {
       'click',
       () => {
         this.modeSwitchPauseButton.blur();
+        if (this.currentMode === 'coop') {
+          this.callbacks.onLeaveCoopRoom?.();
+          return;
+        }
         const nextMode: GameMode = this.currentMode === 'free' ? 'standard' : 'free';
         this.selectedMenuMode = nextMode;
         this.syncMenuModeSelection();
@@ -1576,6 +2059,35 @@ export class HUDManager {
           </div>
         </div>
 
+        <div class="hm-coop-panel" aria-label="双人联机与语音状态">
+          <div class="hm-coop-hud-top">
+            <div class="hm-coop-teammate-row">
+              <span class="hm-coop-hud-dot" data-hm="coop-hud-dot" aria-hidden="true"></span>
+              <span class="hm-coop-hud-name" data-hm="coop-hud-name">队友</span>
+            </div>
+            <span class="hm-coop-hud-room" data-hm="coop-hud-room">联机</span>
+          </div>
+          <div class="hm-coop-hud-loc" data-hm="coop-hud-loc">1F 大门前厅 · 1m</div>
+          <div class="hm-coop-hud-actions">
+            <button id="btn-hud-mic" type="button" class="hm-coop-mini-btn" title="切换麦克风 (V)">
+              ${MENU_SVG_ICONS.micOff}<span>[V] 开麦</span>
+            </button>
+            <button id="btn-hud-voice-mode" type="button" class="hm-coop-mini-btn is-live" title="切换 3D 近距空间语音 / 全图对讲 (B)">
+              [B] 3D空间
+            </button>
+            <button id="btn-hud-ping" type="button" class="hm-coop-mini-btn" title="发送位置集合信号 (Q)">
+              [Q] 信号
+            </button>
+          </div>
+          <div class="hm-hud-mic-track" aria-hidden="true">
+            <div class="hm-hud-mic-fill" data-hm="hud-mic-bar"></div>
+          </div>
+        </div>
+
+        <div class="hm-downed-banner" role="alert">
+          你已被追猎者击倒！剩余 <strong data-hm="downed-timer">45</strong> 秒 · 呼唤队友靠近按 [E] 救援
+        </div>
+
         <div class="hm-inventory-wrap">
           <div class="hm-selected-hint">
             <span class="hm-selected-desc" data-hm="selected-desc"></span>
@@ -1658,6 +2170,15 @@ export class HUDManager {
               <span>标准模式 · 追猎者</span>
             </button>
             <button
+              id="btn-mode-coop"
+              type="button"
+              class="hm-capsule-tab hm-capsule-tab-coop"
+              aria-pressed="false"
+            >
+              <span class="hm-tab-icon">${MENU_SVG_ICONS.coop}</span>
+              <span>双人联机 · 3D语音</span>
+            </button>
+            <button
               id="btn-mode-free"
               type="button"
               class="hm-capsule-tab hm-capsule-tab-free"
@@ -1696,6 +2217,126 @@ export class HUDManager {
           </div>
         </div>
 
+        <!-- 2P Co-op Room & 3D Voice Lobby Modal -->
+        <div
+          id="menu-coop-modal"
+          class="hm-coop-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="coop-modal-title"
+          aria-hidden="true"
+        >
+          <div class="hm-coop-card">
+            <div class="hm-guide-header">
+              <div>
+                <div class="hm-guide-eyebrow">2P CO-OP · 3D PROXIMITY VOICE</div>
+                <h2 id="coop-modal-title" class="hm-guide-title">双人合作逃生房间</h2>
+              </div>
+              <button
+                id="btn-coop-close"
+                type="button"
+                class="hm-guide-close"
+                aria-label="关闭联机窗口"
+              >
+                ✕
+              </button>
+            </div>
+
+            <!-- View 1: Create or Join Room -->
+            <div class="hm-coop-view is-active" data-hm="coop-pre-view">
+              <div class="hm-coop-name-row">
+                <label for="coop-name-input">你的昵称</label>
+                <input
+                  id="coop-name-input"
+                  class="hm-coop-input"
+                  type="text"
+                  maxlength="12"
+                  placeholder="探索者"
+                  value="探索者"
+                />
+              </div>
+
+              <div class="hm-coop-split">
+                <div class="hm-coop-box">
+                  <h3>创建新房间</h3>
+                  <p>生成 4 位房间码与邀请链接，分享给好友一键进房，房主控制开局与语音规则。</p>
+                  <label class="hm-coop-toggle-row">
+                    <input id="coop-voice-attracts-create" type="checkbox" checked />
+                    <span>尖叫引怪（大声说话吸引追猎者）</span>
+                  </label>
+                  <button id="btn-coop-create" type="button" class="hm-btn hm-btn-primary">
+                    创建双人房间
+                  </button>
+                </div>
+
+                <div class="hm-coop-box">
+                  <h3>加入好友房间</h3>
+                  <p>输入好友发来的 4 位房间码，立即加入同一栋古宅分工逃生。</p>
+                  <input
+                    id="coop-code-input"
+                    class="hm-coop-input hm-coop-code-input"
+                    type="text"
+                    maxlength="6"
+                    placeholder="房间码"
+                    autocomplete="off"
+                  />
+                  <button id="btn-coop-join" type="button" class="hm-btn hm-btn-secondary">
+                    加入房间
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- View 2: Inside Waiting Room -->
+            <div class="hm-coop-view" data-hm="coop-lobby-view">
+              <div class="hm-coop-room-banner">
+                <div>
+                  <div class="hm-coop-room-code-label">房间码 · 分享给好友</div>
+                  <div class="hm-coop-room-code" data-hm="coop-room-code">----</div>
+                  <div class="hm-coop-ping" data-hm="coop-ping">已连接房间服务器</div>
+                </div>
+                <button id="btn-coop-copy-link" type="button" class="hm-btn hm-btn-secondary">
+                  复制邀请链接
+                </button>
+              </div>
+
+              <div class="hm-coop-members" data-hm="coop-members-list"></div>
+
+              <div class="hm-coop-voice-box">
+                <div class="hm-coop-voice-controls">
+                  <button id="btn-coop-lobby-mic" type="button" class="hm-coop-mini-btn">
+                    开启麦克风试音
+                  </button>
+                  <button id="btn-coop-lobby-voice-mode" type="button" class="hm-coop-mini-btn is-live">
+                    语音：3D 近距空间
+                  </button>
+                  <div class="hm-mic-meter" title="实时麦克风音量">
+                    <div class="hm-mic-meter-fill" data-hm="coop-lobby-mic-bar"></div>
+                  </div>
+                </div>
+                <label class="hm-coop-toggle-row">
+                  <input id="coop-voice-attracts-room" type="checkbox" checked />
+                  <span>尖叫引怪：麦克风音量过大时吸引追猎者跨层赶来（房主可调）</span>
+                </label>
+              </div>
+
+              <div class="hm-coop-footer">
+                <button id="btn-coop-leave" type="button" class="hm-btn hm-btn-ghost">
+                  离开房间
+                </button>
+                <div class="hm-coop-guest-wait" data-hm="coop-guest-wait">
+                  等待房主开始游戏...
+                </div>
+                <button id="btn-coop-start-match" type="button" class="hm-btn hm-btn-primary" disabled>
+                  等待队友加入 (1/2)
+                </button>
+              </div>
+            </div>
+
+            <div class="hm-coop-error" data-hm="coop-modal-error" role="alert"></div>
+          </div>
+        </div>
+
         <!-- Dismissible Survival Guide Modal -->
         <div
           id="menu-guide-modal"
@@ -1722,7 +2363,7 @@ export class HUDManager {
             </div>
 
             <p class="hm-guide-intro">
-              楼上木地板正吱呀作响——在提刀追猎者循声而来之前，破解一楼大门的三重封锁，逃出生天。支持键鼠与移动端双摇杆触控。
+              楼上木地板正吱呀作响——在提刀追猎者循声而来之前，破解一楼大门的三重封锁，逃出生天。支持单人潜行、双人合作（含 3D 空间语音与倒地互救）以及移动端触控。
             </p>
 
             <div class="hm-briefing-grid">
@@ -1735,16 +2376,16 @@ export class HUDManager {
                 </ol>
               </div>
               <div class="hm-briefing-box">
-                <h3 class="hm-briefing-heading">生存操作</h3>
+                <h3 class="hm-briefing-heading">生存与联机操作</h3>
                 <div class="hm-controls-list">
                   <div class="hm-ctrl-row"><kbd>W A S D</kbd><span>移动脚步</span></div>
                   <div class="hm-ctrl-row"><kbd>Shift</kbd><span>奔跑（耗体力且发声）</span></div>
                   <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行 / 钻桌底</span></div>
                   <div class="hm-ctrl-row"><kbd>F</kbd><span>开关手电筒</span></div>
-                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 进出衣柜与钻床底</span></div>
-                  <div class="hm-ctrl-row"><kbd>1 - 3</kbd><span>切换随身物品</span></div>
-                  <div class="hm-ctrl-row"><kbd>G</kbd><span>丢弃物品制造声响引怪</span></div>
-                  <div class="hm-ctrl-row"><kbd>Esc</kbd><span>暂停与模式切换</span></div>
+                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 躲藏 / 扶起倒地队友</span></div>
+                  <div class="hm-ctrl-row"><kbd>1 - 3 / G</kbd><span>切换或丢弃物品引怪</span></div>
+                  <div class="hm-ctrl-row"><kbd>V / B</kbd><span>联机开麦静音 / 切 3D 近距与对讲</span></div>
+                  <div class="hm-ctrl-row"><kbd>Q / Esc</kbd><span>发送定位信号 / 暂停菜单</span></div>
                 </div>
               </div>
             </div>
@@ -1797,8 +2438,8 @@ export class HUDManager {
       <section class="hm-overlay hm-screen-dead" aria-label="死亡结算">
         <div class="hm-modal-card hm-dead-card">
           <div class="hm-dead-eyebrow">狩猎终结</div>
-          <h2 class="hm-dead-title">你死在了空宅之中</h2>
-          <p class="hm-dead-cause">追猎者的利刃终结了你的逃亡</p>
+          <h2 class="hm-dead-title" data-hm="death-title">你死在了空宅之中</h2>
+          <p class="hm-dead-cause" data-hm="death-cause">追猎者的利刃终结了你的逃亡</p>
 
           <div class="hm-stats-grid">
             <div class="hm-stat-item">

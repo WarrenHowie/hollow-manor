@@ -944,6 +944,10 @@ export class PuzzleManager {
         toast(message, 'warning');
         return { handled: false, toast: message, tone: 'warning' };
       }
+
+      case 'revive': {
+        return { handled: false };
+      }
     }
   }
 
@@ -1027,6 +1031,50 @@ export class PuzzleManager {
     inventory.syncDrawerItems(world.drawers);
 
     return placements;
+  }
+
+  /**
+   * Mirrors remote teammate prying open the 2F sealed crate.
+   */
+  applyRemoteCrateOpened(world: WorldInstance, inventory: InventorySystem): void {
+    if (this.crateOpened) return;
+    this.crateOpened = true;
+    world.setCrateOpened(true);
+    inventory.revealCrateItems();
+  }
+
+  /**
+   * Mirrors remote teammate installing fuse or pulling the 3F breaker switch.
+   */
+  applyRemoteBreakerState(
+    world: WorldInstance,
+    fuseInstalled: boolean,
+    shutterOpen: boolean,
+  ): void {
+    if (fuseInstalled) {
+      this.fuseInstalled = true;
+    }
+    if (shutterOpen) {
+      this.locks.shutterOpen = true;
+    }
+    world.setBreakerState(this.fuseInstalled, this.locks.shutterOpen);
+    world.setExitLockVisuals(this.getLocks(), this.exitOpened);
+  }
+
+  /**
+   * Mirrors remote teammate unlocking exit locks or opening the main exit door.
+   */
+  applyRemoteExitLocks(
+    world: WorldInstance,
+    locks: Partial<ExitLocksState>,
+    exitOpened?: boolean,
+  ): void {
+    if (locks.shutterOpen !== undefined) this.locks.shutterOpen = locks.shutterOpen;
+    if (locks.chainCut !== undefined) this.locks.chainCut = locks.chainCut;
+    if (locks.mainUnlocked !== undefined) this.locks.mainUnlocked = locks.mainUnlocked;
+    if (exitOpened !== undefined) this.exitOpened = exitOpened;
+    world.setBreakerState(this.fuseInstalled, this.locks.shutterOpen);
+    world.setExitLockVisuals(this.getLocks(), this.exitOpened);
   }
 
   /**

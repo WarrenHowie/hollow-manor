@@ -10,6 +10,7 @@ import {
   dist3D,
   getFloorFromY,
   lerp,
+  lerpAngle,
   normalizeAngle,
 } from '../core/math.ts';
 import type {
@@ -35,13 +36,20 @@ import {
   findWaypointPath,
 } from './pathfinding.ts';
 
+export interface CoopTargetPlayer {
+  peerId: string;
+  snapshot: PlayerSnapshot;
+  isDowned: boolean;
+  immune?: boolean;
+}
+
 export interface StalkerCallbacks {
   onFootstep?: (position: Vec3Like, floor: FloorNumber) => void;
   onDoorOpened?: (door: DoorObject, distanceToPlayer: number) => void;
   onPlayerSpotted?: () => void;
-  onPullPlayerFromHide?: (spot: HideSpot, stalkerFacePos: Vec3Like) => void;
-  onAttackStart?: (stalkerFacePos: Vec3Like) => void;
-  onPlayerKilled?: () => void;
+  onPullPlayerFromHide?: (spot: HideSpot, stalkerFacePos: Vec3Like, targetPeerId?: string) => void;
+  onAttackStart?: (stalkerFacePos: Vec3Like, targetPeerId?: string) => void;
+  onPlayerKilled?: (targetPeerId?: string) => void;
 }
 
 interface StalkerRig {
@@ -1870,6 +1878,9 @@ export class StalkerAI {
 
   private attackTimer = 0;
   private attackKillFired = false;
+  private activeTargetPeerId: string | undefined = undefined;
+  private postStrikeCooldown = 0;
+  private lastMovedSpeed = 0;
 
   private stridePhase = 0;
   private lastStepHalfCycle = 0;
@@ -1917,6 +1928,9 @@ export class StalkerAI {
 
     this.attackTimer = 0;
     this.attackKillFired = false;
+    this.activeTargetPeerId = undefined;
+    this.postStrikeCooldown = 0;
+    this.lastMovedSpeed = 0;
 
     this.stridePhase = 0;
     this.lastStepHalfCycle = 0;
@@ -2014,6 +2028,7 @@ export class StalkerAI {
     world: WorldInstance,
     player: PlayerSnapshot,
     elapsedSec: number,
+    coopTargets?: CoopTargetPlayer[],
   ): void {
     const safeDt = clamp(dt, 0, MAX_DELTA_TIME);
     this.lastWorld = world;
@@ -2022,42 +2037,91 @@ export class StalkerAI {
     this.animTime += safeDt;
 
     this.floor = getFloorFromY(this.position.y);
+
+    // Choose active pursuit target (single-player uses `player`; 2P co-op picks best standing target)
+    let activePlayer: PlayerSnapshot = player;
+    let activePeerId: string | undefined = undefined;
+    let hasEligibleTarget = true;
+
+    if (coopTargets && coopTargets.length > 0) {
+      const standing = coopTargets.filter((t) => !t.isDowned && !t.immune);
+      if (standing.length === 0) {
+        hasEligibleTarget = false;
+        activePlayer = coopTargets[0].snapshot;
+        activePeerId = coopTargets[0].peerId;
+      } else {
+        // Prefer currently visible standing player, otherwise closest standing player
+        let best = standing[0];
+        let bestScore = Infinity;
+        for (const candidate of standing) {
+          const d = dist3D(this.position, candidate.snapshot.position);
+          const visible =
+            candidate.snapshot.hidingSpotId === null &&
+            this.canSeePoint(
+              world,
+              candidate.snapshot.position,
+              candidate.snapshot.eyePosition,
+              candidate.snapshot.flashlightOn,
+            );
+          const score = visible ? d - 100 : d;
+          if (score < bestScore) {
+            bestScore = score;
+            best = candidate;
+          }
+        }
+        activePlayer = best.snapshot;
+        activePeerId = best.peerId;
+      }
+    }
+
+    this.activeTargetPeerId = activePeerId;
     this.distanceToPlayer = dist3D(this.position, player.position);
 
     // Always allow automatic door opening when walking near a closed door
     this.tryOpenNearbyDoors(world, player);
 
-    // Attacking state: dramatic overhead windup + downward slash -> kill
+    // Attacking state: dramatic overhead windup + downward slash -> kill / down
     if (this.state === 'attacking') {
-      this.facePosition(player.position, safeDt, 16);
+      this.facePosition(activePlayer.position, safeDt, 16);
       this.attackTimer += safeDt;
       if (
         this.attackTimer >= STALKER_CONFIG.attackWindupSec &&
         !this.attackKillFired
       ) {
         this.attackKillFired = true;
-        this.callbacks.onPlayerKilled?.();
+        this.callbacks.onPlayerKilled?.(this.activeTargetPeerId);
       }
+      this.lastMovedSpeed = 0;
       this.syncMeshAndAnimate(safeDt, 0);
       return;
     }
 
-    // Spawn protection grace period: calm patrol only, never aggro/attack
-    if (elapsedSec < STALKER_CONFIG.spawnProtectionSec) {
+    if (this.postStrikeCooldown > 0) {
+      this.postStrikeCooldown = Math.max(0, this.postStrikeCooldown - safeDt);
+      const movedSpeed = this.updatePatrol(safeDt, world);
+      this.lastMovedSpeed = movedSpeed;
+      this.syncMeshAndAnimate(safeDt, movedSpeed);
+      return;
+    }
+
+    // Spawn protection grace period or no standing co-op targets: calm patrol only
+    if (elapsedSec < STALKER_CONFIG.spawnProtectionSec || !hasEligibleTarget) {
       this.hasDirectLOS = false;
       this.witnessedHideSpotId = null;
-      this.lastPlayerHidingSpotId = player.hidingSpotId;
+      this.lastPlayerHidingSpotId = activePlayer.hidingSpotId;
       this.hadDirectSightRecentlyTimer = 0;
       const movedSpeed = this.updatePatrol(safeDt, world);
+      this.lastMovedSpeed = movedSpeed;
       this.syncMeshAndAnimate(safeDt, movedSpeed);
       return;
     }
 
     // --- Perception & Hiding Witness Logic ---
-    this.updatePerception(safeDt, world, player);
+    this.updatePerception(safeDt, world, activePlayer);
 
     // Check lethal attack initiation before movement
-    if (this.tryStartLethalAttack(world, player)) {
+    if (this.tryStartLethalAttack(world, activePlayer)) {
+      this.lastMovedSpeed = 0;
       this.syncMeshAndAnimate(safeDt, 0);
       return;
     }
@@ -2066,7 +2130,7 @@ export class StalkerAI {
     let movedSpeed = 0;
     switch (this.state) {
       case 'chase':
-        movedSpeed = this.updateChase(safeDt, world, player);
+        movedSpeed = this.updateChase(safeDt, world, activePlayer);
         break;
       case 'investigate':
         movedSpeed = this.updateInvestigate(safeDt, world);
@@ -2082,8 +2146,81 @@ export class StalkerAI {
 
     // Re-check lethal attack right after closing distance this frame
     this.distanceToPlayer = dist3D(this.position, player.position);
-    this.tryStartLethalAttack(world, player);
+    this.tryStartLethalAttack(world, activePlayer);
 
+    this.lastMovedSpeed = movedSpeed;
+    this.syncMeshAndAnimate(safeDt, movedSpeed);
+  }
+
+  /**
+   * Called in 2P co-op after downing one survivor while the other survivor is still alive,
+   * giving a brief cooldown so the Stalker moves off to patrol/hunt instead of camping.
+   */
+  public recoverAfterCoopHit(world: WorldInstance, cooldownSec = 3.2): void {
+    this.state = 'patrol';
+    this.attackTimer = 0;
+    this.attackKillFired = false;
+    this.hasDirectLOS = false;
+    this.witnessedHideSpotId = null;
+    this.hadDirectSightRecentlyTimer = 0;
+    this.postStrikeCooldown = cooldownSec;
+    this.assignNextPatrolPath(world);
+  }
+
+  public getNetworkState(): {
+    position: Vec3Like;
+    yaw: number;
+    floor: FloorNumber;
+    state: StalkerState;
+    speed: number;
+    attackProgress: number;
+  } {
+    return {
+      position: { ...this.position },
+      yaw: this.yaw,
+      floor: this.floor,
+      state: this.state,
+      speed: this.lastMovedSpeed,
+      attackProgress:
+        this.state === 'attacking'
+          ? clamp(this.attackTimer / STALKER_CONFIG.attackWindupSec, 0, 1)
+          : 0,
+    };
+  }
+
+  /**
+   * Guest-side smooth visual mirror of the Host's authoritative Stalker state.
+   */
+  public applyNetworkState(
+    dt: number,
+    targetPos: Vec3Like,
+    targetYaw: number,
+    targetState: StalkerState,
+    movedSpeed: number,
+    attackProgress: number,
+    localPlayerPos: Vec3Like,
+  ): void {
+    const safeDt = clamp(dt, 0, MAX_DELTA_TIME);
+    this.animTime += safeDt;
+    const jumpDist = dist3D(this.position, targetPos);
+    if (!this.hasUpdated || jumpDist > 5.0) {
+      this.position = { ...targetPos };
+      this.yaw = normalizeAngle(targetYaw);
+      this.hasUpdated = true;
+    } else {
+      const alpha = 1 - Math.exp(-14 * safeDt);
+      this.position.x = lerp(this.position.x, targetPos.x, alpha);
+      this.position.y = lerp(this.position.y, targetPos.y, alpha);
+      this.position.z = lerp(this.position.z, targetPos.z, alpha);
+      this.yaw = lerpAngle(this.yaw, targetYaw, alpha);
+    }
+
+    this.floor = getFloorFromY(this.position.y);
+    this.state = targetState;
+    this.attackTimer = attackProgress * STALKER_CONFIG.attackWindupSec;
+    this.distanceToPlayer = dist3D(this.position, localPlayerPos);
+    this.hasDirectLOS = targetState === 'chase' || targetState === 'attacking';
+    this.lastMovedSpeed = movedSpeed;
     this.syncMeshAndAnimate(safeDt, movedSpeed);
   }
 
@@ -2353,7 +2490,7 @@ export class StalkerAI {
         this.facePosition(targetPos, 1, 100);
         const facePos = this.getFaceWorldPosition();
         if (spot) {
-          this.callbacks.onPullPlayerFromHide?.(spot, facePos);
+          this.callbacks.onPullPlayerFromHide?.(spot, facePos, this.activeTargetPeerId);
         }
         this.beginAttack(facePos);
         return true;
@@ -2390,7 +2527,7 @@ export class StalkerAI {
     this.attackKillFired = false;
     this.path = [];
     this.pathIndex = 0;
-    this.callbacks.onAttackStart?.(facePos);
+    this.callbacks.onAttackStart?.(facePos, this.activeTargetPeerId);
   }
 
   private updatePatrol(dt: number, world: WorldInstance): number {

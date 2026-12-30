@@ -241,6 +241,7 @@ export class PlayerController {
   private deathTargetPos: Vec3Like | null = null;
   private deathElapsed = 0;
   private cameraTrauma = 0;
+  private downed = false;
 
   private readonly keysDown = new Set<string>();
   private readonly flashlightDir = new THREE.Vector3(0, 0, 1);
@@ -464,6 +465,7 @@ export class PlayerController {
     this.deathTargetPos = null;
     this.deathElapsed = 0;
     this.cameraTrauma = 0;
+    this.downed = false;
 
     this.keysDown.clear();
 
@@ -554,7 +556,7 @@ export class PlayerController {
     // Crouch resolution with overhead stand-up clearance check
     const controlHeld =
       this.keysDown.has('ControlLeft') || this.keysDown.has('ControlRight');
-    const wantsCrouch = this.crouchToggled || controlHeld;
+    const wantsCrouch = this.downed || this.crouchToggled || controlHeld;
 
     if (wantsCrouch) {
       this.isCrouching = true;
@@ -592,6 +594,7 @@ export class PlayerController {
       this.keysDown.has('ShiftRight') ||
       this.virtualSprint;
     const canSprint =
+      !this.downed &&
       hasMoveInput &&
       sprintHeld &&
       !this.isCrouching &&
@@ -613,11 +616,13 @@ export class PlayerController {
       this.regenerateStamina(safeDt);
     }
 
-    const moveSpeed = this.isCrouching
-      ? PLAYER_CONFIG.crouchSpeed
-      : this.isSprinting
-        ? PLAYER_CONFIG.sprintSpeed
-        : PLAYER_CONFIG.walkSpeed;
+    const moveSpeed = this.downed
+      ? 0.85
+      : this.isCrouching
+        ? PLAYER_CONFIG.crouchSpeed
+        : this.isSprinting
+          ? PLAYER_CONFIG.sprintSpeed
+          : PLAYER_CONFIG.walkSpeed;
 
     const currentHeight = this.isCrouching
       ? PLAYER_CONFIG.crouchHeight
@@ -727,10 +732,12 @@ export class PlayerController {
 
     this.floor = getFloorFromY(this.position.y);
 
-    // Smooth eye height transition for crouching/standing
-    const targetEyeHeight = this.isCrouching
-      ? PLAYER_CONFIG.crouchEyeHeight
-      : PLAYER_CONFIG.standEyeHeight;
+    // Smooth eye height transition for crouching/standing/downed
+    const targetEyeHeight = this.downed
+      ? 0.54
+      : this.isCrouching
+        ? PLAYER_CONFIG.crouchEyeHeight
+        : PLAYER_CONFIG.standEyeHeight;
     this.currentEyeHeight = lerp(
       this.currentEyeHeight,
       targetEyeHeight,
@@ -953,6 +960,30 @@ export class PlayerController {
 
   public updateDeathTarget(stalkerFacePos: Vec3Like): void {
     this.deathTargetPos = { ...stalkerFacePos };
+  }
+
+  public setDowned(downed: boolean): void {
+    if (this.downed === downed) return;
+    this.downed = downed;
+    if (downed) {
+      if (this.wardrobeSpot) {
+        this.exitWardrobe();
+      }
+      this.underFurnitureSpot = null;
+      this.isCrouching = true;
+      this.crouchToggled = false;
+      this.isSprinting = false;
+      this.cameraTrauma = 0.65;
+    } else {
+      this.crouchToggled = false;
+      this.isCrouching = false;
+      this.stamina = Math.max(this.stamina, PLAYER_CONFIG.maxStamina * 0.6);
+      this.staminaExhausted = false;
+    }
+  }
+
+  public isDowned(): boolean {
+    return this.downed;
   }
 
   public toggleFlashlight(): void {
