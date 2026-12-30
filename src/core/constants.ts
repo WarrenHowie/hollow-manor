@@ -52,6 +52,25 @@ export const STALKER_CONFIG = {
   spawnProtectionSec: 5.0,
 } as const;
 
+export const VERSUS_CONFIG = {
+  survivorMaxHp: 2,
+  headstartSeconds: 5.0,
+  stalkerWalkSpeed: 3.65,
+  stalkerSprintSpeed: 4.75,
+  stalkerStaminaDrain: 24,
+  stalkerStaminaRegen: 20,
+  stalkerEyeHeight: 1.9,
+  stalkerAttackRange: 2.25,
+  stalkerAttackCooldown: 1.35,
+  stalkerHitRecoverySec: 1.75,
+  stalkerHitRecoverySpeedMult: 0.52,
+  survivorHitBoostSec: 2.35,
+  survivorHitBoostMult: 1.24,
+  stalkerSenseCooldown: 16.0,
+  stalkerSenseDuration: 3.5,
+  stalkerHideCheckCooldown: 1.1,
+} as const;
+
 export const NOISE_RADII = {
   crouchStep: 0,
   walkStep: 4.5,

@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { WebSocket } from 'ws';
 import { lerpAngle, normalizeAngle } from '../src/core/math.ts';
+import {
+  decodeP2PSignalToken,
+  encodeP2PSignalToken,
+  extractP2PToken,
+  isP2PAnswerToken,
+  isP2POfferToken,
+} from '../src/net/p2pToken.ts';
+import {
+  cameraYawToStalkerMeshYaw,
+  describeSoundForStalker,
+  evaluateStalkerSlashHit,
+} from '../src/gameplay/versusRules.ts';
+import {
+  adaptCopyForTouch,
+  computeTouchLookDelta,
+  mapTouchToStageAxes,
+} from '../src/ui/touchHelpers.ts';
+import type { ColliderBox } from '../src/core/types.ts';
 
 function waitForHealth(port: number, timeoutMs = 8000): Promise<{ ok: boolean; rooms: number }> {
   const deadline = Date.now() + timeoutMs;
@@ -169,4 +187,250 @@ test('server.mjs WebSocket room lifecycle: create, join, start_match, relay, voi
     proc.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 150));
   }
+});
+
+test('p2pToken encodes/decodes Option B offer & answer tokens cleanly including noisy chat copy & URLs', async () => {
+  const sampleSdp = [
+    'v=0',
+    'o=- 524918230129384 2 IN IP4 127.0.0.1',
+    's=-',
+    't=0 0',
+    'a=group:BUNDLE 0',
+    'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+    'c=IN IP4 0.0.0.0',
+    'a=ice-ufrag:AbCd',
+    'a=ice-pwd:supersecretpassword123456',
+    'a=candidate:1 1 udp 2122260223 192.168.1.5 54321 typ host',
+    '',
+  ].join('\r\n');
+
+  const compressedOffer = await encodeP2PSignalToken({
+    kind: 'offer',
+    sdp: sampleSdp,
+    roomCode: 'P2P8',
+    name: '古宅房主',
+    peerId: 'p2p_host_001',
+    matchMode: 'versus',
+    stalkerSeat: 'guest',
+    voiceAttractsStalker: false,
+  });
+  assert.ok(compressedOffer.startsWith('HMO1.'), `Expected HMO1 prefix, got ${compressedOffer.slice(0, 8)}`);
+  assert.equal(isP2POfferToken(compressedOffer), true);
+  assert.equal(isP2PAnswerToken(compressedOffer), false);
+
+  // Extract from surrounding WeChat-style message
+  const chatMsg = `来空宅逃生开黑！直接复制整段： ${compressedOffer} （通道B免代理）`;
+  assert.equal(extractP2PToken(chatMsg), compressedOffer);
+  const decodedFromChat = await decodeP2PSignalToken(chatMsg);
+  assert.equal(decodedFromChat.kind, 'offer');
+  assert.equal(decodedFromChat.sdp, sampleSdp);
+  assert.equal(decodedFromChat.roomCode, 'P2P8');
+  assert.equal(decodedFromChat.name, '古宅房主');
+  assert.equal(decodedFromChat.matchMode, 'versus');
+  assert.equal(decodedFromChat.stalkerSeat, 'guest');
+  assert.equal(decodedFromChat.voiceAttractsStalker, false);
+
+  // Extract from invite URL query parameter
+  const inviteUrl = `https://warrenhowie.github.io/hollow-manor/?channel=p2p&p2p=${encodeURIComponent(compressedOffer)}`;
+  assert.equal(extractP2PToken(inviteUrl), compressedOffer);
+
+  // Uncompressed fallback format (HMA0)
+  const rawAnswer = await encodeP2PSignalToken(
+    {
+      kind: 'answer',
+      sdp: sampleSdp,
+      roomCode: 'P2P8',
+      name: '直连好友',
+      peerId: 'p2p_guest_002',
+    },
+    true,
+  );
+  assert.ok(rawAnswer.startsWith('HMA0.'));
+  assert.equal(isP2PAnswerToken(rawAnswer), true);
+  const decodedAnswer = await decodeP2PSignalToken(rawAnswer);
+  assert.equal(decodedAnswer.kind, 'answer');
+  assert.equal(decodedAnswer.name, '直连好友');
+  assert.equal(decodedAnswer.sdp, sampleSdp);
+
+  // Reject garbage input
+  await assert.rejects(() => decodeP2PSignalToken('not-a-valid-token'));
+});
+
+test('server.mjs 1v1 Versus room options, seat swap, and match_start propagation', async () => {
+  const port = 18090;
+  const proc = spawn('node', ['server.mjs'], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port) },
+    stdio: 'pipe',
+  });
+
+  let host: TestWsClient | null = null;
+  let guest: TestWsClient | null = null;
+
+  try {
+    await waitForHealth(port);
+    host = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    guest = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    await Promise.all([host.ready(), guest.ready()]);
+    await Promise.all([host.nextOfType('welcome'), guest.nextOfType('welcome')]);
+
+    host.send({
+      type: 'create_room',
+      name: '猎手房主',
+      voiceAttractsStalker: true,
+      matchMode: 'versus',
+      stalkerSeat: 'host',
+    });
+    const created = await host.nextOfType('room_created');
+    assert.equal(created.matchMode, 'versus');
+    assert.equal(created.stalkerSeat, 'host');
+    const code = String(created.code);
+
+    guest.send({ type: 'join_room', code, name: '逃生者访客' });
+    const [joined] = await Promise.all([
+      guest.nextOfType('room_joined'),
+      host.nextOfType('peer_joined'),
+    ]);
+    assert.equal(joined.matchMode, 'versus');
+    assert.equal(joined.stalkerSeat, 'host');
+
+    // Host swaps Stalker seat to guest
+    host.send({ type: 'set_room_options', matchMode: 'versus', stalkerSeat: 'guest' });
+    const [hostOpt, guestOpt] = await Promise.all([
+      host.nextOfType('room_options'),
+      guest.nextOfType('room_options'),
+    ]);
+    assert.equal(hostOpt.stalkerSeat, 'guest');
+    assert.equal(guestOpt.stalkerSeat, 'guest');
+
+    // Match start propagates versus mode & swapped seat
+    host.send({ type: 'start_match', seed: 987654 });
+    const [hostStart, guestStart] = await Promise.all([
+      host.nextOfType('match_start'),
+      guest.nextOfType('match_start'),
+    ]);
+    assert.equal(hostStart.matchMode, 'versus');
+    assert.equal(hostStart.stalkerSeat, 'guest');
+    assert.equal(guestStart.matchMode, 'versus');
+    assert.equal(guestStart.stalkerSeat, 'guest');
+
+    // Versus combat event relay
+    guest.send({
+      type: 'game_event',
+      payload: { kind: 'versus_hit', remainingHp: 1, stalkerFacePos: { x: 0, y: 1.9, z: 0 } },
+    });
+    const relayedHit = await host.nextOfType('game_event');
+    assert.equal((relayedHit.payload as { kind: string; remainingHp: number }).kind, 'versus_hit');
+    assert.equal((relayedHit.payload as { remainingHp: number }).remainingHp, 1);
+  } finally {
+    host?.close();
+    guest?.close();
+    proc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 150));
+  }
+});
+
+test('1v1 Versus yaw mapping and slash hit validation respect range, cone, walls, and concealment', () => {
+  // Camera yaw=0 looks toward -Z; Stalker mesh faces +Z at yaw=0 -> mesh yaw must be +/-PI
+  assert.ok(Math.abs(Math.abs(cameraYawToStalkerMeshYaw(0)) - Math.PI) < 1e-6);
+  // Camera yaw=PI/2 looks toward -X -> mesh yaw=-PI/2 (sin=-1, cos=0 -> -X)
+  assert.ok(Math.abs(cameraYawToStalkerMeshYaw(Math.PI * 0.5) + Math.PI * 0.5) < 1e-6);
+
+  const stalkerPos = { x: 0, y: 0, z: 0 };
+  const stalkerEye = { x: 0, y: 1.9, z: 0 };
+  const survivorInFront = { x: 0, y: 0, z: -1.6 };
+  const survivorInFrontEye = { x: 0, y: 1.6, z: -1.6 };
+
+  // Direct hit in front within range
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, survivorInFront, survivorInFrontEye, null, []),
+    true,
+  );
+
+  // Blocked when survivor is hidden inside wardrobe or under antique bed
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, survivorInFront, survivorInFrontEye, 'wardrobe', []),
+    false,
+  );
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, survivorInFront, survivorInFrontEye, 'bed', []),
+    false,
+  );
+
+  // Missed when survivor is behind Stalker (looking toward -Z, survivor at +Z)
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, { x: 0, y: 0, z: 1.6 }, { x: 0, y: 1.6, z: 1.6 }, null, []),
+    false,
+  );
+
+  // Missed when out of reach or on another floor
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, { x: 0, y: 0, z: -3.2 }, { x: 0, y: 1.6, z: -3.2 }, null, []),
+    false,
+  );
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, { x: 0, y: 4.0, z: -1.2 }, { x: 0, y: 5.6, z: -1.2 }, null, []),
+    false,
+  );
+
+  // Blocked by wall collider between Stalker and Survivor
+  const wall: ColliderBox = {
+    id: 'test_wall',
+    minX: -2,
+    maxX: 2,
+    minY: 0,
+    maxY: 3.5,
+    minZ: -0.9,
+    maxZ: -0.7,
+    blocksVision: true,
+    enabled: true,
+    tag: 'wall',
+  };
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, survivorInFront, survivorInFrontEye, null, [wall]),
+    false,
+  );
+
+  assert.equal(describeSoundForStalker('pry_crate'), '撬开木箱巨响');
+});
+
+test('adaptCopyForTouch eliminates all desktop keyboard prompts cleanly for mobile players', () => {
+  assert.equal(adaptCopyForTouch('[E] 拾取 保险丝'), '点击 拾取 保险丝');
+  assert.equal(adaptCopyForTouch('[E] 推开房门'), '点击 推开房门');
+  assert.equal(adaptCopyForTouch('[E] 钻入床底躲藏'), '点击 钻入床底躲藏');
+  assert.equal(adaptCopyForTouch('背包已满（按 G 丢弃当前物品）'), '背包已满（点击丢弃当前物品）');
+  assert.equal(adaptCopyForTouch('已躲入衣柜（按 E 走出，切勿发出声响）'), '已躲入衣柜（点击交互走出，切勿发出声响）');
+  assert.equal(adaptCopyForTouch('已装入【保险丝】！再次按 E 拉下配电闸以升起 1F 防盗铁闸'), '已装入【保险丝】！再次点击交互拉下配电闸以升起 1F 防盗铁闸');
+  assert.equal(adaptCopyForTouch('剩余 30 秒 · 按 E 立即救援'), '剩余 30 秒 · 点击交互立即救援');
+  assert.ok(!/\[E\]|按\s*E|按\s*G|\[V\]|\[B\]/.test(adaptCopyForTouch('双人合作逃生开始！（按 V 开麦，按 B 切 3D/对讲）')));
+});
+
+test('computeTouchLookDelta scales smoothly with sensitivity and auto-acceleration', () => {
+  const slowNoAccel = computeTouchLookDelta(6, 0, 844, 1.0, false);
+  const slowAuto = computeTouchLookDelta(6, 0, 844, 1.0, true);
+  const fastNoAccel = computeTouchLookDelta(40, 0, 844, 1.0, false);
+  const fastAuto = computeTouchLookDelta(40, 0, 844, 1.0, true);
+
+  // Slow drag remains precise; fast flick gets strong adaptive acceleration boost
+  assert.ok(Math.abs(fastAuto.deltaYaw) > Math.abs(fastNoAccel.deltaYaw) * 1.45);
+  assert.ok(Math.abs(slowAuto.deltaYaw) < Math.abs(slowNoAccel.deltaYaw) * 1.1);
+
+  // Higher sensitivity scales linearly
+  const doubleSens = computeTouchLookDelta(20, 10, 844, 2.0, false);
+  const baseSens = computeTouchLookDelta(20, 10, 844, 1.0, false);
+  assert.ok(Math.abs(doubleSens.deltaYaw - baseSens.deltaYaw * 2) < 1e-6);
+
+  // Narrow portrait phone gets gentle viewport compensation when autoAccel is on
+  const narrowPhone = computeTouchLookDelta(20, 0, 390, 1.0, true);
+  const wideTablet = computeTouchLookDelta(20, 0, 1024, 1.0, true);
+  assert.ok(Math.abs(narrowPhone.deltaYaw) > Math.abs(wideTablet.deltaYaw));
+});
+
+test('mapTouchToStageAxes maps portrait screen coordinates cleanly to +90deg forced-landscape axes', () => {
+  // Normal (non-forced) passes through unchanged
+  assert.deepEqual(mapTouchToStageAxes(14, -22, false), { x: 14, y: -22 });
+  // Forced +90deg clockwise rotation: portrait +Y -> landscape +X; portrait +X -> landscape -Y (up/forward)
+  assert.deepEqual(mapTouchToStageAxes(0, 30, true), { x: 30, y: 0 });
+  assert.deepEqual(mapTouchToStageAxes(25, 0, true), { x: 0, y: -25 });
+  assert.deepEqual(mapTouchToStageAxes(-18, 12, true), { x: 12, y: 18 });
 });

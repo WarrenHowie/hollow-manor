@@ -3,6 +3,7 @@ import {
   FLOOR_HEIGHT,
   NOISE_RADII,
   PLAYER_CONFIG,
+  VERSUS_CONFIG,
 } from '../core/constants.ts';
 import {
   clamp,
@@ -16,6 +17,7 @@ import type {
   PlayerSnapshot,
   SoundEvent,
   Vec3Like,
+  VersusRole,
   WorldInstance,
 } from '../core/types.ts';
 import {
@@ -230,6 +232,7 @@ export class PlayerController {
   private bobOffsetX = 0;
   private breathTime = 0;
   private currentFov = BASE_FOV;
+  private aspectFovOffset = 0;
   private cameraRoll = 0;
   private flashlightLagYaw = 0;
   private flashlightLagPitch = 0;
@@ -242,6 +245,10 @@ export class PlayerController {
   private deathElapsed = 0;
   private cameraTrauma = 0;
   private downed = false;
+  private roleProfile: VersusRole = 'survivor';
+  private speedMultiplier = 1.0;
+  private movementLocked = false;
+  private lastMoveSpeed = 0;
 
   private readonly keysDown = new Set<string>();
   private readonly flashlightDir = new THREE.Vector3(0, 0, 1);
@@ -272,7 +279,12 @@ export class PlayerController {
 
     this.camera =
       options.camera ?? new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.08, 65);
+    this.aspectFovOffset = this.computeAspectFovOffset(aspect);
+    this.currentFov = BASE_FOV + this.aspectFovOffset;
+    this.camera.fov = this.currentFov;
+    this.camera.updateProjectionMatrix();
     this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
 
     // Primary flashlight: ONLY shadow-casting light in the game (calibrated for Three.js r172 physical units)
     this.flashlight = new THREE.SpotLight(
@@ -292,7 +304,7 @@ export class PlayerController {
     this.flashlight.shadow.bias = -0.0004;
     this.flashlight.shadow.normalBias = 0.02;
     this.flashlight.shadow.camera.near = 0.25;
-    this.flashlight.shadow.camera.far = 34;
+    this.flashlight.shadow.camera.far = 22;
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlight.target);
 
@@ -318,9 +330,13 @@ export class PlayerController {
       if (!this.isActive || this.deathCameraActive || e.repeat) return;
 
       if (e.code === 'KeyC') {
-        this.toggleCrouch();
+        if (this.roleProfile === 'survivor') {
+          this.toggleCrouch();
+        }
       } else if (e.code === 'KeyF') {
-        this.toggleFlashlight();
+        if (this.roleProfile === 'survivor') {
+          this.toggleFlashlight();
+        }
       }
     };
 
@@ -466,6 +482,11 @@ export class PlayerController {
     this.deathElapsed = 0;
     this.cameraTrauma = 0;
     this.downed = false;
+    this.roleProfile = 'survivor';
+    this.speedMultiplier = 1.0;
+    this.movementLocked = false;
+    this.lastMoveSpeed = 0;
+    this.applyRoleLightingConfig();
 
     this.keysDown.clear();
 
@@ -556,12 +577,14 @@ export class PlayerController {
     // Crouch resolution with overhead stand-up clearance check
     const controlHeld =
       this.keysDown.has('ControlLeft') || this.keysDown.has('ControlRight');
-    const wantsCrouch = this.downed || this.crouchToggled || controlHeld;
+    const isStalkerRole = this.roleProfile === 'stalker';
+    const wantsCrouch = !isStalkerRole && (this.downed || this.crouchToggled || controlHeld);
 
     if (wantsCrouch) {
       this.isCrouching = true;
     } else if (this.isCrouching) {
       if (
+        isStalkerRole ||
         canStandUpAt(
           this.position,
           PLAYER_CONFIG.radius,
@@ -574,12 +597,14 @@ export class PlayerController {
     }
 
     // Horizontal movement input relative to yaw (keyboard WASD + virtual stick, clamped to magnitude <= 1)
-    const keyForward =
-      (this.keysDown.has('KeyW') ? 1 : 0) - (this.keysDown.has('KeyS') ? 1 : 0);
-    const keyRight =
-      (this.keysDown.has('KeyD') ? 1 : 0) - (this.keysDown.has('KeyA') ? 1 : 0);
-    let inputForward = keyForward + this.virtualMoveY;
-    let inputRight = keyRight + this.virtualMoveX;
+    const keyForward = this.movementLocked
+      ? 0
+      : (this.keysDown.has('KeyW') ? 1 : 0) - (this.keysDown.has('KeyS') ? 1 : 0);
+    const keyRight = this.movementLocked
+      ? 0
+      : (this.keysDown.has('KeyD') ? 1 : 0) - (this.keysDown.has('KeyA') ? 1 : 0);
+    let inputForward = this.movementLocked ? 0 : keyForward + this.virtualMoveY;
+    let inputRight = this.movementLocked ? 0 : keyRight + this.virtualMoveX;
     let inputLen = Math.hypot(inputForward, inputRight);
     if (inputLen > 1) {
       inputForward /= inputLen;
@@ -595,6 +620,7 @@ export class PlayerController {
       this.virtualSprint;
     const canSprint =
       !this.downed &&
+      !this.movementLocked &&
       hasMoveInput &&
       sprintHeld &&
       !this.isCrouching &&
@@ -603,11 +629,11 @@ export class PlayerController {
 
     this.isSprinting = canSprint;
 
+    const drainRate = isStalkerRole
+      ? VERSUS_CONFIG.stalkerStaminaDrain
+      : PLAYER_CONFIG.staminaDrainPerSec;
     if (this.isSprinting) {
-      this.stamina = Math.max(
-        0,
-        this.stamina - PLAYER_CONFIG.staminaDrainPerSec * safeDt,
-      );
+      this.stamina = Math.max(0, this.stamina - drainRate * safeDt);
       if (this.stamina <= 0) {
         this.staminaExhausted = true;
         this.isSprinting = false;
@@ -616,13 +642,18 @@ export class PlayerController {
       this.regenerateStamina(safeDt);
     }
 
-    const moveSpeed = this.downed
+    const baseMoveSpeed = this.downed
       ? 0.85
-      : this.isCrouching
-        ? PLAYER_CONFIG.crouchSpeed
-        : this.isSprinting
-          ? PLAYER_CONFIG.sprintSpeed
-          : PLAYER_CONFIG.walkSpeed;
+      : isStalkerRole
+        ? this.isSprinting
+          ? VERSUS_CONFIG.stalkerSprintSpeed
+          : VERSUS_CONFIG.stalkerWalkSpeed
+        : this.isCrouching
+          ? PLAYER_CONFIG.crouchSpeed
+          : this.isSprinting
+            ? PLAYER_CONFIG.sprintSpeed
+            : PLAYER_CONFIG.walkSpeed;
+    const moveSpeed = baseMoveSpeed * this.speedMultiplier;
 
     const currentHeight = this.isCrouching
       ? PLAYER_CONFIG.crouchHeight
@@ -732,12 +763,15 @@ export class PlayerController {
 
     this.floor = getFloorFromY(this.position.y);
 
-    // Smooth eye height transition for crouching/standing/downed
+    // Smooth eye height transition for crouching/standing/downed/stalker
+    const standEye = isStalkerRole
+      ? VERSUS_CONFIG.stalkerEyeHeight
+      : PLAYER_CONFIG.standEyeHeight;
     const targetEyeHeight = this.downed
       ? 0.54
       : this.isCrouching
         ? PLAYER_CONFIG.crouchEyeHeight
-        : PLAYER_CONFIG.standEyeHeight;
+        : standEye;
     this.currentEyeHeight = lerp(
       this.currentEyeHeight,
       targetEyeHeight,
@@ -750,6 +784,7 @@ export class PlayerController {
       this.position.z - prevZ,
     );
     this.isMoving = hasMoveInput && actualHorizMoved > 0.002;
+    this.lastMoveSpeed = safeDt > 0 ? actualHorizMoved / safeDt : 0;
 
     // Organic figure-8 gait head bob, idle breathing sway & footstep sound emission
     this.breathTime += safeDt * (this.stamina < 35 ? 2.85 : 2.15);
@@ -829,12 +864,14 @@ export class PlayerController {
       this.cameraRoll = 0;
     }
 
-    // Under-furniture hiding detection
-    this.underFurnitureSpot = detectUnderFurnitureHideSpot(
-      this.position,
-      this.isCrouching,
-      world.hideSpots,
-    );
+    // Under-furniture hiding detection (survivor only)
+    this.underFurnitureSpot = isStalkerRole
+      ? null
+      : detectUnderFurnitureHideSpot(
+          this.position,
+          this.isCrouching,
+          world.hideSpots,
+        );
 
     this.updateDynamicFov(safeDt, false);
     this.syncCameraAndLights(safeDt, false);
@@ -986,7 +1023,40 @@ export class PlayerController {
     return this.downed;
   }
 
+  public setRoleProfile(role: VersusRole): void {
+    this.roleProfile = role;
+    if (role === 'stalker') {
+      if (this.wardrobeSpot) this.exitWardrobe();
+      this.underFurnitureSpot = null;
+      this.crouchToggled = false;
+      this.isCrouching = false;
+      this.flashlightOn = true;
+      this.currentEyeHeight = VERSUS_CONFIG.stalkerEyeHeight;
+    } else {
+      this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
+    }
+    this.applyRoleLightingConfig();
+    this.syncCameraAndLights(0, true);
+  }
+
+  public setSpeedMultiplier(multiplier: number): void {
+    this.speedMultiplier = clamp(multiplier, 0.25, 1.8);
+  }
+
+  public setMovementLocked(locked: boolean): void {
+    this.movementLocked = locked;
+    if (locked) {
+      this.isMoving = false;
+      this.isSprinting = false;
+    }
+  }
+
+  public getLastMoveSpeed(): number {
+    return this.lastMoveSpeed;
+  }
+
   public toggleFlashlight(): void {
+    if (this.roleProfile === 'stalker') return;
     this.setFlashlight(!this.flashlightOn);
   }
 
@@ -1106,8 +1176,23 @@ export class PlayerController {
 
   public resize(width: number, height: number): void {
     if (width <= 0 || height <= 0) return;
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.aspectFovOffset = this.computeAspectFovOffset(aspect);
+    this.updateDynamicFov(0, true);
     this.camera.updateProjectionMatrix();
+  }
+
+  private computeAspectFovOffset(aspect: number): number {
+    if (aspect > 1.95) {
+      // Ultra-wide mobile landscape (e.g. 844x390 / 932x430): slightly tighten vertical FOV to avoid edge distortion
+      return -clamp((aspect - 1.95) * 14, 0, 5.5);
+    }
+    if (aspect < 1.0) {
+      // Narrow mobile portrait: gently widen vertical FOV so corridors remain readable
+      return clamp((1.05 - aspect) * 15, 0, 9);
+    }
+    return 0;
   }
 
   public requestPointerLock(): void {
@@ -1192,6 +1277,7 @@ export class PlayerController {
       );
     }
 
+    this.scene.remove(this.camera);
     this.scene.remove(this.flashlight);
     this.scene.remove(this.flashlight.target);
     this.scene.remove(this.nearFillLight);
@@ -1208,13 +1294,14 @@ export class PlayerController {
   }
 
   private updateDynamicFov(dt: number, snap: boolean): void {
-    const targetFov = !this.isActive
+    const baseTarget = !this.isActive
       ? BASE_FOV
       : this.wardrobeSpot || this.underFurnitureSpot || this.isCrouching
         ? CROUCH_HIDE_FOV
         : this.isSprinting
           ? SPRINT_FOV
           : BASE_FOV;
+    const targetFov = baseTarget + this.aspectFovOffset;
 
     if (snap || dt <= 0) {
       this.currentFov = targetFov;
@@ -1230,10 +1317,14 @@ export class PlayerController {
   }
 
   private regenerateStamina(dt: number): void {
+    const regenRate =
+      this.roleProfile === 'stalker'
+        ? VERSUS_CONFIG.stalkerStaminaRegen
+        : PLAYER_CONFIG.staminaRegenPerSec;
     if (this.stamina < PLAYER_CONFIG.maxStamina) {
       this.stamina = Math.min(
         PLAYER_CONFIG.maxStamina,
-        this.stamina + PLAYER_CONFIG.staminaRegenPerSec * dt,
+        this.stamina + regenRate * dt,
       );
     }
     if (
@@ -1416,7 +1507,36 @@ export class PlayerController {
     }
   }
 
+  private applyRoleLightingConfig(): void {
+    if (this.roleProfile === 'stalker') {
+      // Reuse the single shadow-casting spotlight as sinister predatory dark-vision
+      // (strictly 1 shadow light in scene!)
+      this.flashlight.color.setHex(0xffd6cc);
+      this.flashlight.angle = Math.PI / 2.55;
+      this.flashlight.penumbra = 0.72;
+      this.flashlight.distance = 36;
+      this.flashlight.decay = 1.05;
+      this.flashlight.map = null;
+    } else {
+      this.flashlight.color.setHex(0xfff5e4);
+      this.flashlight.angle = Math.PI / 3.5;
+      this.flashlight.penumbra = 0.38;
+      this.flashlight.distance = 34;
+      this.flashlight.decay = 1.15;
+      this.flashlight.map = this.flashlightCookie;
+    }
+  }
+
   private updateFlashlightIntensity(multiplier: number): void {
+    if (this.roleProfile === 'stalker') {
+      this.flashlight.visible = true;
+      this.flashlight.intensity = 42 * multiplier;
+      this.nearFillLight.color.setHex(0xb8787a);
+      this.nearFillLight.intensity = 4.8 * multiplier;
+      this.nearFillLight.distance = 16.5;
+      this.nearFillLight.decay = 1.25;
+      return;
+    }
     if (this.flashlightOn) {
       this.flashlight.visible = true;
       this.flashlight.intensity = FLASHLIGHT_ON_INTENSITY * multiplier;

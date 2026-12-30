@@ -1,3 +1,4 @@
+import type { MultiplayerMatchMode } from '../core/types.ts';
 import type {
   CoopRoomState,
   CoopTransport,
@@ -6,11 +7,13 @@ import type {
   HostWorldTickPayload,
   PlayerPosePayload,
   RoomMember,
+  RoomOptions,
+  RoomRole,
   RtcSignalPayload,
 } from './protocol.ts';
 
 const DEFAULT_CLOUD_RUN_WS = 'wss://hollow-manor-866372976241.asia-southeast1.run.app/ws';
-const CONNECT_TIMEOUT_MS = 8500;
+const CONNECT_TIMEOUT_MS = 6500;
 const PING_INTERVAL_MS = 10_000;
 
 export function resolveDefaultWebSocketUrl(): string {
@@ -30,13 +33,17 @@ export function resolveDefaultWebSocketUrl(): string {
 
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   // During local Vite dev (5173) or vite preview (4173), point to local server.mjs (8080) unless same port
-  if ((host === '127.0.0.1' || host === 'localhost') && (window.location.port === '5173' || window.location.port === '4173')) {
+  if (
+    (host === '127.0.0.1' || host === 'localhost') &&
+    (window.location.port === '5173' || window.location.port === '4173')
+  ) {
     return `ws://${host}:8080/ws`;
   }
   return `${proto}//${window.location.host}/ws`;
 }
 
 export class WebSocketCoopTransport implements CoopTransport {
+  public readonly channel = 'ws' as const;
   private readonly url: string;
   private readonly callbacks: CoopTransportCallbacks;
   private ws: WebSocket | null = null;
@@ -45,15 +52,20 @@ export class WebSocketCoopTransport implements CoopTransport {
   private lastPingSentAt = 0;
 
   private state: CoopRoomState = {
+    channel: 'ws',
     status: 'disconnected',
     peerId: null,
     roomCode: null,
     role: null,
     members: [],
     voiceAttractsStalker: true,
+    matchMode: 'coop',
+    stalkerSeat: 'host',
     inMatch: false,
     pingMs: null,
     errorMessage: null,
+    p2pStep: 'idle',
+    p2pSignalToken: null,
   };
 
   constructor(callbacks: CoopTransportCallbacks, url?: string) {
@@ -92,7 +104,7 @@ export class WebSocketCoopTransport implements CoopTransport {
         } catch {
           // Ignore
         }
-        const msg = '连接联机房间服务器超时，请检查网络或代理设置';
+        const msg = '连接联机房间服务器超时';
         this.updateState({ status: 'error', errorMessage: msg });
         this.callbacks.onError(msg);
         reject(new Error(msg));
@@ -117,7 +129,7 @@ export class WebSocketCoopTransport implements CoopTransport {
           settled = true;
           window.clearTimeout(timeoutId);
           this.connectPromise = null;
-          const msg = '无法连接到联机服务器（若未挂代理，可能需要可访问服务器网络）';
+          const msg = '无法连接到联机房间服务器';
           this.updateState({ status: 'error', errorMessage: msg });
           this.callbacks.onError(msg);
           reject(new Error(msg));
@@ -184,12 +196,14 @@ export class WebSocketCoopTransport implements CoopTransport {
     });
   }
 
-  public async createRoom(playerName: string, voiceAttractsStalker: boolean): Promise<void> {
+  public async createRoom(playerName: string, options: RoomOptions): Promise<void> {
     await this.connect();
     this.send({
       type: 'create_room',
       name: playerName,
-      voiceAttractsStalker,
+      voiceAttractsStalker: options.voiceAttractsStalker,
+      matchMode: options.matchMode,
+      stalkerSeat: options.stalkerSeat,
     });
   }
 
@@ -215,11 +229,18 @@ export class WebSocketCoopTransport implements CoopTransport {
     });
   }
 
-  public setRoomOptions(voiceAttractsStalker: boolean): void {
-    this.send({
-      type: 'set_room_options',
-      voiceAttractsStalker,
-    });
+  public setRoomOptions(options: Partial<RoomOptions>): void {
+    const payload: Record<string, unknown> = { type: 'set_room_options' };
+    if (typeof options.voiceAttractsStalker === 'boolean') {
+      payload.voiceAttractsStalker = options.voiceAttractsStalker;
+    }
+    if (options.matchMode === 'coop' || options.matchMode === 'versus') {
+      payload.matchMode = options.matchMode;
+    }
+    if (options.stalkerSeat === 'host' || options.stalkerSeat === 'guest') {
+      payload.stalkerSeat = options.stalkerSeat;
+    }
+    this.send(payload);
   }
 
   public startMatch(seed?: number, allowSolo = false): void {
@@ -285,6 +306,14 @@ export class WebSocketCoopTransport implements CoopTransport {
     this.callbacks.onStateChange(this.getState());
   }
 
+  private parseMatchMode(raw: unknown): MultiplayerMatchMode {
+    return raw === 'versus' ? 'versus' : 'coop';
+  }
+
+  private parseSeat(raw: unknown): RoomRole {
+    return raw === 'guest' ? 'guest' : 'host';
+  }
+
   private handleRawMessage(raw: string): void {
     let msg: Record<string, unknown>;
     try {
@@ -317,6 +346,8 @@ export class WebSocketCoopTransport implements CoopTransport {
           role: 'host',
           members,
           voiceAttractsStalker: Boolean(msg.voiceAttractsStalker ?? true),
+          matchMode: this.parseMatchMode(msg.matchMode),
+          stalkerSeat: this.parseSeat(msg.stalkerSeat),
           inMatch: false,
           errorMessage: null,
         });
@@ -332,6 +363,8 @@ export class WebSocketCoopTransport implements CoopTransport {
           role: 'guest',
           members,
           voiceAttractsStalker: Boolean(msg.voiceAttractsStalker ?? true),
+          matchMode: this.parseMatchMode(msg.matchMode),
+          stalkerSeat: this.parseSeat(msg.stalkerSeat),
           inMatch: msg.phase === 'playing',
           errorMessage: null,
         });
@@ -339,7 +372,9 @@ export class WebSocketCoopTransport implements CoopTransport {
       }
 
       case 'peer_joined': {
-        const members = Array.isArray(msg.members) ? (msg.members as RoomMember[]) : this.state.members;
+        const members = Array.isArray(msg.members)
+          ? (msg.members as RoomMember[])
+          : this.state.members;
         const joined: RoomMember = {
           peerId: String(msg.peerId ?? ''),
           name: String(msg.name ?? '队友'),
@@ -361,7 +396,7 @@ export class WebSocketCoopTransport implements CoopTransport {
         this.callbacks.onPeerLeft(
           String(msg.peerId ?? ''),
           String(msg.reason ?? 'left'),
-          promotedToHost
+          promotedToHost,
         );
         return;
       }
@@ -378,30 +413,54 @@ export class WebSocketCoopTransport implements CoopTransport {
       }
 
       case 'room_options': {
+        const patch: Partial<CoopRoomState> = {};
         if (typeof msg.voiceAttractsStalker === 'boolean') {
-          this.updateState({ voiceAttractsStalker: msg.voiceAttractsStalker });
+          patch.voiceAttractsStalker = msg.voiceAttractsStalker;
         }
+        if (msg.matchMode === 'coop' || msg.matchMode === 'versus') {
+          patch.matchMode = msg.matchMode;
+        }
+        if (msg.stalkerSeat === 'host' || msg.stalkerSeat === 'guest') {
+          patch.stalkerSeat = msg.stalkerSeat;
+        }
+        this.updateState(patch);
         return;
       }
 
       case 'match_start': {
         const seed = typeof msg.seed === 'number' ? msg.seed : Date.now() % 1_000_000;
-        const voiceAttractsStalker = Boolean(
-          msg.voiceAttractsStalker ?? this.state.voiceAttractsStalker
-        );
-        const members = Array.isArray(msg.members) ? (msg.members as RoomMember[]) : this.state.members;
+        const options: RoomOptions = {
+          voiceAttractsStalker: Boolean(
+            msg.voiceAttractsStalker ?? this.state.voiceAttractsStalker,
+          ),
+          matchMode:
+            msg.matchMode === 'versus' || msg.matchMode === 'coop'
+              ? msg.matchMode
+              : this.state.matchMode,
+          stalkerSeat:
+            msg.stalkerSeat === 'host' || msg.stalkerSeat === 'guest'
+              ? msg.stalkerSeat
+              : this.state.stalkerSeat,
+        };
+        const members = Array.isArray(msg.members)
+          ? (msg.members as RoomMember[])
+          : this.state.members;
         this.updateState({
           inMatch: true,
-          voiceAttractsStalker,
+          voiceAttractsStalker: options.voiceAttractsStalker,
+          matchMode: options.matchMode,
+          stalkerSeat: options.stalkerSeat,
           members,
           errorMessage: null,
         });
-        this.callbacks.onMatchStart(seed, voiceAttractsStalker, members);
+        this.callbacks.onMatchStart(seed, options, members);
         return;
       }
 
       case 'returned_to_lobby': {
-        const members = Array.isArray(msg.members) ? (msg.members as RoomMember[]) : this.state.members;
+        const members = Array.isArray(msg.members)
+          ? (msg.members as RoomMember[])
+          : this.state.members;
         this.updateState({ inMatch: false, members });
         this.callbacks.onReturnedToLobby();
         return;

@@ -945,7 +945,8 @@ export class PuzzleManager {
         return { handled: false, toast: message, tone: 'warning' };
       }
 
-      case 'revive': {
+      case 'revive':
+      case 'check_hide': {
         return { handled: false };
       }
     }

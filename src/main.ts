@@ -1,28 +1,42 @@
 import './style.css';
 import * as THREE from 'three';
 import { createHorrorAudio } from './audio/HorrorAudio.ts';
-import { ITEM_METADATA } from './core/constants.ts';
-import { clamp, dist3D, getRoomLabel } from './core/math.ts';
+import { ITEM_METADATA, PLAYER_CONFIG, VERSUS_CONFIG } from './core/constants.ts';
+import { clamp, dist2D, dist3D, getRoomLabel } from './core/math.ts';
 import type {
   CoopHudSnapshot,
   FloorNumber,
   GameMode,
   GamePhase,
+  GraphicsQuality,
   HideSpot,
   HUDStateSnapshot,
   InteractTarget,
   ItemId,
+  MultiplayerMatchMode,
   SoundEvent,
   StalkerSnapshot,
+  TransportChannel,
   Vec3Like,
+  VersusRole,
 } from './core/types.ts';
 import { PlayerController } from './entities/PlayerController.ts';
 import { RemoteTeammate } from './entities/RemoteTeammate.ts';
+import { SoundBeaconManager } from './entities/SoundBeaconManager.ts';
 import { StalkerAI, type CoopTargetPlayer } from './entities/StalkerAI.ts';
+import { StalkerViewModel } from './entities/StalkerViewModel.ts';
 import { InventorySystem } from './gameplay/InventorySystem.ts';
 import { PuzzleManager } from './gameplay/PuzzleManager.ts';
 import type { PuzzleInteractCallbacks } from './gameplay/PuzzleManager.ts';
 import { createSeededRng } from './gameplay/spawnValidator.ts';
+import {
+  cameraYawToStalkerMeshYaw,
+  describeSoundForStalker,
+  evaluateStalkerSlashHit,
+  findStalkerInteractTarget,
+} from './gameplay/versusRules.ts';
+import { CoopTransportSwitch } from './net/CoopTransportSwitch.ts';
+import { isP2POfferToken } from './net/p2pToken.ts';
 import type {
   CoopRoomState,
   GameEventPayload,
@@ -30,10 +44,10 @@ import type {
   PlayerPosePayload,
   QuickPingKind,
   RoomMember,
+  RoomOptions,
   RtcSignalPayload,
 } from './net/protocol.ts';
 import { SpatialVoiceChat } from './net/SpatialVoiceChat.ts';
-import { WebSocketCoopTransport } from './net/WebSocketCoopTransport.ts';
 import { HUDManager } from './ui/HUDManager.ts';
 import { createManorWorld } from './world/ManorWorld.ts';
 
@@ -144,29 +158,84 @@ function createManorEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Texture
 }
 
 function main(): void {
+  const gameRoot = document.getElementById('game-root') as HTMLElement | null;
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   const uiLayer = document.getElementById('ui-layer') as HTMLElement | null;
-  if (!canvas || !uiLayer) {
-    throw new Error('Missing #game-canvas or #ui-layer root elements.');
+  if (!gameRoot || !canvas || !uiLayer) {
+    throw new Error('Missing #game-root, #game-canvas, or #ui-layer root elements.');
   }
 
-  // Renderer tuned for Apple M1 (8GB) 60 FPS target
+  const isCoarsePointerDevice =
+    typeof window !== 'undefined' &&
+    ((typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      (typeof navigator !== 'undefined' &&
+        (navigator.maxTouchPoints > 0 ||
+          /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''))));
+
+  const readStoredNumber = (key: string, fallback: number, min: number, max: number): number => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw !== null) {
+        const parsed = Number.parseFloat(raw);
+        if (Number.isFinite(parsed)) return clamp(parsed, min, max);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return fallback;
+  };
+
+  const readStoredBool = (key: string, fallback: boolean): boolean => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw === '1' || raw === 'true') return true;
+      if (raw === '0' || raw === 'false') return false;
+    } catch {
+      // Ignore storage errors
+    }
+    return fallback;
+  };
+
+  const readStoredQuality = (fallback: GraphicsQuality): GraphicsQuality => {
+    try {
+      const raw = window.localStorage.getItem('hm_graphics_quality');
+      if (raw === 'low' || raw === 'medium' || raw === 'high') return raw;
+    } catch {
+      // Ignore storage errors
+    }
+    return fallback;
+  };
+
+  let graphicsQuality: GraphicsQuality = readStoredQuality(isCoarsePointerDevice ? 'low' : 'medium');
+  let touchAutoAccel = readStoredBool('hm_touch_auto_accel', true);
+  let showFps = readStoredBool('hm_show_fps', false);
+  const initialSensitivity = readStoredNumber(
+    'hm_sensitivity',
+    isCoarsePointerDevice ? 1.25 : 1.0,
+    0.4,
+    3.0,
+  );
+
+  // Renderer tuned for Apple M1 (8GB) 60 FPS + smooth mobile (WeChat/Chrome) performance
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !isCoarsePointerDevice,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type =
+    graphicsQuality === 'low'
+      ? THREE.BasicShadowMap
+      : graphicsQuality === 'medium'
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.28;
 
   const scene = new THREE.Scene();
   const envMap = createManorEnvironmentMap(renderer);
-  scene.environment = envMap;
-  scene.environmentIntensity = 0.52;
+  scene.environment = graphicsQuality === 'low' ? null : envMap;
+  scene.environmentIntensity = 0.5;
 
   const world = createManorWorld(scene);
   const inventory = new InventorySystem(scene);
@@ -174,6 +243,50 @@ function main(): void {
   const audio = createHorrorAudio();
   const teammate = new RemoteTeammate();
   scene.add(teammate.mesh);
+  const soundBeacons = new SoundBeaconManager(scene);
+
+  let currentForcedLandscape = false;
+  let currentStageW = window.innerWidth;
+  let currentStageH = window.innerHeight;
+  let syncViewportLayout: () => void = () => {};
+
+  const getPixelRatioCap = (quality: GraphicsQuality): number => {
+    const dpr = window.devicePixelRatio || 1;
+    if (quality === 'low') {
+      // High-DPR mobile screens stay crisp at 0.85x while cutting fragment fill-rate by ~28%
+      return dpr >= 1.5 ? 0.85 : 1.0;
+    }
+    return quality === 'medium' ? 1.15 : 1.45;
+  };
+
+  const applyGraphicsQuality = (quality: GraphicsQuality): void => {
+    graphicsQuality = quality;
+    const dpr = window.devicePixelRatio || 1;
+    renderer.setPixelRatio(Math.min(dpr, getPixelRatioCap(quality)));
+
+    const nextShadowType =
+      quality === 'low'
+        ? THREE.BasicShadowMap
+        : quality === 'medium'
+          ? THREE.PCFShadowMap
+          : THREE.PCFSoftShadowMap;
+    if (renderer.shadowMap.type !== nextShadowType) {
+      renderer.shadowMap.type = nextShadowType;
+      renderer.shadowMap.needsUpdate = true;
+    }
+
+    // Disable expensive PMREM IBL cubemap lookup on low tier (ManorWorld compensates hemi/ambient fill)
+    scene.environment = quality === 'low' ? null : envMap;
+    scene.environmentIntensity = quality === 'medium' ? 0.48 : 0.52;
+    world.setQualityProfile?.(quality);
+    syncViewportLayout();
+    try {
+      window.localStorage.setItem('hm_graphics_quality', quality);
+    } catch {
+      // Ignore
+    }
+  };
+  applyGraphicsQuality(graphicsQuality);
 
   let phase: GamePhase = 'menu';
   let gameMode: GameMode = 'standard';
@@ -184,18 +297,32 @@ function main(): void {
   let wasPointerLocked = false;
   let menuSwayTime = 0;
 
-  // Co-op session state
+  // Determine initial transport channel (?channel=p2p or ?p2p=<token> enters Channel B directly)
+  const initialSearchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const initialChannel: TransportChannel =
+    initialSearchParams?.get('channel') === 'p2p' ||
+    Boolean(initialSearchParams?.get('p2p') && isP2POfferToken(initialSearchParams.get('p2p')!))
+      ? 'p2p'
+      : 'ws';
+
+  // Multiplayer & 1v1 Versus session state
   let localPlayerName = '探索者';
   let roomState: CoopRoomState = {
+    channel: initialChannel,
     status: 'disconnected',
     peerId: null,
     roomCode: null,
     role: null,
     members: [],
     voiceAttractsStalker: true,
+    matchMode: 'coop',
+    stalkerSeat: 'host',
     inMatch: false,
     pingMs: null,
     errorMessage: null,
+    p2pStep: 'idle',
+    p2pSignalToken: null,
   };
   let localDowned = false;
   let localBleedout = COOP_BLEEDOUT_SECONDS;
@@ -207,11 +334,46 @@ function main(): void {
   let latestHostTick: HostWorldTickPayload | null = null;
   const remoteHeldItems = new Map<string, ItemId>();
 
+  // 1v1 Asymmetric Versus state
+  let survivorHp: number = VERSUS_CONFIG.survivorMaxHp;
+  let versusResult: 'survivor_escaped' | 'stalker_killed' | null = null;
+  let versusHeadstartRemaining = 0;
+  let stalkerAttackCooldown = 0;
+  let stalkerHitRecoveryTimer = 0;
+  let stalkerSenseCooldown = 0;
+  let stalkerSenseActiveTimer = 0;
+  let stalkerSenseActiveText: string | null = null;
+  let stalkerHideCheckCooldown = 0;
+  let stalkerLastNoiseText: string | null = null;
+  let stalkerLastNoiseTimer = 0;
+  let survivorHitBoostTimer = 0;
+  let remoteStalkerPose: {
+    position: Vec3Like;
+    meshYaw: number;
+    floor: FloorNumber;
+    speed: number;
+    attackProgress: number;
+  } | null = null;
+
   const tempCamDir = new THREE.Vector3();
 
+  const isMultiplayerMatch = (): boolean =>
+    (gameMode === 'coop' || gameMode === 'versus') && roomState.inMatch;
   const isCoopMatch = (): boolean => gameMode === 'coop' && roomState.inMatch;
+  const isVersusMatch = (): boolean => gameMode === 'versus' && roomState.inMatch;
   const isCoopHost = (): boolean => isCoopMatch() && roomState.role === 'host';
   const isCoopGuest = (): boolean => isCoopMatch() && roomState.role === 'guest';
+  const isMultiplayerHost = (): boolean => isMultiplayerMatch() && roomState.role === 'host';
+  const isMultiplayerGuest = (): boolean => isMultiplayerMatch() && roomState.role === 'guest';
+
+  const getLocalVersusRole = (): VersusRole | null => {
+    if (gameMode !== 'versus' || !roomState.role) return null;
+    return roomState.role === roomState.stalkerSeat ? 'stalker' : 'survivor';
+  };
+  const isLocalVersusStalker = (): boolean =>
+    isVersusMatch() && getLocalVersusRole() === 'stalker';
+  const isLocalVersusSurvivor = (): boolean =>
+    isVersusMatch() && getLocalVersusRole() === 'survivor';
 
   const getRemoteMember = (): RoomMember | null => {
     if (!roomState.peerId) return null;
@@ -221,7 +383,7 @@ function main(): void {
   const emitSound = (event: SoundEvent): void => {
     if (gameMode === 'standard' || isCoopHost()) {
       stalker.onSoundEvent(event);
-    } else if (isCoopGuest()) {
+    } else if (isCoopGuest() || isLocalVersusSurvivor()) {
       transport.sendGameEvent({
         kind: 'sound_event',
         event: {
@@ -244,13 +406,20 @@ function main(): void {
   const player = new PlayerController({
     scene,
     domElement: canvas,
-    sensitivity: 1.0,
+    sensitivity: initialSensitivity,
     callbacks: {
       onFootstep: (sprinting) => {
-        audio.playPlayerFootstep(sprinting);
+        if (isLocalVersusStalker()) {
+          const snap = player.getSnapshot();
+          audio.playStalkerFootstep(snap.position, snap.floor, snap.position, snap.floor);
+        } else {
+          audio.playPlayerFootstep(sprinting);
+        }
       },
       onEmitSound: (event) => {
-        emitSound(event);
+        if (!isLocalVersusStalker()) {
+          emitSound(event);
+        }
       },
       onFlashlightToggle: () => {
         audio.playFlashlightClick();
@@ -263,6 +432,7 @@ function main(): void {
       },
     },
   });
+  const stalkerViewModel = new StalkerViewModel(player.camera);
 
   // 3D Spatial Voice Chat Engine (shares unlocked AudioContext from HorrorAudio)
   const voice = new SpatialVoiceChat({
@@ -271,7 +441,7 @@ function main(): void {
     },
     getAudioContext: () => audio.getAudioContext(),
     onShoutDetected: (level: number) => {
-      if (!isCoopMatch() || phase !== 'playing') return;
+      if ((!isCoopMatch() && !isLocalVersusSurvivor()) || phase !== 'playing') return;
       const snap = player.getSnapshot();
       const radius = 11.5 + level * 8.5;
       const nowSec = performance.now() / 1000;
@@ -283,7 +453,7 @@ function main(): void {
         timestamp: nowSec,
       };
       emitSound(soundEv);
-      if (isCoopGuest()) {
+      if (isCoopGuest() || isLocalVersusSurvivor()) {
         transport.sendGameEvent({
           kind: 'voice_shout',
           position: { ...snap.position },
@@ -445,6 +615,9 @@ function main(): void {
       hud.showToast(message, mapTone(tone));
     },
     onEscaped: () => {
+      if (isLocalVersusSurvivor()) {
+        versusResult = 'survivor_escaped';
+      }
       phase = 'escaped';
       currentTarget = null;
       puzzle.clearHighlight(inventory);
@@ -490,12 +663,33 @@ function main(): void {
     latestHostTick = null;
     remoteHeldItems.clear();
 
+    // Reset 1v1 Versus state
+    survivorHp = VERSUS_CONFIG.survivorMaxHp;
+    versusResult = null;
+    versusHeadstartRemaining = 0;
+    stalkerAttackCooldown = 0;
+    stalkerHitRecoveryTimer = 0;
+    stalkerSenseCooldown = 0;
+    stalkerSenseActiveTimer = 0;
+    stalkerSenseActiveText = null;
+    stalkerHideCheckCooldown = 0;
+    stalkerLastNoiseText = null;
+    stalkerLastNoiseTimer = 0;
+    survivorHitBoostTimer = 0;
+    remoteStalkerPose = null;
+    soundBeacons.clear();
+
     puzzle.reset(world, inventory, rng);
     player.reset();
     stalker.reset(world, rng);
-    stalker.mesh.visible = gameMode !== 'free';
+    const stalkerStartPos = stalker.getSnapshot().position;
 
     if (gameMode === 'coop') {
+      player.setRoleProfile('survivor');
+      stalkerViewModel.setVisible(false);
+      stalker.mesh.visible = true;
+      teammate.setNameplateVisible(true);
+
       const isHost = roomState.role === 'host';
       const mySpawn: Vec3Like = isHost ? { x: -0.68, y: 0, z: 5.5 } : { x: 0.68, y: 0, z: 5.5 };
       const otherSpawn: Vec3Like = isHost ? { x: 0.68, y: 0, z: 5.5 } : { x: -0.68, y: 0, z: 5.5 };
@@ -509,7 +703,48 @@ function main(): void {
       } else {
         teammate.setActive(false);
       }
+    } else if (gameMode === 'versus') {
+      const myVersusRole = getLocalVersusRole() ?? 'survivor';
+      const remote = getRemoteMember();
+      versusHeadstartRemaining = VERSUS_CONFIG.headstartSeconds;
+      stalkerSenseCooldown = 0;
+
+      if (myVersusRole === 'stalker') {
+        player.setRoleProfile('stalker');
+        player.setPositionForTest(stalkerStartPos);
+        player.setYawPitch(0, 0);
+        player.setMovementLocked(true);
+        stalkerViewModel.setVisible(true);
+        stalker.mesh.visible = false;
+        teammate.setNameplateVisible(false);
+        if (remote) {
+          teammate.setActive(true, remote.peerId, remote.name);
+          teammate.setSpawnPosition(PLAYER_CONFIG.spawnPosition, PLAYER_CONFIG.spawnYaw);
+        } else {
+          teammate.setActive(false);
+        }
+      } else {
+        player.setRoleProfile('survivor');
+        player.setPositionForTest(PLAYER_CONFIG.spawnPosition);
+        player.setYawPitch(PLAYER_CONFIG.spawnYaw, PLAYER_CONFIG.spawnPitch);
+        player.setMovementLocked(false);
+        stalkerViewModel.setVisible(false);
+        teammate.setActive(false);
+        stalker.mesh.visible = true;
+        stalker.setPositionForTest(stalkerStartPos, 0);
+        remoteStalkerPose = {
+          position: { ...stalkerStartPos },
+          meshYaw: 0,
+          floor: stalker.getSnapshot().floor,
+          speed: 0,
+          attackProgress: 0,
+        };
+      }
     } else {
+      player.setRoleProfile('survivor');
+      stalkerViewModel.setVisible(false);
+      stalker.mesh.visible = gameMode !== 'free';
+      teammate.setNameplateVisible(true);
       teammate.setActive(false);
     }
   };
@@ -517,6 +752,7 @@ function main(): void {
   const startGame = (seed?: number, mode?: GameMode): void => {
     const resolvedMode = mode ?? gameMode;
     audio.unlock();
+    voice.unlockPlayback();
     resetRun(seed, resolvedMode);
     phase = 'playing';
 
@@ -529,6 +765,19 @@ function main(): void {
         `双人合作逃生开始！与【${partner}】分工解锁大门（按 V 开麦，按 B 切 3D/对讲）`,
         'success',
       );
+    } else if (resolvedMode === 'versus') {
+      const myRole = getLocalVersusRole();
+      if (myRole === 'stalker') {
+        hud.showToast(
+          '1v1 猎杀对抗：你是【追猎者】！5 秒后开始猎杀，左键/空格挥刀，[E] 搜查衣柜床底，[R] 猎手直觉',
+          'danger',
+        );
+      } else {
+        hud.showToast(
+          '1v1 猎杀对抗：你是【逃生者】！破解大门三道封锁逃离真人追猎者（蹲行可静音，丢弃物品可诱敌）',
+          'success',
+        );
+      }
     }
 
     if (!hud.isTouchMode()) {
@@ -543,6 +792,7 @@ function main(): void {
   const resumeGame = (): void => {
     if (phase !== 'paused') return;
     audio.unlock();
+    voice.unlockPlayback();
     phase = 'playing';
     if (!hud.isTouchMode()) {
       try {
@@ -561,9 +811,72 @@ function main(): void {
     player.exitPointerLock();
   };
 
-  // Remote game event handler for 2P Co-op
+  const returnToMenu = (): void => {
+    if (roomState.status === 'in_room' || roomState.status === 'connecting') {
+      voice.endPeerSession();
+      transport.leaveRoom();
+      teammate.setActive(false);
+    }
+    localDowned = false;
+    remoteDowned = false;
+    player.setDowned(false);
+    player.setRoleProfile('survivor');
+    player.setMovementLocked(false);
+    player.setSpeedMultiplier(1.0);
+    player.setVirtualMove(0, 0);
+    player.setVirtualSprint(false);
+    player.exitPointerLock();
+    stalkerViewModel.setVisible(false);
+    soundBeacons.clear();
+    currentTarget = null;
+    puzzle.clearHighlight(inventory);
+
+    phase = 'menu';
+    const nextMenuMode: GameMode =
+      gameMode === 'free' ? 'free' : 'standard';
+    resetRun(undefined, nextMenuMode);
+    applyMenuShowcasePose(menuSwayTime);
+    hud.setCoopModalOpen(false);
+  };
+
+  // Remote game event handler for 2P Co-op & 1v1 Versus
+  const handleStalkerNoiseAlert = (
+    position: Vec3Like,
+    floor: FloorNumber,
+    radius: number,
+    soundType: SoundEvent['type'],
+  ): void => {
+    if (!isLocalVersusStalker() || phase !== 'playing') return;
+    const mySnap = player.getSnapshot();
+    const effectiveDist =
+      dist2D(mySnap.position, position) + Math.abs(mySnap.floor - floor) * 4.0;
+    const alwaysLoud =
+      soundType === 'pry_crate' ||
+      soundType === 'breaker_switch' ||
+      soundType === 'cut_chain' ||
+      soundType === 'unlock_door' ||
+      soundType === 'item_drop' ||
+      soundType === 'voice_shout';
+
+    if (!alwaysLoud && effectiveDist > radius * 1.2) {
+      return;
+    }
+
+    const intensity = clamp(radius / 18, 0.55, 1.35);
+    soundBeacons.spawn(position, intensity, alwaysLoud ? 5.2 : 3.6);
+    const room = getRoomLabel(floor, position.x, position.z);
+    const desc = describeSoundForStalker(soundType);
+    stalkerLastNoiseText = `${room} · ${desc}`;
+    stalkerLastNoiseTimer = 5.0;
+
+    if (alwaysLoud) {
+      audio.playQuickPing(true);
+      hud.showToast(`声源感知：${room} 传来${desc}！`, 'warn');
+    }
+  };
+
   const handleRemoteGameEvent = (_fromPeerId: string, ev: GameEventPayload): void => {
-    if (!isCoopMatch()) return;
+    if (!isMultiplayerMatch()) return;
 
     switch (ev.kind) {
       case 'door_set': {
@@ -588,8 +901,10 @@ function main(): void {
       case 'item_pickup': {
         inventory.markPickedUpByRemote(ev.uid);
         remoteHeldItems.set(ev.uid, ev.itemId);
-        const meta = ITEM_METADATA[ev.itemId];
-        hud.showToast(`${ev.actorName} 拾取了【${meta.name}】`, 'info');
+        if (isCoopMatch()) {
+          const meta = ITEM_METADATA[ev.itemId];
+          hud.showToast(`${ev.actorName} 拾取了【${meta.name}】`, 'info');
+        }
         return;
       }
 
@@ -605,9 +920,13 @@ function main(): void {
             radius: 13.5,
             timestamp: performance.now() / 1000,
           });
+        } else if (isLocalVersusStalker()) {
+          handleStalkerNoiseAlert(ev.position, ev.floor, 17.0, 'item_drop');
         }
-        const meta = ITEM_METADATA[ev.itemId];
-        hud.showToast(`队友丢下了【${meta.name}】`, 'info');
+        if (isCoopMatch()) {
+          const meta = ITEM_METADATA[ev.itemId];
+          hud.showToast(`队友丢下了【${meta.name}】`, 'info');
+        }
         return;
       }
 
@@ -617,7 +936,12 @@ function main(): void {
           if (id === 'crowbar') remoteHeldItems.delete(uid);
         }
         audio.playPryCrate();
-        hud.showToast(`${ev.actorName} 撬开了 2F 书房木箱！大门钥匙已现身！`, 'success');
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者撬开了 2F 书房木箱！大门钥匙已暴露！'
+            : `${ev.actorName} 撬开了 2F 书房木箱！大门钥匙已现身！`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
         return;
       }
 
@@ -627,14 +951,24 @@ function main(): void {
           if (id === 'fuse') remoteHeldItems.delete(uid);
         }
         audio.playBreakerSwitch(false);
-        hud.showToast(`${ev.actorName} 在 3F 配电箱装入了保险丝！`, 'success');
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者在 3F 配电箱装入了保险丝！'
+            : `${ev.actorName} 在 3F 配电箱装入了保险丝！`,
+          isLocalVersusStalker() ? 'warn' : 'success',
+        );
         return;
       }
 
       case 'breaker_power': {
         puzzle.applyRemoteBreakerState(world, true, true);
         audio.playBreakerSwitch(true);
-        hud.showToast(`${ev.actorName} 拉下了配电闸！1F 防盗铁闸已升起！`, 'success');
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者拉下 3F 配电闸，1F 防盗铁闸已升起！'
+            : `${ev.actorName} 拉下了配电闸！1F 防盗铁闸已升起！`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
         return;
       }
 
@@ -644,7 +978,12 @@ function main(): void {
           if (id === 'bolt_cutters') remoteHeldItems.delete(uid);
         }
         audio.playCutChain();
-        hud.showToast(`${ev.actorName} 剪断了 1F 大门铁链挂锁！`, 'success');
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者剪断了 1F 大门铁链！快去大门拦截！'
+            : `${ev.actorName} 剪断了 1F 大门铁链挂锁！`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
         return;
       }
 
@@ -654,7 +993,12 @@ function main(): void {
           if (id === 'exit_key') remoteHeldItems.delete(uid);
         }
         audio.playUnlockDoor();
-        hud.showToast(`${ev.actorName} 解开了 1F 主门锁芯！`, 'success');
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者解开了 1F 主门锁芯！'
+            : `${ev.actorName} 解开了 1F 主门锁芯！`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
         return;
       }
 
@@ -665,6 +1009,15 @@ function main(): void {
           true,
         );
         audio.playDoorCreak(1.0);
+        if (isLocalVersusStalker()) {
+          versusResult = 'survivor_escaped';
+          phase = 'dead';
+          currentTarget = null;
+          player.exitPointerLock();
+          audio.playSpottedSting();
+          hud.showToast('猎物推开大门逃脱了！猎杀失败！', 'danger');
+          return;
+        }
         audio.playEscapeChime();
         hud.showToast(`${ev.actorName} 推开了大门！你们一起逃出了空宅！`, 'success');
         phase = 'escaped';
@@ -680,6 +1033,13 @@ function main(): void {
             ...ev.event,
             timestamp: performance.now() / 1000,
           });
+        } else if (isLocalVersusStalker()) {
+          handleStalkerNoiseAlert(
+            ev.event.position,
+            ev.event.floor,
+            ev.event.radius,
+            ev.event.type,
+          );
         }
         return;
       }
@@ -693,6 +1053,74 @@ function main(): void {
             radius: ev.radius,
             timestamp: performance.now() / 1000,
           });
+        } else if (isLocalVersusStalker() && roomState.voiceAttractsStalker) {
+          handleStalkerNoiseAlert(ev.position, ev.floor, ev.radius, 'voice_shout');
+        }
+        return;
+      }
+
+      case 'versus_slash': {
+        if (isLocalVersusSurvivor()) {
+          const d = dist3D(player.getSnapshot().position, ev.position);
+          if (d < 10) {
+            audio.playCleaverSwing();
+          }
+        }
+        return;
+      }
+
+      case 'versus_hit': {
+        if (isLocalVersusSurvivor()) {
+          survivorHp = ev.remainingHp;
+          survivorHitBoostTimer = VERSUS_CONFIG.survivorHitBoostSec;
+          timesSpotted += 1;
+          audio.playStalkerHit();
+          hud.triggerJumpScare();
+          hud.showToast(
+            `你被追猎者砍伤了（剩余生命 ${survivorHp}/${VERSUS_CONFIG.survivorMaxHp}）！趁肾上腺素加速立刻逃离！`,
+            'danger',
+          );
+        }
+        return;
+      }
+
+      case 'versus_hide_check': {
+        if (isLocalVersusSurvivor()) {
+          audio.playWardrobeToggle();
+          if (!ev.caught) {
+            hud.showToast(`追猎者刚搜查了 ${ev.spotName}！保持安静！`, 'warn');
+          }
+        }
+        return;
+      }
+
+      case 'versus_killed': {
+        if (isLocalVersusSurvivor()) {
+          survivorHp = 0;
+          versusResult = 'stalker_killed';
+          if (player.getSnapshot().hidingSpotId) {
+            player.forcePullOutOfHide(ev.stalkerFacePos);
+          }
+          phase = 'dead';
+          currentTarget = null;
+          puzzle.clearHighlight(inventory);
+          player.exitPointerLock();
+          audio.playJumpScareSlash();
+          hud.triggerJumpScare();
+          hud.showToast(
+            ev.reason === 'caught_hiding'
+              ? '藏身处被识破！追猎者将你拽出并终结了逃亡！'
+              : '你被追猎者的屠刀终结了！',
+            'danger',
+          );
+        }
+        return;
+      }
+
+      case 'versus_sense_pulse': {
+        if (isLocalVersusSurvivor()) {
+          audio.playSensePulse();
+          hud.showToast(`一股寒意袭来…追猎者（${ev.stalkerFloor}F）释放了猎手直觉！`, 'warn');
         }
         return;
       }
@@ -778,118 +1206,272 @@ function main(): void {
     }
   };
 
-  // Option A WebSocket Room Transport (behind CoopTransport interface for future Option B P2P)
-  const transport = new WebSocketCoopTransport({
-    onStateChange: (nextState) => {
-      const prevMembers = roomState.members.length;
-      roomState = nextState;
-      voice.setVoiceAttractsStalker(nextState.voiceAttractsStalker);
+  // Dual-Channel Multiplayer Transport: Option A (Room Server) + Option B (Serverless P2P) + Auto-Fallback
+  const transport = new CoopTransportSwitch(
+    {
+      onStateChange: (nextState) => {
+        const prevMembers = roomState.members.length;
+        roomState = nextState;
+        voice.setVoiceAttractsStalker(nextState.voiceAttractsStalker);
 
-      // Start WebRTC 3D voice session automatically as soon as 2 peers are in the room
-      if (nextState.status === 'in_room' && nextState.members.length >= 2 && prevMembers < 2) {
-        if (nextState.role) {
-          voice.startPeerSession(nextState.role);
+        // Start WebRTC 3D voice session automatically as soon as 2 peers are in the room
+        if (nextState.status === 'in_room' && nextState.members.length >= 2 && prevMembers < 2) {
+          if (nextState.role) {
+            voice.startPeerSession(nextState.role);
+          }
         }
-      }
-      if (nextState.status !== 'in_room' || nextState.members.length < 2) {
-        if (prevMembers >= 2) {
-          voice.endPeerSession();
+        if (nextState.status !== 'in_room' || nextState.members.length < 2) {
+          if (prevMembers >= 2) {
+            voice.endPeerSession();
+          }
         }
-      }
-    },
-    onPeerJoined: (member) => {
-      audio.unlock();
-      audio.playQuickPing(false);
-      hud.showToast(`队友【${member.name}】加入了房间！可点击“开始双人逃生”`, 'success');
-      if (roomState.role) {
-        voice.startPeerSession(roomState.role);
-      }
-    },
-    onPeerLeft: (_peerId, _reason, promotedToHost) => {
-      voice.endPeerSession();
-      // Anti-softlock: drop any key items the disconnected teammate was carrying at their last position
-      if (isCoopMatch() && remoteHeldItems.size > 0) {
-        const dropOrigin = teammate.getPosition();
-        const dropFloor = teammate.getFloor();
-        let offsetIdx = 0;
-        for (const [uid, itemId] of remoteHeldItems.entries()) {
-          inventory.placeDroppedByRemote(
-            uid,
-            itemId,
-            {
-              x: dropOrigin.x + offsetIdx * 0.28,
-              y: dropOrigin.y + 0.02,
-              z: dropOrigin.z,
-            },
-            dropFloor,
-          );
-          offsetIdx += 1;
+      },
+      onAutoFallback: (reason) => {
+        hud.showToast(reason, 'warn');
+      },
+      onPeerJoined: (member) => {
+        audio.unlock();
+        audio.playQuickPing(false);
+        const startLabel =
+          roomState.matchMode === 'versus' ? '开始 1v1 对抗' : '开始双人逃生';
+        hud.showToast(`好友【${member.name}】加入了房间！可点击“${startLabel}”`, 'success');
+        if (roomState.role) {
+          voice.startPeerSession(roomState.role);
         }
-        remoteHeldItems.clear();
-        hud.showToast('队友已断开连接，其携带的关键道具已掉落在原地', 'warn');
-      } else if (isCoopMatch()) {
-        hud.showToast('队友已离开房间', 'warn');
-      }
-
-      teammate.setActive(false);
-      remoteDowned = false;
-
-      if (promotedToHost) {
-        hud.showToast('原房主已离开，你已成为新房主并返回等待房间', 'warn');
-        if (phase !== 'menu') {
+      },
+      onPeerLeft: (_peerId, _reason, promotedToHost) => {
+        voice.endPeerSession();
+        // Anti-softlock: drop any key items the disconnected teammate was carrying at their last position
+        if (isCoopMatch() && remoteHeldItems.size > 0) {
+          const dropOrigin = teammate.getPosition();
+          const dropFloor = teammate.getFloor();
+          let offsetIdx = 0;
+          for (const [uid, itemId] of remoteHeldItems.entries()) {
+            inventory.placeDroppedByRemote(
+              uid,
+              itemId,
+              {
+                x: dropOrigin.x + offsetIdx * 0.28,
+                y: dropOrigin.y + 0.02,
+                z: dropOrigin.z,
+              },
+              dropFloor,
+            );
+            offsetIdx += 1;
+          }
+          remoteHeldItems.clear();
+          hud.showToast('队友已断开连接，其携带的关键道具已掉落在原地', 'warn');
+        } else if (isVersusMatch()) {
+          hud.showToast('对手已断开连接，对局已中止并返回大厅', 'warn');
           phase = 'menu';
+          player.setRoleProfile('survivor');
+          player.setMovementLocked(false);
+          stalkerViewModel.setVisible(false);
           player.exitPointerLock();
           hud.setCoopModalOpen(true);
+        } else if (isCoopMatch()) {
+          hud.showToast('队友已离开房间', 'warn');
         }
-      }
+
+        teammate.setActive(false);
+        remoteDowned = false;
+
+        if (promotedToHost) {
+          hud.showToast('原房主已离开，你已成为新房主并返回等待房间', 'warn');
+          if (phase !== 'menu') {
+            phase = 'menu';
+            player.setRoleProfile('survivor');
+            player.setMovementLocked(false);
+            stalkerViewModel.setVisible(false);
+            player.exitPointerLock();
+            hud.setCoopModalOpen(true);
+          }
+        }
+      },
+      onMatchStart: (seed, options: RoomOptions) => {
+        voice.setVoiceAttractsStalker(options.voiceAttractsStalker);
+        hud.setCoopModalOpen(false);
+        const nextMode: GameMode = options.matchMode === 'versus' ? 'versus' : 'coop';
+        startGame(seed, nextMode);
+      },
+      onReturnedToLobby: () => {
+        phase = 'menu';
+        player.setRoleProfile('survivor');
+        player.setMovementLocked(false);
+        player.setSpeedMultiplier(1.0);
+        stalkerViewModel.setVisible(false);
+        soundBeacons.clear();
+        player.exitPointerLock();
+        teammate.setActive(false);
+        hud.setCoopModalOpen(true);
+        hud.showToast('已返回联机等待房间', 'info');
+      },
+      onPlayerPose: (fromPeerId, pose: PlayerPosePayload) => {
+        if (!isMultiplayerMatch()) return;
+
+        if (isLocalVersusSurvivor() && pose.versusRole === 'stalker') {
+          remoteStalkerPose = {
+            position: { ...pose.position },
+            meshYaw: cameraYawToStalkerMeshYaw(pose.yaw),
+            floor: pose.floor,
+            speed: pose.moveSpeed ?? (pose.isMoving ? (pose.isSprinting ? 4.6 : 3.5) : 0),
+            attackProgress: pose.attackProgress ?? 0,
+          };
+          return;
+        }
+
+        if (!teammate.isActive()) {
+          const remote = getRemoteMember();
+          teammate.setActive(true, remote?.peerId ?? fromPeerId, remote?.name ?? '队友');
+          teammate.setNameplateVisible(!isLocalVersusStalker());
+        }
+        teammate.applyNetworkPose(pose);
+      },
+      onWorldTick: (_fromPeerId, tick: HostWorldTickPayload) => {
+        if (!isMultiplayerGuest()) return;
+        elapsedSeconds = tick.elapsedSeconds;
+
+        if (isVersusMatch()) {
+          // In 1v1 Versus, locks/items/combat are driven reliably by game_event so a Guest Survivor
+          // never gets overwritten by a slightly delayed Host Stalker tick.
+          return;
+        }
+
+        latestHostTick = tick;
+        puzzle.applyRemoteBreakerState(world, tick.fuseInstalled, tick.locks.shutterOpen);
+        puzzle.applyRemoteExitLocks(world, tick.locks, tick.exitOpened);
+        if (tick.crateOpened) {
+          puzzle.applyRemoteCrateOpened(world, inventory);
+        }
+
+        // Sync downed/bleedout timers authoritatively from Host
+        localDowned = tick.guestDowned;
+        localBleedout = tick.guestBleedout;
+        player.setDowned(localDowned);
+
+        remoteDowned = tick.hostDowned;
+        remoteBleedout = tick.hostBleedout;
+        teammate.setDownedState(remoteDowned, remoteBleedout);
+      },
+      onGameEvent: handleRemoteGameEvent,
+      onRtcSignal: (_fromPeerId, signal) => {
+        void voice.handleSignal(signal);
+      },
+      onError: (message) => {
+        hud.showToast(message, 'danger');
+      },
     },
-    onMatchStart: (seed, voiceAttractsStalker) => {
-      voice.setVoiceAttractsStalker(voiceAttractsStalker);
-      hud.setCoopModalOpen(false);
-      startGame(seed, 'coop');
-    },
-    onReturnedToLobby: () => {
-      phase = 'menu';
+    initialChannel,
+  );
+
+  const tryStalkerAttack = (): { hit: boolean; killed: boolean } => {
+    if (phase !== 'playing' || !isLocalVersusStalker()) {
+      return { hit: false, killed: false };
+    }
+    if (versusHeadstartRemaining > 0) {
+      hud.showToast(`猎杀倒计时中（还剩 ${Math.ceil(versusHeadstartRemaining)} 秒）`, 'info');
+      return { hit: false, killed: false };
+    }
+    if (stalkerAttackCooldown > 0) {
+      return { hit: false, killed: false };
+    }
+
+    stalkerAttackCooldown = VERSUS_CONFIG.stalkerAttackCooldown;
+    stalkerViewModel.triggerSwing();
+    audio.playCleaverSwing();
+
+    const snap = player.getSnapshot();
+    transport.sendGameEvent({
+      kind: 'versus_slash',
+      position: { ...snap.position },
+      floor: snap.floor,
+    });
+
+    if (!teammate.isActive()) {
+      return { hit: false, killed: false };
+    }
+
+    const survivorSnap = teammate.getPlayerSnapshot();
+    const landed = evaluateStalkerSlashHit(
+      snap.position,
+      snap.eyePosition,
+      snap.yaw,
+      survivorSnap.position,
+      survivorSnap.eyePosition,
+      survivorSnap.hidingType,
+      world.colliders,
+    );
+
+    if (!landed) {
+      return { hit: false, killed: false };
+    }
+
+    survivorHp = Math.max(0, survivorHp - 1);
+    timesSpotted += 1;
+    audio.playStalkerHit();
+    const facePos = snap.eyePosition;
+
+    if (survivorHp <= 0) {
+      versusResult = 'stalker_killed';
+      phase = 'escaped';
+      currentTarget = null;
       player.exitPointerLock();
-      teammate.setActive(false);
-      hud.setCoopModalOpen(true);
-      hud.showToast('已返回双人联机等待房间', 'info');
-    },
-    onPlayerPose: (_fromPeerId, pose: PlayerPosePayload) => {
-      if (!isCoopMatch()) return;
-      if (!teammate.isActive()) {
-        const remote = getRemoteMember();
-        teammate.setActive(true, remote?.peerId ?? _fromPeerId, remote?.name ?? '队友');
-      }
-      teammate.applyNetworkPose(pose);
-    },
-    onWorldTick: (_fromPeerId, tick: HostWorldTickPayload) => {
-      if (!isCoopGuest()) return;
-      latestHostTick = tick;
-      elapsedSeconds = tick.elapsedSeconds;
-      puzzle.applyRemoteBreakerState(world, tick.fuseInstalled, tick.locks.shutterOpen);
-      puzzle.applyRemoteExitLocks(world, tick.locks, tick.exitOpened);
-      if (tick.crateOpened) {
-        puzzle.applyRemoteCrateOpened(world, inventory);
-      }
+      audio.playEscapeChime();
+      transport.sendGameEvent({
+        kind: 'versus_killed',
+        reason: 'slashed',
+        stalkerFacePos: facePos,
+      });
+      hud.showToast('猎杀成功！逃生者倒在了你的屠刀之下！', 'success');
+      return { hit: true, killed: true };
+    }
 
-      // Sync downed/bleedout timers authoritatively from Host
-      localDowned = tick.guestDowned;
-      localBleedout = tick.guestBleedout;
-      player.setDowned(localDowned);
+    stalkerHitRecoveryTimer = VERSUS_CONFIG.stalkerHitRecoverySec;
+    teammate.setInjured(true);
+    transport.sendGameEvent({
+      kind: 'versus_hit',
+      remainingHp: survivorHp,
+      stalkerFacePos: facePos,
+    });
+    hud.showToast(
+      `重创逃生者（剩余生命 ${survivorHp}/${VERSUS_CONFIG.survivorMaxHp}）！再击中一次即可斩杀！`,
+      'success',
+    );
+    return { hit: true, killed: false };
+  };
 
-      remoteDowned = tick.hostDowned;
-      remoteBleedout = tick.hostBleedout;
-      teammate.setDownedState(remoteDowned, remoteBleedout);
-    },
-    onGameEvent: handleRemoteGameEvent,
-    onRtcSignal: (_fromPeerId, signal) => {
-      void voice.handleSignal(signal);
-    },
-    onError: (message) => {
-      hud.showToast(message, 'danger');
-    },
-  });
+  const tryStalkerSense = (): boolean => {
+    if (phase !== 'playing' || !isLocalVersusStalker()) return false;
+    if (versusHeadstartRemaining > 0) {
+      hud.showToast(`猎杀倒计时中（还剩 ${Math.ceil(versusHeadstartRemaining)} 秒）`, 'info');
+      return false;
+    }
+    if (stalkerSenseCooldown > 0) {
+      hud.showToast(`猎手直觉冷却中（${Math.ceil(stalkerSenseCooldown)} 秒）`, 'info');
+      return false;
+    }
+
+    stalkerSenseCooldown = VERSUS_CONFIG.stalkerSenseCooldown;
+    stalkerSenseActiveTimer = VERSUS_CONFIG.stalkerSenseDuration;
+    audio.playSensePulse();
+
+    const mySnap = player.getSnapshot();
+    const preyFloor = teammate.isActive() ? teammate.getFloor() : 1;
+    const preyPos = teammate.getPosition();
+    const preyDist = dist3D(mySnap.position, preyPos);
+    stalkerSenseActiveText = `猎手直觉：猎物正在 ${preyFloor}F${preyDist < 10 ? '（附近有微弱心跳！）' : ''}`;
+
+    if (teammate.isActive() && preyDist < 10 && !teammate.getPlayerSnapshot().hidingSpotId) {
+      soundBeacons.spawn(preyPos, 0.9, 3.0);
+    }
+
+    transport.sendGameEvent({
+      kind: 'versus_sense_pulse',
+      stalkerFloor: mySnap.floor,
+    });
+    hud.showToast(stalkerSenseActiveText, 'warn');
+    return true;
+  };
 
   const sendQuickPing = (kind: QuickPingKind): void => {
     if (!isCoopMatch() || phase !== 'playing') return;
@@ -918,20 +1500,51 @@ function main(): void {
     },
     onResumeGame: () => resumeGame(),
     onRestartGame: () => {
-      if (gameMode === 'coop' && roomState.status === 'in_room') {
+      if ((gameMode === 'coop' || gameMode === 'versus') && roomState.status === 'in_room') {
         if (roomState.role === 'host') {
           transport.returnToLobby();
         } else {
-          hud.showToast('等待房主重新开局或返回房间', 'info');
+          hud.showToast('等待房主返回等待房间重新开局', 'info');
         }
         return;
       }
       startGame(undefined, gameMode);
     },
+    onReturnToMenu: () => returnToMenu(),
     onSwitchMode: (mode) => startGame(undefined, mode),
     onPauseGame: () => pauseGame(),
     onSensitivityChange: (value: number) => {
       player.setSensitivity(value);
+      try {
+        window.localStorage.setItem('hm_sensitivity', value.toFixed(2));
+      } catch {
+        // Ignore
+      }
+    },
+    onTouchAutoAccelChange: (enabled: boolean) => {
+      touchAutoAccel = enabled;
+      try {
+        window.localStorage.setItem('hm_touch_auto_accel', enabled ? '1' : '0');
+      } catch {
+        // Ignore
+      }
+    },
+    onGraphicsQualityChange: (quality: GraphicsQuality) => {
+      applyGraphicsQuality(quality);
+      const qLabel =
+        quality === 'low' ? '流畅（60帧优先）' : quality === 'medium' ? '均衡' : '高清';
+      hud.showToast(`画质已切换为：${qLabel}`, 'info');
+    },
+    onToggleShowFps: () => {
+      showFps = !showFps;
+      try {
+        window.localStorage.setItem('hm_show_fps', showFps ? '1' : '0');
+      } catch {
+        // Ignore
+      }
+    },
+    onTouchModeChange: () => {
+      syncViewportLayout();
     },
     onToggleMute: () => {
       audio.setMuted(!audio.isMuted());
@@ -978,17 +1591,32 @@ function main(): void {
       audio.unlock();
       tryDropItem();
     },
-    onCreateCoopRoom: (name, voiceAttractsStalker) => {
+    onSelectTransportChannel: (channel: TransportChannel) => {
+      transport.setChannel(channel);
+    },
+    onCreateCoopRoom: (name, voiceAttractsStalker, matchMode: MultiplayerMatchMode = 'coop') => {
       audio.unlock();
       localPlayerName = name || '探索者';
-      void transport.createRoom(localPlayerName, voiceAttractsStalker).catch(() => {
-        // Error surfaced through transport onError
+      void transport
+        .createRoom(localPlayerName, {
+          voiceAttractsStalker,
+          matchMode,
+          stalkerSeat: 'host',
+        })
+        .catch(() => {
+          // Error surfaced through transport onError / onAutoFallback
+        });
+    },
+    onJoinCoopRoom: (codeOrToken, name) => {
+      audio.unlock();
+      localPlayerName = name || '探索者';
+      void transport.joinRoom(codeOrToken, localPlayerName).catch(() => {
+        // Error surfaced through transport onError / onAutoFallback
       });
     },
-    onJoinCoopRoom: (code, name) => {
+    onAcceptP2PAnswer: (answerToken) => {
       audio.unlock();
-      localPlayerName = name || '探索者';
-      void transport.joinRoom(code, localPlayerName).catch(() => {
+      void transport.acceptP2PAnswer(answerToken).catch(() => {
         // Error surfaced through transport onError
       });
     },
@@ -999,6 +1627,11 @@ function main(): void {
       localDowned = false;
       remoteDowned = false;
       player.setDowned(false);
+      player.setRoleProfile('survivor');
+      player.setMovementLocked(false);
+      player.setSpeedMultiplier(1.0);
+      stalkerViewModel.setVisible(false);
+      soundBeacons.clear();
       if (phase !== 'menu') {
         phase = 'menu';
         gameMode = 'standard';
@@ -1006,10 +1639,17 @@ function main(): void {
         applyMenuShowcasePose(menuSwayTime);
       }
       hud.setCoopModalOpen(false);
-      hud.showToast('已退出双人联机房间', 'info');
+      hud.showToast('已退出联机房间', 'info');
     },
     onSetCoopVoiceAttracts: (enabled) => {
-      transport.setRoomOptions(enabled);
+      transport.setRoomOptions({ voiceAttractsStalker: enabled });
+    },
+    onSetRoomMatchMode: (matchMode: MultiplayerMatchMode) => {
+      transport.setRoomOptions({ matchMode });
+    },
+    onSwapVersusRoles: () => {
+      const nextSeat = roomState.stalkerSeat === 'host' ? 'guest' : 'host';
+      transport.setRoomOptions({ stalkerSeat: nextSeat });
     },
     onStartCoopMatch: () => {
       audio.unlock();
@@ -1017,10 +1657,12 @@ function main(): void {
     },
     onToggleMic: () => {
       audio.unlock();
+      voice.unlockPlayback();
       void voice.toggleMic();
     },
     onToggleVoiceMode: () => {
       audio.unlock();
+      voice.unlockPlayback();
       const next = voice.toggleVoiceMode();
       hud.showToast(
         next === 'spatial'
@@ -1031,6 +1673,14 @@ function main(): void {
     },
     onSendQuickPing: (kind) => {
       sendQuickPing(kind);
+    },
+    onStalkerAttack: () => {
+      audio.unlock();
+      tryStalkerAttack();
+    },
+    onStalkerSense: () => {
+      audio.unlock();
+      tryStalkerSense();
     },
   });
 
@@ -1078,6 +1728,74 @@ function main(): void {
     player.camera.getWorldDirection(tempCamDir);
     const camDir = { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z };
 
+    // Human Stalker interaction in 1v1 Versus mode: open/close doors & search wardrobes/bed
+    if (isLocalVersusStalker()) {
+      const stalkerTarget = findStalkerInteractTarget(
+        snap,
+        world,
+        camDir,
+        stalkerHideCheckCooldown,
+      );
+      if (!stalkerTarget) {
+        return { handled: false };
+      }
+
+      if (stalkerTarget.kind === 'door') {
+        const door = world.doors.find((d) => d.id === stalkerTarget.id);
+        if (!door) return { handled: false };
+        world.setDoorOpen(door.id, !door.isOpen);
+        audio.playDoorCreak(1.0);
+        transport.sendGameEvent({ kind: 'door_set', doorId: door.id, open: door.isOpen });
+        return { handled: true };
+      }
+
+      if (stalkerTarget.kind === 'check_hide') {
+        if (versusHeadstartRemaining > 0) {
+          hud.showToast('猎杀倒计时结束后方可搜查藏身处', 'info');
+          return { handled: false };
+        }
+        if (stalkerHideCheckCooldown > 0) {
+          return { handled: false };
+        }
+        const spot = world.hideSpots.find((h) => h.id === stalkerTarget.id);
+        if (!spot) return { handled: false };
+        stalkerHideCheckCooldown = VERSUS_CONFIG.stalkerHideCheckCooldown;
+        audio.playWardrobeToggle();
+
+        const preySnap = teammate.isActive() ? teammate.getPlayerSnapshot() : null;
+        const caught = Boolean(preySnap && preySnap.hidingSpotId === spot.id);
+        const facePos = snap.eyePosition;
+
+        transport.sendGameEvent({
+          kind: 'versus_hide_check',
+          spotId: spot.id,
+          spotName: spot.name,
+          caught,
+          stalkerFacePos: facePos,
+        });
+
+        if (caught) {
+          survivorHp = 0;
+          versusResult = 'stalker_killed';
+          phase = 'escaped';
+          currentTarget = null;
+          player.exitPointerLock();
+          audio.playJumpScareSlash();
+          audio.playEscapeChime();
+          transport.sendGameEvent({
+            kind: 'versus_killed',
+            reason: 'caught_hiding',
+            stalkerFacePos: facePos,
+          });
+          hud.showToast(`在 ${spot.name} 抓获逃生者！猎杀成功！`, 'success');
+        } else {
+          hud.showToast(`搜查了 ${spot.name}：里面空无一人`, 'info');
+        }
+        return { handled: true };
+      }
+      return { handled: false };
+    }
+
     // Prioritize reviving downed teammate when aiming at them
     const reviveTarget = findReviveTarget(snap, camDir);
     if (reviveTarget) {
@@ -1116,8 +1834,8 @@ function main(): void {
 
     const result = puzzle.interact(currentTarget, snap, world, inventory, puzzleCallbacks);
 
-    // Replicate authoritative/cooperative interaction outcome across room
-    if (result.handled && isCoopMatch() && prevTarget) {
+    // Replicate authoritative/cooperative interaction outcome across room (Co-op & 1v1 Versus)
+    if (result.handled && isMultiplayerMatch() && prevTarget) {
       switch (prevTarget.kind) {
         case 'door': {
           const door = world.doors.find((d) => d.id === prevTarget.id);
@@ -1181,7 +1899,7 @@ function main(): void {
   };
 
   const tryDropItem = () => {
-    if (phase !== 'playing') return { dropped: null };
+    if (phase !== 'playing' || isLocalVersusStalker()) return { dropped: null };
     if (localDowned) {
       hud.showToast('倒地状态无法丢弃物品', 'warn');
       return { dropped: null };
@@ -1204,7 +1922,7 @@ function main(): void {
       { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z },
       puzzleCallbacks,
     );
-    if (res.dropped && isCoopMatch()) {
+    if (res.dropped && isMultiplayerMatch()) {
       transport.sendGameEvent({
         kind: 'item_drop',
         uid: res.dropped.uid,
@@ -1240,19 +1958,25 @@ function main(): void {
     if (e.code === 'KeyE') {
       audio.unlock();
       tryInteract();
-    } else if (e.code === 'KeyG') {
+    } else if (e.code === 'Space' && isLocalVersusStalker()) {
+      audio.unlock();
+      tryStalkerAttack();
+    } else if (e.code === 'KeyR' && isLocalVersusStalker()) {
+      audio.unlock();
+      tryStalkerSense();
+    } else if (e.code === 'KeyG' && !isLocalVersusStalker()) {
       audio.unlock();
       tryDropItem();
-    } else if (e.code === 'Digit1') {
+    } else if (e.code === 'Digit1' && !isLocalVersusStalker()) {
       inventory.selectSlot(0);
-    } else if (e.code === 'Digit2') {
+    } else if (e.code === 'Digit2' && !isLocalVersusStalker()) {
       inventory.selectSlot(1);
-    } else if (e.code === 'Digit3') {
+    } else if (e.code === 'Digit3' && !isLocalVersusStalker()) {
       inventory.selectSlot(2);
-    } else if (e.code === 'KeyV' && isCoopMatch()) {
+    } else if (e.code === 'KeyV' && isMultiplayerMatch()) {
       audio.unlock();
       void voice.toggleMic();
-    } else if (e.code === 'KeyB' && isCoopMatch()) {
+    } else if (e.code === 'KeyB' && isMultiplayerMatch()) {
       audio.unlock();
       const next = voice.toggleVoiceMode();
       hud.showToast(
@@ -1267,14 +1991,23 @@ function main(): void {
   };
 
   const onWheel = (e: WheelEvent): void => {
-    if (phase !== 'playing') return;
+    if (phase !== 'playing' || isLocalVersusStalker()) return;
     if (Math.abs(e.deltaY) < 4) return;
     inventory.cycleSlot(e.deltaY > 0 ? 1 : -1);
+  };
+
+  const onCanvasMouseDown = (e: MouseEvent): void => {
+    if (phase !== 'playing') return;
+    if (e.button === 0 && isLocalVersusStalker() && player.isPointerLocked()) {
+      audio.unlock();
+      tryStalkerAttack();
+    }
   };
 
   const onCanvasClick = (): void => {
     if (phase !== 'playing') return;
     audio.unlock();
+    voice.unlockPlayback();
     if (!hud.isTouchMode() && !player.isPointerLocked()) {
       try {
         player.requestPointerLock();
@@ -1284,22 +2017,84 @@ function main(): void {
     }
   };
 
-  const onResize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(w, h);
-    player.resize(w, h);
+  const onAnyPointerGesture = (): void => {
+    audio.unlock();
+    if (roomState.status === 'in_room') {
+      voice.unlockPlayback();
+    }
   };
 
+  const onAnyKeyUnlock = (): void => {
+    audio.unlock();
+  };
+
+  const orientationResizeTimers: number[] = [];
+  syncViewportLayout = (): void => {
+    const vv = window.visualViewport;
+    const rawW = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+    const rawH = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
+
+    // Default landscape on mobile/touch even inside portrait-locked webviews (e.g. Android/iOS WeChat)
+    const forcedLandscape = hud.isTouchMode() && rawH > rawW;
+    const stageW = forcedLandscape ? rawH : rawW;
+    const stageH = forcedLandscape ? rawW : rawH;
+    currentForcedLandscape = forcedLandscape;
+    currentStageW = stageW;
+    currentStageH = stageH;
+
+    gameRoot.classList.toggle('is-forced-landscape', forcedLandscape);
+    gameRoot.style.setProperty('--hm-stage-w', `${stageW}px`);
+    gameRoot.style.setProperty('--hm-stage-h', `${stageH}px`);
+    if (forcedLandscape) {
+      gameRoot.style.width = `${stageW}px`;
+      gameRoot.style.height = `${stageH}px`;
+    } else {
+      gameRoot.style.width = '';
+      gameRoot.style.height = '';
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    renderer.setPixelRatio(Math.min(dpr, getPixelRatioCap(graphicsQuality)));
+    renderer.setSize(stageW, stageH);
+    player.resize(stageW, stageH);
+    hud.setLandscapeStage(forcedLandscape, stageW, stageH);
+  };
+
+  const onResize = (): void => {
+    syncViewportLayout();
+  };
+
+  const onOrientationChange = (): void => {
+    syncViewportLayout();
+    for (const delayMs of [120, 360]) {
+      const id = window.setTimeout(syncViewportLayout, delayMs);
+      orientationResizeTimers.push(id);
+    }
+  };
+
+  // Sync initial stage layout immediately (activates forced landscape right away in portrait mobile webviews)
+  syncViewportLayout();
+
+  // Attempt early audio unlock for eerie lobby ambience (falls back cleanly to first tap/key gesture)
+  audio.unlock();
+
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keydown', onAnyKeyUnlock, { passive: true });
   window.addEventListener('wheel', onWheel, { passive: true });
+  window.addEventListener('pointerdown', onAnyPointerGesture, { passive: true });
+  window.addEventListener('touchstart', onAnyPointerGesture, { passive: true });
+  canvas.addEventListener('mousedown', onCanvasMouseDown);
   canvas.addEventListener('click', onCanvasClick);
   window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onOrientationChange);
+  window.visualViewport?.addEventListener('resize', onResize);
 
-  // Main animation loop
+  // Main animation loop + live smoothed FPS sampler
   let lastTime = performance.now();
   let rafId = 0;
+  let fpsFrames = 0;
+  let fpsAccumSec = 0;
+  let currentFps = 60;
 
   const tick = (now: number): void => {
     rafId = window.requestAnimationFrame(tick);
@@ -1307,37 +2102,97 @@ function main(): void {
     const dt = clamp(rawDt, 0.001, 0.05);
     lastTime = now;
 
+    fpsFrames += 1;
+    fpsAccumSec += rawDt;
+    if (fpsAccumSec >= 0.45) {
+      currentFps = Math.round(fpsFrames / fpsAccumSec);
+      fpsFrames = 0;
+      fpsAccumSec = 0;
+    }
+
     if (phase === 'menu') {
       menuSwayTime += dt;
       applyMenuShowcasePose(menuSwayTime);
       player.update(dt, world, false);
-      world.update(dt);
+      world.update(dt, player.getSnapshot().position);
       inventory.syncDrawerItems(world.drawers);
       inventory.update(dt, null);
-    } else if (phase === 'playing' || (phase === 'paused' && isCoopMatch())) {
+    } else if (phase === 'playing' || (phase === 'paused' && isMultiplayerMatch())) {
       const localControlActive = phase === 'playing';
-      if (!isCoopGuest()) {
+      if (!isMultiplayerGuest()) {
         elapsedSeconds += dt;
       }
 
       localReviveImmune = Math.max(0, localReviveImmune - dt);
       remoteReviveImmune = Math.max(0, remoteReviveImmune - dt);
 
+      // 1v1 Versus cooldowns, headstart freeze & speed buffs/debuffs
+      if (isVersusMatch()) {
+        if (versusHeadstartRemaining > 0) {
+          versusHeadstartRemaining = Math.max(0, versusHeadstartRemaining - dt);
+          if (versusHeadstartRemaining <= 0 && isLocalVersusStalker()) {
+            player.setMovementLocked(false);
+            audio.playSensePulse();
+            hud.showToast('猎杀开始！循声追踪逃生者！', 'danger');
+          }
+        }
+        stalkerAttackCooldown = Math.max(0, stalkerAttackCooldown - dt);
+        stalkerHitRecoveryTimer = Math.max(0, stalkerHitRecoveryTimer - dt);
+        stalkerSenseCooldown = Math.max(0, stalkerSenseCooldown - dt);
+        stalkerHideCheckCooldown = Math.max(0, stalkerHideCheckCooldown - dt);
+        survivorHitBoostTimer = Math.max(0, survivorHitBoostTimer - dt);
+
+        if (stalkerSenseActiveTimer > 0) {
+          stalkerSenseActiveTimer = Math.max(0, stalkerSenseActiveTimer - dt);
+          if (stalkerSenseActiveTimer <= 0) {
+            stalkerSenseActiveText = null;
+          }
+        }
+        if (stalkerLastNoiseTimer > 0) {
+          stalkerLastNoiseTimer = Math.max(0, stalkerLastNoiseTimer - dt);
+          if (stalkerLastNoiseTimer <= 0) {
+            stalkerLastNoiseText = null;
+          }
+        }
+
+        if (isLocalVersusStalker()) {
+          player.setSpeedMultiplier(
+            stalkerHitRecoveryTimer > 0 ? VERSUS_CONFIG.stalkerHitRecoverySpeedMult : 1.0,
+          );
+        } else {
+          player.setSpeedMultiplier(
+            survivorHitBoostTimer > 0 ? VERSUS_CONFIG.survivorHitBoostMult : 1.0,
+          );
+        }
+      }
+
       player.update(dt, world, localControlActive);
-      world.update(dt);
+      const playerSnap = player.getSnapshot();
+      world.update(dt, playerSnap.position);
       inventory.syncDrawerItems(world.drawers);
       if (teammate.isActive()) {
         teammate.update(Math.min(rawDt, 0.5));
       }
+      soundBeacons.update(dt);
 
-      const playerSnap = player.getSnapshot();
+      stalkerViewModel.update(dt, playerSnap.isMoving, playerSnap.isSprinting);
+
       player.camera.getWorldDirection(tempCamDir);
       const camDir = { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z };
 
       if (localControlActive && !localDowned) {
-        const reviveTarget = findReviveTarget(playerSnap, camDir);
-        currentTarget =
-          reviveTarget ?? puzzle.findInteractTarget(playerSnap, world, inventory, camDir);
+        if (isLocalVersusStalker()) {
+          currentTarget = findStalkerInteractTarget(
+            playerSnap,
+            world,
+            camDir,
+            stalkerHideCheckCooldown,
+          );
+        } else {
+          const reviveTarget = findReviveTarget(playerSnap, camDir);
+          currentTarget =
+            reviveTarget ?? puzzle.findInteractTarget(playerSnap, world, inventory, camDir);
+        }
       } else {
         currentTarget = null;
       }
@@ -1347,6 +2202,19 @@ function main(): void {
 
       if (gameMode === 'standard') {
         stalker.update(dt, world, playerSnap, elapsedSeconds);
+      } else if (isLocalVersusSurvivor() && remoteStalkerPose) {
+        const rs = remoteStalkerPose;
+        const stState =
+          rs.attackProgress > 0.02 ? 'attacking' : rs.speed > 3.9 ? 'chase' : 'patrol';
+        stalker.applyNetworkState(
+          dt,
+          rs.position,
+          rs.meshYaw,
+          stState,
+          rs.speed,
+          rs.attackProgress,
+          playerSnap.position,
+        );
       } else if (isCoopHost()) {
         // Host authoritative Stalker AI + bleedout countdowns
         if (localDowned) {
@@ -1419,23 +2287,33 @@ function main(): void {
 
     const playerSnap = player.getSnapshot();
     const stalkerSnap =
-      gameMode === 'free' ? FREE_MODE_STALKER_SNAPSHOT : stalker.getSnapshot();
+      gameMode === 'free' || isLocalVersusStalker()
+        ? FREE_MODE_STALKER_SNAPSHOT
+        : stalker.getSnapshot();
     audio.update(dt, playerSnap, stalkerSnap, phase);
 
-    // Update 3D Spatial Voice Chat (listener + remote teammate PannerNode + floor occlusion + RMS)
-    const matePos = teammate.isActive() ? teammate.getPosition() : null;
+    // Update 3D Spatial Voice Chat (listener + remote opponent/teammate PannerNode + floor occlusion + RMS)
+    const remoteAudioPos = isLocalVersusSurvivor()
+      ? (remoteStalkerPose?.position ?? null)
+      : teammate.isActive()
+        ? teammate.getPosition()
+        : null;
+    const remoteAudioFloor: FloorNumber = isLocalVersusSurvivor()
+      ? (remoteStalkerPose?.floor ?? 2)
+      : teammate.getFloor();
     voice.update(
       dt,
-      isCoopMatch() && (phase === 'playing' || phase === 'paused'),
+      isMultiplayerMatch() && (phase === 'playing' || phase === 'paused'),
       playerSnap.eyePosition,
       playerSnap.yaw,
       playerSnap.pitch,
       playerSnap.floor,
-      matePos,
-      teammate.getFloor(),
+      remoteAudioPos,
+      remoteAudioFloor,
       audio.isMuted(),
     );
     const voiceSnap = voice.getSnapshot();
+    audio.setLobbyMusicDucking?.(voiceSnap.micEnabled && !voiceSnap.micMuted);
     if (teammate.isActive()) {
       teammate.setSpeaking(voiceSnap.remoteLevel > 0.08);
     }
@@ -1446,7 +2324,22 @@ function main(): void {
     const teammatePos = teammate.getPosition();
     const teammateFloor = teammate.getFloor();
     const coopSnapshot: CoopHudSnapshot = {
-      enabled: roomState.status === 'in_room' || gameMode === 'coop',
+      enabled: roomState.status === 'in_room' || gameMode === 'coop' || gameMode === 'versus',
+      channel: roomState.channel,
+      autoFallbackNotice: transport.getAutoFallbackNotice(),
+      matchMode: roomState.matchMode,
+      stalkerSeat: roomState.stalkerSeat,
+      localVersusRole: getLocalVersusRole(),
+      versusResult,
+      versusHeadstartRemaining,
+      survivorHp,
+      survivorMaxHp: VERSUS_CONFIG.survivorMaxHp,
+      stalkerAttackCooldown,
+      stalkerSenseCooldown,
+      stalkerSenseActiveText,
+      stalkerLastNoiseText,
+      p2pStep: roomState.p2pStep,
+      p2pSignalToken: roomState.p2pSignalToken,
       status: roomState.status,
       roomCode: roomState.roomCode,
       role: roomState.role,
@@ -1454,7 +2347,7 @@ function main(): void {
       members: roomState.members,
       localDowned,
       localBleedout,
-      teammateConnected: Boolean(remoteMember && teammate.isActive()),
+      teammateConnected: Boolean(remoteMember && (teammate.isActive() || isLocalVersusSurvivor())),
       teammateName: remoteMember?.name ?? teammate.displayName,
       teammateFloor,
       teammateRoom: getRoomLabel(teammateFloor, teammatePos.x, teammatePos.z),
@@ -1469,6 +2362,7 @@ function main(): void {
       localVoiceLevel: voiceSnap.localLevel,
       remoteVoiceLevel: voiceSnap.remoteLevel,
       voiceConnected: voiceSnap.peerConnected,
+      voiceRemoteAudioActive: voiceSnap.remoteHasAudio,
       voiceError: voiceSnap.error,
       roomError: roomState.errorMessage,
     };
@@ -1498,6 +2392,10 @@ function main(): void {
       timesSpotted,
       muted: audio.isMuted(),
       sensitivity: player.getSensitivity(),
+      touchAutoAccel,
+      graphicsQuality,
+      showFps,
+      fps: currentFps,
       coop: coopSnapshot,
     };
     hud.update(hudState);
@@ -1507,9 +2405,10 @@ function main(): void {
 
   // Dedicated 15Hz network pump decoupled from WebGL frame rate so low-FPS devices stay in sync
   const coopNetTimer = window.setInterval(() => {
-    if (!isCoopMatch() || (phase !== 'playing' && phase !== 'paused')) return;
+    if (!isMultiplayerMatch() || (phase !== 'playing' && phase !== 'paused')) return;
     const pSnap = player.getSnapshot();
     const vSnap = voice.getSnapshot();
+    const localVRole = getLocalVersusRole();
     transport.sendPlayerPose({
       position: { ...pSnap.position },
       yaw: pSnap.yaw,
@@ -1523,11 +2422,14 @@ function main(): void {
       hidingType: pSnap.hidingType,
       isDowned: localDowned,
       bleedoutRemaining: localBleedout,
-      heldItem: inventory.getSelectedItem(),
+      heldItem: localVRole === 'stalker' ? null : inventory.getSelectedItem(),
       speaking: vSnap.micEnabled && !vSnap.micMuted && vSnap.localLevel > 0.08,
+      versusRole: localVRole ?? undefined,
+      attackProgress: localVRole === 'stalker' ? stalkerViewModel.getAttackProgress() : 0,
+      moveSpeed: player.getLastMoveSpeed(),
     });
 
-    if (isCoopHost()) {
+    if (isMultiplayerHost()) {
       transport.sendWorldTick({
         elapsedSeconds,
         stalker: stalker.getNetworkState(),
@@ -1539,6 +2441,7 @@ function main(): void {
         hostBleedout: localBleedout,
         guestDowned: remoteDowned,
         guestBleedout: remoteBleedout,
+        survivorHp: isVersusMatch() ? survivorHp : undefined,
       });
     }
   }, COOP_NET_INTERVAL_MS);
@@ -1564,6 +2467,14 @@ function main(): void {
         exitOpened: puzzle.isExitOpened(),
         coop: {
           ...roomState,
+          autoFallbackNotice: transport.getAutoFallbackNotice(),
+          localVersusRole: getLocalVersusRole(),
+          versusResult,
+          versusHeadstartRemaining,
+          survivorHp,
+          stalkerAttackCooldown,
+          stalkerSenseCooldown,
+          stalkerLastNoiseText,
           localDowned,
           localBleedout,
           remoteDowned,
@@ -1585,9 +2496,34 @@ function main(): void {
           : null,
         drawCalls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
-        shadowLights: scene.children.filter(
-          (c) => (c as THREE.Light).isLight && (c as THREE.Light).castShadow,
-        ).length,
+        fps: currentFps,
+        graphicsQuality,
+        sensitivity: player.getSensitivity(),
+        touchAutoAccel,
+        lobbyMusicActive: audio.isLobbyMusicActive?.() ?? false,
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+        stageSize: { w: currentStageW, h: currentStageH },
+        forcedLandscape: currentForcedLandscape,
+        cameraFov: Math.round(player.camera.fov * 10) / 10,
+        activePointLights: (() => {
+          let n = 0;
+          scene.traverse((obj) => {
+            if ((obj as THREE.PointLight).isPointLight && obj.visible) {
+              n += 1;
+            }
+          });
+          return n;
+        })(),
+        envMapActive: scene.environment !== null,
+        shadowLights: (() => {
+          let count = 0;
+          scene.traverse((obj) => {
+            if ((obj as THREE.Light).isLight && (obj as THREE.Light).castShadow) {
+              count += 1;
+            }
+          });
+          return count;
+        })(),
         flashlightShadowSize: {
           w: player.flashlight.shadow.mapSize.x,
           h: player.flashlight.shadow.mapSize.y,
@@ -1653,20 +2589,56 @@ function main(): void {
       hud.setTouchMode(enabled);
     },
     isTouchMode: () => hud.isTouchMode(),
-    // Co-op & Voice verification helpers
+    // Co-op, Option B P2P, Versus & Voice verification helpers
     openCoopModal: (open = true) => hud.setCoopModalOpen(open),
-    createCoopRoom: (name = '房主', voiceAttracts = true) => {
+    setTransportChannel: (channel: TransportChannel) => transport.setChannel(channel),
+    createCoopRoom: (
+      name = '房主',
+      voiceAttracts = true,
+      matchMode: MultiplayerMatchMode = 'coop',
+    ) => {
       localPlayerName = name;
-      return transport.createRoom(name, voiceAttracts);
+      return transport.createRoom(name, {
+        voiceAttractsStalker: voiceAttracts,
+        matchMode,
+        stalkerSeat: 'host',
+      });
     },
-    joinCoopRoom: (code: string, name = '队友') => {
+    joinCoopRoom: (codeOrToken: string, name = '队友') => {
       localPlayerName = name;
-      return transport.joinRoom(code, name);
+      return transport.joinRoom(codeOrToken, name);
     },
+    acceptP2PAnswer: (answerToken: string) => transport.acceptP2PAnswer(answerToken),
+    setRoomOptions: (options: Partial<RoomOptions>) => transport.setRoomOptions(options),
     startCoopMatch: (seed?: number, allowSolo = false) => {
       transport.startMatch(seed, allowSolo);
     },
+    stalkerAttack: () => tryStalkerAttack(),
+    stalkerSense: () => tryStalkerSense(),
+    skipVersusHeadstartForTest: () => {
+      versusHeadstartRemaining = 0;
+      player.setMovementLocked(false);
+    },
     toggleVoiceMode: () => voice.toggleVoiceMode(),
+    injectSyntheticMicForTest: async (freqHz = 440) => {
+      audio.unlock();
+      const ctx = audio.getAudioContext() ?? new AudioContext();
+      if (ctx.state !== 'running') await ctx.resume();
+      const dest = ctx.createMediaStreamDestination();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freqHz;
+      gain.gain.value = 0.25;
+      osc.connect(gain).connect(dest);
+      osc.start();
+      return voice.attachExternalLocalStream(dest.stream);
+    },
+    setGraphicsQuality: (q: GraphicsQuality) => applyGraphicsQuality(q),
+    setSensitivity: (v: number) => player.setSensitivity(v),
+    setTouchAutoAccel: (enabled: boolean) => {
+      touchAutoAccel = enabled;
+    },
     sendQuickPing: (kind: QuickPingKind = 'gather') => sendQuickPing(kind),
     triggerCoopHitForTest: (targetPeerId?: string) => {
       if (isCoopHost()) handleCoopStalkerHitOnHost(targetPeerId);
@@ -1674,12 +2646,23 @@ function main(): void {
     dispose: () => {
       window.clearInterval(coopNetTimer);
       window.cancelAnimationFrame(rafId);
+      for (const tId of orientationResizeTimers) {
+        window.clearTimeout(tId);
+      }
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onAnyKeyUnlock);
       window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('pointerdown', onAnyPointerGesture);
+      window.removeEventListener('touchstart', onAnyPointerGesture);
+      canvas.removeEventListener('mousedown', onCanvasMouseDown);
       canvas.removeEventListener('click', onCanvasClick);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onOrientationChange);
+      window.visualViewport?.removeEventListener('resize', onResize);
       voice.dispose();
       transport.disconnect();
+      soundBeacons.dispose();
+      stalkerViewModel.dispose();
       teammate.dispose();
       player.dispose();
       stalker.dispose();

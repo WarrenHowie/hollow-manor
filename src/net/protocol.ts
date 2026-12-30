@@ -2,9 +2,13 @@ import type {
   ExitLocksState,
   FloorNumber,
   ItemId,
+  MultiplayerMatchMode,
+  P2PHandshakeStep,
   SoundEvent,
   StalkerState,
+  TransportChannel,
   Vec3Like,
+  VersusRole,
 } from '../core/types.ts';
 
 export type RoomRole = 'host' | 'guest';
@@ -26,16 +30,27 @@ export interface RoomMember {
   role: RoomRole;
 }
 
+export interface RoomOptions {
+  voiceAttractsStalker: boolean;
+  matchMode: MultiplayerMatchMode;
+  stalkerSeat: RoomRole;
+}
+
 export interface CoopRoomState {
+  channel: TransportChannel;
   status: RoomConnectionStatus;
   peerId: string | null;
   roomCode: string | null;
   role: RoomRole | null;
   members: RoomMember[];
   voiceAttractsStalker: boolean;
+  matchMode: MultiplayerMatchMode;
+  stalkerSeat: RoomRole;
   inMatch: boolean;
   pingMs: number | null;
   errorMessage: string | null;
+  p2pStep: P2PHandshakeStep;
+  p2pSignalToken: string | null;
 }
 
 export interface PlayerPosePayload {
@@ -53,6 +68,10 @@ export interface PlayerPosePayload {
   bleedoutRemaining: number;
   heldItem: ItemId | null;
   speaking: boolean;
+  /** Used in 1v1 Versus mode */
+  versusRole?: VersusRole;
+  attackProgress?: number;
+  moveSpeed?: number;
 }
 
 export interface HostWorldTickPayload {
@@ -73,6 +92,8 @@ export interface HostWorldTickPayload {
   hostBleedout: number;
   guestDowned: boolean;
   guestBleedout: number;
+  /** Authoritative survivor HP in 1v1 Versus mode */
+  survivorHp?: number;
 }
 
 export type GameEventPayload =
@@ -129,6 +150,33 @@ export type GameEventPayload =
       position: Vec3Like;
       floor: FloorNumber;
       radius: number;
+    }
+  // 1v1 Asymmetric Versus events
+  | {
+      kind: 'versus_slash';
+      position: Vec3Like;
+      floor: FloorNumber;
+    }
+  | {
+      kind: 'versus_hit';
+      remainingHp: number;
+      stalkerFacePos: Vec3Like;
+    }
+  | {
+      kind: 'versus_hide_check';
+      spotId: string;
+      spotName: string;
+      caught: boolean;
+      stalkerFacePos: Vec3Like;
+    }
+  | {
+      kind: 'versus_killed';
+      reason: 'slashed' | 'caught_hiding';
+      stalkerFacePos: Vec3Like;
+    }
+  | {
+      kind: 'versus_sense_pulse';
+      stalkerFloor: FloorNumber;
     };
 
 export type RtcSignalPayload =
@@ -154,7 +202,11 @@ export interface CoopTransportCallbacks {
   onStateChange: (state: CoopRoomState) => void;
   onPeerJoined: (member: RoomMember, members: RoomMember[]) => void;
   onPeerLeft: (peerId: string, reason: string, promotedToHost: boolean) => void;
-  onMatchStart: (seed: number, voiceAttractsStalker: boolean, members: RoomMember[]) => void;
+  onMatchStart: (
+    seed: number,
+    options: RoomOptions,
+    members: RoomMember[],
+  ) => void;
   onReturnedToLobby: () => void;
   onPlayerPose: (fromPeerId: string, pose: PlayerPosePayload) => void;
   onWorldTick: (fromPeerId: string, tick: HostWorldTickPayload) => void;
@@ -165,16 +217,18 @@ export interface CoopTransportCallbacks {
 
 /**
  * Abstract multiplayer room transport so Option A (Cloud Run WebSocket) and
- * future Option B (WebRTC P2P) share identical game & voice logic.
+ * Option B (Serverless WebRTC P2P DataChannel) share identical game & voice logic.
  */
 export interface CoopTransport {
+  readonly channel: TransportChannel;
   connect(): Promise<void>;
   disconnect(): void;
   getState(): CoopRoomState;
-  createRoom(playerName: string, voiceAttractsStalker: boolean): Promise<void>;
-  joinRoom(code: string, playerName: string): Promise<void>;
+  createRoom(playerName: string, options: RoomOptions): Promise<void>;
+  joinRoom(codeOrToken: string, playerName: string): Promise<void>;
+  acceptP2PAnswer?(answerToken: string): Promise<void>;
   leaveRoom(): void;
-  setRoomOptions(voiceAttractsStalker: boolean): void;
+  setRoomOptions(options: Partial<RoomOptions>): void;
   startMatch(seed?: number, allowSolo?: boolean): void;
   returnToLobby(): void;
   sendPlayerPose(pose: PlayerPosePayload): void;

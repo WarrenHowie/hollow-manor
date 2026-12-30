@@ -191,6 +191,8 @@ function handleWsMessage(ws, rawData) {
       const name = sanitizeName(msg.name, '房主');
       const voiceAttractsStalker =
         typeof msg.voiceAttractsStalker === 'boolean' ? msg.voiceAttractsStalker : true;
+      const matchMode = msg.matchMode === 'versus' ? 'versus' : 'coop';
+      const stalkerSeat = msg.stalkerSeat === 'guest' ? 'guest' : 'host';
 
       const room = {
         code,
@@ -199,6 +201,8 @@ function handleWsMessage(ws, rawData) {
         phase: 'lobby',
         seed: 0,
         voiceAttractsStalker,
+        matchMode,
+        stalkerSeat,
         createdAt: Date.now(),
         lastActivityAt: Date.now(),
       };
@@ -212,6 +216,8 @@ function handleWsMessage(ws, rawData) {
         role: 'host',
         members: serializeMembers(room),
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
       });
       return;
     }
@@ -254,6 +260,8 @@ function handleWsMessage(ws, rawData) {
         phase: room.phase,
         seed: room.seed,
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
       });
       sendJson(room.host.ws, {
         type: 'peer_joined',
@@ -278,11 +286,19 @@ function handleWsMessage(ws, rawData) {
       if (typeof msg.voiceAttractsStalker === 'boolean') {
         room.voiceAttractsStalker = msg.voiceAttractsStalker;
       }
+      if (msg.matchMode === 'coop' || msg.matchMode === 'versus') {
+        room.matchMode = msg.matchMode;
+      }
+      if (msg.stalkerSeat === 'host' || msg.stalkerSeat === 'guest') {
+        room.stalkerSeat = msg.stalkerSeat;
+      }
       room.lastActivityAt = Date.now();
 
       const payload = {
         type: 'room_options',
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
       };
       sendJson(room.host.ws, payload);
       if (room.guest) sendJson(room.guest.ws, payload);
@@ -297,7 +313,7 @@ function handleWsMessage(ws, rawData) {
         return;
       }
       if (!room.guest && !msg.allowSolo) {
-        sendJson(ws, { type: 'room_error', message: '请等待队友加入房间后再开始' });
+        sendJson(ws, { type: 'room_error', message: '请等待好友加入房间后再开始' });
         return;
       }
 
@@ -314,6 +330,8 @@ function handleWsMessage(ws, rawData) {
         code: room.code,
         seed: room.seed,
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
         members: serializeMembers(room),
       };
       sendJson(room.host.ws, payload);

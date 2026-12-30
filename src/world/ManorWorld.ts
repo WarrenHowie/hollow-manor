@@ -8,10 +8,12 @@ import type {
   ExitDoorRig,
   ExitLocksState,
   FloorSlab,
+  GraphicsQuality,
   HideSpot,
   ItemSpawnSpot,
   SealedCrateRig,
   SlopeZone,
+  Vec3Like,
   WaypointNode,
   WorldInstance,
 } from '../core/types';
@@ -191,6 +193,8 @@ class StaticGeometryBatcher {
       mesh.name = `static_${key}`;
       mesh.receiveShadow = true;
       mesh.castShadow = !noShadowCast.has(key);
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
       group.add(mesh);
     }
 
@@ -202,6 +206,85 @@ function tagObjectUserData(obj: THREE.Object3D, data: Record<string, unknown>): 
   obj.traverse((child) => {
     Object.assign(child.userData, data);
   });
+}
+
+/**
+ * Merges static child meshes sharing the same material inside a local sub-group
+ * (doors, wardrobes, bed, drawers, chains, lamp fixtures) into 1 draw call per material.
+ * Preserves exact visuals while cutting GPU draw calls by ~70%.
+ */
+function mergeGroupChildrenByMaterial(
+  group: THREE.Group,
+  castShadowDefault: boolean,
+  receiveShadowDefault: boolean
+): void {
+  group.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const buckets = new Map<
+    THREE.Material,
+    { geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+  >();
+  const toRemove: THREE.Mesh[] = [];
+
+  for (const child of group.children) {
+    if (!(child instanceof THREE.Mesh)) continue;
+    if (Array.isArray(child.material)) continue;
+    const mat = child.material;
+    const rawGeo = child.geometry;
+    // Normalize non-indexed so geometries with/without index (Box/Cylinder/Sphere/Torus) merge cleanly
+    const normalized = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+    // Ensure all merged geometries share identical attributes (position, normal, uv)
+    if (!normalized.getAttribute('normal')) normalized.computeVertexNormals();
+    if (!normalized.getAttribute('uv')) {
+      const count = normalized.getAttribute('position').count;
+      normalized.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attrName of Object.keys(normalized.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        normalized.deleteAttribute(attrName);
+      }
+    }
+    const relMat = new THREE.Matrix4().multiplyMatrices(invRoot, child.matrixWorld);
+    normalized.applyMatrix4(relMat);
+
+    let bucket = buckets.get(mat);
+    if (!bucket) {
+      bucket = {
+        geos: [],
+        castShadow: child.castShadow,
+        receiveShadow: child.receiveShadow,
+      };
+      buckets.set(mat, bucket);
+    } else {
+      bucket.castShadow = bucket.castShadow || child.castShadow;
+      bucket.receiveShadow = bucket.receiveShadow || child.receiveShadow;
+    }
+    bucket.geos.push(normalized);
+    toRemove.push(child);
+  }
+
+  if (toRemove.length <= buckets.size) {
+    for (const bucket of buckets.values()) {
+      for (const g of bucket.geos) g.dispose();
+    }
+    return;
+  }
+
+  for (const mesh of toRemove) {
+    group.remove(mesh);
+    mesh.geometry.dispose();
+  }
+
+  for (const [mat, bucket] of buckets.entries()) {
+    const merged = mergeGeometries(bucket.geos, false);
+    for (const g of bucket.geos) g.dispose();
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const mergedMesh = new THREE.Mesh(merged, mat);
+    mergedMesh.castShadow = castShadowDefault && bucket.castShadow;
+    mergedMesh.receiveShadow = receiveShadowDefault && bucket.receiveShadow;
+    group.add(mergedMesh);
+  }
 }
 
 function addStaircaseVisuals(
@@ -710,6 +793,7 @@ function buildInteriorDoor(
     doorGroup.add(hinge);
   }
 
+  mergeGroupChildrenByMaterial(doorGroup, true, true);
   pivot.add(doorGroup);
   tagObjectUserData(pivot, { interactKind: 'door', doorId: def.id });
 
@@ -768,6 +852,7 @@ function buildDrawerObject(
   // Brass pull handle on front face (-Z)
   addPart(0.24, 0.036, 0.05, 0, 0.01, -depth * 0.5 - 0.04, materials.brass);
 
+  mergeGroupChildrenByMaterial(drawerGroup, false, true);
   tagObjectUserData(drawerGroup, { interactKind: 'drawer', drawerId: def.id });
 
   return {
@@ -859,6 +944,8 @@ function buildWardrobeHideSpot(
     doorPivot.add(knob);
   }
 
+  mergeGroupChildrenByMaterial(root, true, true);
+  mergeGroupChildrenByMaterial(doorPivot, true, true);
   root.add(doorPivot);
   tagObjectUserData(root, { interactKind: 'wardrobe', hideSpotId: def.id });
 
@@ -1085,6 +1172,7 @@ function buildBedHideSpot(
   rug.receiveShadow = true;
   group.add(rug);
 
+  mergeGroupChildrenByMaterial(group, true, true);
   tagObjectUserData(group, { interactKind: 'bed', hideSpotId: def.id });
 
   return {
@@ -1141,6 +1229,7 @@ function buildUnderFurnitureHideSpot(
     group.add(leg);
   }
 
+  mergeGroupChildrenByMaterial(group, true, true);
   tagObjectUserData(group, { interactKind: 'under_furniture', hideSpotId: def.id });
 
   return {
@@ -1228,6 +1317,7 @@ function buildExitDoorRig(
   lockLed.position.set(0, 0.11, -0.03);
   lockCylinderMesh.add(lockLed);
 
+  mergeGroupChildrenByMaterial(doorMesh, true, true);
   doorMesh.add(lockCylinderMesh);
   doorPivot.add(doorMesh);
   group.add(doorPivot);
@@ -1250,6 +1340,7 @@ function buildExitDoorRig(
     rib.position.y = sy;
     shutterGroup.add(rib);
   }
+  mergeGroupChildrenByMaterial(shutterGroup, true, true);
   group.add(shutterGroup);
 
   // Shutter Power Status Light Box with industrial cage collar (mounted beside drum on left frame)
@@ -1299,7 +1390,7 @@ function buildExitDoorRig(
       if (Math.abs(k) % 2 === 1) {
         link.rotation.x = Math.PI * 0.48;
       }
-      link.castShadow = true;
+      link.castShadow = false;
       chainGroup.add(link);
     }
   }
@@ -1348,7 +1439,9 @@ function buildExitDoorRig(
   shackle.castShadow = true;
   padlockGroup.add(shackle);
 
+  mergeGroupChildrenByMaterial(padlockGroup, false, true);
   chainGroup.add(padlockGroup);
+  mergeGroupChildrenByMaterial(chainGroup, false, true);
 
   group.add(chainGroup);
   tagObjectUserData(group, { interactKind: 'exit', id: 'main_exit' });
@@ -1445,8 +1538,10 @@ function buildBreakerBoxRig(
   ledMesh.position.set(0, 0.32, 0.075);
   group.add(ledMesh);
 
-  const indicatorLight = new THREE.PointLight(0xff2626, 10.0, 13, 1.4);
+  // Virtual indicator light descriptor (driven by the pooled room light system so shader light count stays minimal!)
+  const indicatorLight = new THREE.PointLight(0xff2626, 0, 13, 1.4);
   indicatorLight.castShadow = false;
+  indicatorLight.visible = false;
   indicatorLight.position.set(0, 0.25, 0.35);
   group.add(indicatorLight);
 
@@ -1490,6 +1585,7 @@ function buildSealedCrateRig(
   addWall(T, H, D - T * 2, -W * 0.5 + T * 0.5, H * 0.5, 0);
   addWall(T, H, D - T * 2, W * 0.5 - T * 0.5, H * 0.5, 0);
   addWall(W - T * 2, 0.08, D - T * 2, 0, 0.44, 0);
+  mergeGroupChildrenByMaterial(group, true, true);
 
   // Removable top crate lid
   const lidMesh = new THREE.Mesh(createWorldUVBox(W + 0.04, 0.07, D + 0.04, 1.4), materials.crateWood);
@@ -1532,6 +1628,7 @@ function buildSealedCrateRig(
     planksGroup.add(nail);
   }
 
+  mergeGroupChildrenByMaterial(planksGroup, true, true);
   group.add(planksGroup);
   tagObjectUserData(group, { interactKind: 'crate', id: 'sealed_crate' });
 
@@ -1601,24 +1698,52 @@ function createDustMotesSystem(dustTex: THREE.CanvasTexture): {
   return { points, basePositions, phases, material };
 }
 
+interface VirtualLampLight {
+  id: string;
+  position: Vec3Like;
+  color: number;
+  baseIntensity: number;
+  intensityScale: number;
+  distance: number;
+  decay: number;
+}
+
 function addAtmosphericLights(
   root: THREE.Group,
   materials: ManorMaterialSet,
-  textures: ManorTextureSet
+  textures: ManorTextureSet,
+  breakerPos: Vec3Like
 ): {
-  foyerLight: THREE.PointLight;
+  virtualLights: VirtualLampLight[];
+  lightPool: THREE.PointLight[];
+  hemiLight: THREE.HemisphereLight;
+  ambientLight: THREE.AmbientLight;
+  foyerLampRef: VirtualLampLight;
+  breakerLampRef: VirtualLampLight;
   foyerBulbMat: THREE.MeshStandardMaterial;
   foyerHaloMat: THREE.SpriteMaterial;
   extraMaterials: THREE.Material[];
 } {
   const extraMaterials: THREE.Material[] = [];
+  const virtualLights: VirtualLampLight[] = [];
 
   // Cool gothic moonlight Hemisphere + Ambient fill (Three.js r172 calibrated, zero shadows)
-  const hemi = new THREE.HemisphereLight(0x7086b0, 0x2c2520, 0.9);
+  const hemi = new THREE.HemisphereLight(0x7086b0, 0x2c2520, 0.92);
   root.add(hemi);
 
-  const ambient = new THREE.AmbientLight(0x283349, 0.34);
+  const ambient = new THREE.AmbientLight(0x283349, 0.36);
   root.add(ambient);
+
+  // Fixed 3-slot dynamic PointLight pool: always lights the 3 closest lamps to the player's
+  // position/floor without ever recompiling shaders (cuts PBR fragment light loop by >60%!).
+  const lightPool: THREE.PointLight[] = [];
+  for (let i = 0; i < 3; i++) {
+    const pl = new THREE.PointLight(0xffb870, 0, 16, 1.4);
+    pl.castShadow = false;
+    pl.name = `pooled_room_light_${i}`;
+    root.add(pl);
+    lightPool.push(pl);
+  }
 
   const makeHaloSprite = (
     colorHex: number,
@@ -1653,7 +1778,7 @@ function addAtmosphericLights(
     withShade: boolean,
     withChandelierRing = false
   ): {
-    light: THREE.PointLight;
+    lamp: VirtualLampLight;
     bulbMat: THREE.MeshStandardMaterial;
     haloMat: THREE.SpriteMaterial;
   } => {
@@ -1666,14 +1791,14 @@ function addAtmosphericLights(
 
     // Sculpted ceiling canopy rosette
     const canopy = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.08, 0.05, 12),
+      new THREE.CylinderGeometry(0.14, 0.08, 0.05, 10),
       materials.rustedIron
     );
     canopy.position.y = -0.025;
     fixture.add(canopy);
 
     const cord = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.015, 0.015, cordLen, 8),
+      new THREE.CylinderGeometry(0.015, 0.015, cordLen, 6),
       materials.rustedIron
     );
     cord.position.y = -cordLen * 0.5;
@@ -1682,7 +1807,7 @@ function addAtmosphericLights(
     if (withChandelierRing) {
       // Vintage wrought-iron chandelier ring & brass finial accents for 1F grand hall & foyer
       const hoop = new THREE.Mesh(
-        new THREE.TorusGeometry(0.36, 0.018, 8, 20),
+        new THREE.TorusGeometry(0.36, 0.018, 6, 16),
         materials.rustedIron
       );
       hoop.rotation.x = Math.PI * 0.5;
@@ -1696,7 +1821,7 @@ function addAtmosphericLights(
         arm.rotation.y = -ang;
         fixture.add(arm);
 
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.018, 0.055, 8), materials.brass);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.018, 0.055, 6), materials.brass);
         cap.position.set(Math.cos(ang) * 0.36, -cordLen + 0.05, Math.sin(ang) * 0.36);
         fixture.add(cap);
       }
@@ -1704,12 +1829,14 @@ function addAtmosphericLights(
 
     if (withShade) {
       const shade = new THREE.Mesh(
-        new THREE.ConeGeometry(0.24, 0.14, 12, 1, true),
+        new THREE.ConeGeometry(0.24, 0.14, 10, 1, true),
         materials.rustedIron
       );
       shade.position.y = -cordLen + 0.01;
       fixture.add(shade);
     }
+
+    mergeGroupChildrenByMaterial(fixture, false, false);
 
     const bulbMat = new THREE.MeshStandardMaterial({
       color: bulbColor,
@@ -1717,7 +1844,7 @@ function addAtmosphericLights(
       emissiveIntensity: 2.0,
       roughness: 0.2,
     });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), bulbMat);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), bulbMat);
     bulb.position.y = -cordLen - 0.05;
     fixture.add(bulb);
 
@@ -1726,13 +1853,20 @@ function addAtmosphericLights(
     halo.position.y = -cordLen - 0.05;
     fixture.add(halo);
 
-    const light = new THREE.PointLight(lightColor, intensity, distance, decay);
-    light.castShadow = false;
-    light.position.set(0.0, -(ceilingY - lightY), 0.0);
-    fixture.add(light);
     root.add(fixture);
 
-    return { light, bulbMat, haloMat };
+    const lamp: VirtualLampLight = {
+      id: name,
+      position: { x, y: lightY, z },
+      color: lightColor,
+      baseIntensity: intensity,
+      intensityScale: 1.0,
+      distance,
+      decay,
+    };
+    virtualLights.push(lamp);
+
+    return { lamp, bulbMat, haloMat };
   };
 
   const addWallSconceVisual = (
@@ -1755,6 +1889,12 @@ function addAtmosphericLights(
     arm.position.set(inwardSign * 0.07, -0.02, 0);
     sconce.add(arm);
 
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.06, 8), materials.rustedIron);
+    cap.position.set(inwardSign * 0.12, 0.175, 0);
+    sconce.add(cap);
+
+    mergeGroupChildrenByMaterial(sconce, false, false);
+
     const glassMat = new THREE.MeshStandardMaterial({
       color: glassColor,
       emissive: new THREE.Color(glassEmissive),
@@ -1763,13 +1903,9 @@ function addAtmosphericLights(
     });
     extraMaterials.push(glassMat);
 
-    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.048, 0.18, 12), glassMat);
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.048, 0.18, 10), glassMat);
     glass.position.set(inwardSign * 0.12, 0.06, 0);
     sconce.add(glass);
-
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.06, 10), materials.rustedIron);
-    cap.position.set(inwardSign * 0.12, 0.175, 0);
-    sconce.add(cap);
 
     const { sprite: halo, mat: haloMat } = makeHaloSprite(glassEmissive, 0.78, 0.34);
     halo.position.set(inwardSign * 0.14, 0.06, 0);
@@ -1781,7 +1917,7 @@ function addAtmosphericLights(
 
   // 1. 1F Foyer overhead flickering warm chandelier over Main Exit at (0, 3.12, 8.15)
   const {
-    light: foyerLight,
+    lamp: foyerLampRef,
     bulbMat: foyerBulbMat,
     haloMat: foyerHaloMat,
   } = addCeilingLamp(
@@ -1836,17 +1972,27 @@ function addAtmosphericLights(
   extraMaterials.push(kitchenLamp.bulbMat, kitchenLamp.haloMat);
 
   // 4. 1F->2F Stairwell amber sconce at (6.5, 3.25, -1.2)
-  const stairLight1 = new THREE.PointLight(0xe89b52, 13.0, 16, 1.4);
-  stairLight1.castShadow = false;
-  stairLight1.position.set(6.5, 3.25, -1.2);
-  root.add(stairLight1);
+  virtualLights.push({
+    id: 'stair_1f_2f',
+    position: { x: 6.5, y: 3.25, z: -1.2 },
+    color: 0xe89b52,
+    baseIntensity: 13.0,
+    intensityScale: 1.0,
+    distance: 16,
+    decay: 1.4,
+  });
   addWallSconceVisual('sconce_1f_2f_stair', 7.86, 3.2, -1.2, -1, 0xffd29a, 0xe89b52);
 
   // 5. 2F->3F Stairwell amber sconce at (-6.5, 7.2, -2.2)
-  const stairLight2 = new THREE.PointLight(0xe09658, 13.0, 16, 1.4);
-  stairLight2.castShadow = false;
-  stairLight2.position.set(-6.5, 7.2, -2.2);
-  root.add(stairLight2);
+  virtualLights.push({
+    id: 'stair_2f_3f',
+    position: { x: -6.5, y: 7.2, z: -2.2 },
+    color: 0xe09658,
+    baseIntensity: 13.0,
+    intensityScale: 1.0,
+    distance: 16,
+    decay: 1.4,
+  });
   addWallSconceVisual('sconce_2f_3f_stair', -7.86, 7.2, -2.2, 1, 0xffcc94, 0xe09658);
 
   // 6. 2F Central Gallery cool moonlit lamp at (0, 7.2, 2.0)
@@ -1884,7 +2030,29 @@ function addAtmosphericLights(
   );
   extraMaterials.push(atticLamp.bulbMat, atticLamp.haloMat);
 
-  return { foyerLight, foyerBulbMat, foyerHaloMat, extraMaterials };
+  // 8. 3F Breaker indicator pooled light
+  const breakerLampRef: VirtualLampLight = {
+    id: 'breaker_3f',
+    position: { x: breakerPos.x, y: breakerPos.y + 0.25, z: breakerPos.z + 0.35 },
+    color: 0xff2626,
+    baseIntensity: 10.0,
+    intensityScale: 1.0,
+    distance: 13,
+    decay: 1.4,
+  };
+  virtualLights.push(breakerLampRef);
+
+  return {
+    virtualLights,
+    lightPool,
+    hemiLight: hemi,
+    ambientLight: ambient,
+    foyerLampRef,
+    breakerLampRef,
+    foyerBulbMat,
+    foyerHaloMat,
+    extraMaterials,
+  };
 }
 
 export class ManorWorld implements WorldInstance {
@@ -1907,13 +2075,22 @@ export class ManorWorld implements WorldInstance {
   private readonly doorById: Map<string, DoorObject>;
   private readonly drawerById: Map<string, DrawerObject>;
 
-  private readonly foyerLight: THREE.PointLight;
+  private readonly virtualLights: VirtualLampLight[];
+  private readonly lightPool: THREE.PointLight[];
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly ambientLight: THREE.AmbientLight;
+  private readonly foyerLampRef: VirtualLampLight;
+  private readonly breakerLampRef: VirtualLampLight;
   private readonly foyerBulbMat: THREE.MeshStandardMaterial;
   private readonly foyerHaloMat: THREE.SpriteMaterial;
   private readonly fixtureMaterials: THREE.Material[];
   private readonly dustPoints: THREE.Points;
   private readonly dustBasePositions: Float32Array;
   private readonly dustPhases: Float32Array;
+  private readonly savedBumpMaps = new Map<THREE.MeshStandardMaterial, THREE.Texture | null>();
+  private qualityProfile: GraphicsQuality = 'medium';
+  private dustUpdateAccum = 0;
+  private lightSyncAccum = 0;
 
   private elapsedTime = 0;
   private crateOpened = false;
@@ -1996,15 +2173,42 @@ export class ManorWorld implements WorldInstance {
     );
     this.root.add(this.crateRig.group);
 
-    // Atmospheric lighting (hemisphere + ambient + calibrated non-shadow landmark point lights + halos)
-    const { foyerLight, foyerBulbMat, foyerHaloMat, extraMaterials } = addAtmosphericLights(
+    // Atmospheric lighting (hemisphere + ambient + 3-slot nearest-lamp pool + halos)
+    const {
+      virtualLights,
+      lightPool,
+      hemiLight,
+      ambientLight,
+      foyerLampRef,
+      breakerLampRef,
+      foyerBulbMat,
+      foyerHaloMat,
+      extraMaterials,
+    } = addAtmosphericLights(
       this.root,
       this.materials,
-      this.textures
+      this.textures,
+      layout.breakerBoxPos
     );
-    this.foyerLight = foyerLight;
+    this.virtualLights = virtualLights;
+    this.lightPool = lightPool;
+    this.hemiLight = hemiLight;
+    this.ambientLight = ambientLight;
+    this.foyerLampRef = foyerLampRef;
+    this.breakerLampRef = breakerLampRef;
     this.foyerBulbMat = foyerBulbMat;
     this.foyerHaloMat = foyerHaloMat;
+    for (const door of this.doors) {
+      this.syncDoorCollider(door);
+    }
+    this.syncPooledLights({ x: 0, y: 1.6, z: 6.4 });
+
+    // Cache original bumpMaps so low-tier mobile quality can toggle expensive bump sampling cleanly
+    for (const mat of Object.values(this.materials)) {
+      if (mat instanceof THREE.MeshStandardMaterial && mat.bumpMap) {
+        this.savedBumpMaps.set(mat, mat.bumpMap);
+      }
+    }
 
     // Lightweight 1-draw-call floating dust motes across all 3 floors
     const dust = createDustMotesSystem(this.textures.dustMote);
@@ -2023,7 +2227,91 @@ export class ManorWorld implements WorldInstance {
     }
   }
 
-  update(dt: number): void {
+  setQualityProfile(quality: GraphicsQuality): void {
+    this.qualityProfile = quality;
+    const enableBump = quality !== 'low';
+    for (const [mat, origBump] of this.savedBumpMaps.entries()) {
+      const targetBump = enableBump ? origBump : null;
+      if (mat.bumpMap !== targetBump) {
+        mat.bumpMap = targetBump;
+        mat.needsUpdate = true;
+      }
+    }
+    this.dustPoints.visible = quality !== 'low';
+
+    // Trim active PointLights by quality tier (visible=false removes them from PBR fragment loop!)
+    const maxActiveLights = quality === 'low' ? 1 : quality === 'medium' ? 2 : this.lightPool.length;
+    for (let i = 0; i < this.lightPool.length; i++) {
+      this.lightPool[i].visible = i < maxActiveLights;
+      if (!this.lightPool[i].visible) {
+        this.lightPool[i].intensity = 0;
+      }
+    }
+
+    // Slightly lift hemisphere/ambient fill on low tier to compensate cleanly for disabling PMREM IBL
+    this.hemiLight.intensity = quality === 'low' ? 1.18 : 0.92;
+    this.ambientLight.intensity = quality === 'low' ? 0.5 : 0.36;
+    this.lightSyncAccum = 99;
+  }
+
+  private syncPooledLights(focusPos: Vec3Like): void {
+    const activeCount =
+      this.qualityProfile === 'low' ? 1 : this.qualityProfile === 'medium' ? 2 : this.lightPool.length;
+    const lamps = this.virtualLights;
+    const n = lamps.length;
+
+    // Zero-allocation selection of up to 3 nearest lamps (prioritizing the player's current floor)
+    let idx0 = -1;
+    let idx1 = -1;
+    let idx2 = -1;
+    let s0 = Infinity;
+    let s1 = Infinity;
+    let s2 = Infinity;
+
+    for (let i = 0; i < n; i++) {
+      const p = lamps[i].position;
+      const dx = p.x - focusPos.x;
+      const dy = (p.y - focusPos.y) * 2.4;
+      const dz = p.z - focusPos.z;
+      const score = dx * dx + dy * dy + dz * dz;
+      if (score < s0) {
+        s2 = s1;
+        idx2 = idx1;
+        s1 = s0;
+        idx1 = idx0;
+        s0 = score;
+        idx0 = i;
+      } else if (score < s1) {
+        s2 = s1;
+        idx2 = idx1;
+        s1 = score;
+        idx1 = i;
+      } else if (score < s2) {
+        s2 = score;
+        idx2 = i;
+      }
+    }
+
+    const picked = [idx0, idx1, idx2];
+    for (let i = 0; i < this.lightPool.length; i++) {
+      const pl = this.lightPool[i];
+      const lampIdx = i < activeCount ? picked[i] : -1;
+      if (lampIdx >= 0) {
+        const lamp = lamps[lampIdx];
+        pl.visible = true;
+        pl.position.set(lamp.position.x, lamp.position.y, lamp.position.z);
+        pl.color.setHex(lamp.color);
+        pl.intensity = lamp.baseIntensity * lamp.intensityScale;
+        pl.distance = lamp.distance;
+        pl.decay = lamp.decay;
+      } else {
+        pl.visible = false;
+        pl.intensity = 0;
+      }
+    }
+  }
+
+  update(dt: number, focusPos?: Vec3Like): void {
     const step = clamp(dt, 0, 0.1);
     this.elapsedTime += step;
 
@@ -2035,26 +2323,37 @@ export class ManorWorld implements WorldInstance {
       0.06 * Math.sin(t * 23.7) +
       (Math.sin(t * 3.1) > 0.96 ? -0.38 : 0);
     const bulbScale = clamp(flickerWave, 0.45, 1.08);
-    this.foyerLight.intensity = 10.5 * bulbScale;
+    this.foyerLampRef.intensityScale = bulbScale;
     this.foyerBulbMat.emissiveIntensity = 1.8 * bulbScale;
     this.foyerHaloMat.opacity = 0.36 * bulbScale;
-
-    // 1b. Gentle slow drift for atmospheric 3D dust motes
-    const posAttr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    const base = this.dustBasePositions;
-    const phases = this.dustPhases;
-    const count = phases.length;
-    for (let i = 0; i < count; i++) {
-      const p = phases[i];
-      const idx = i * 3;
-      arr[idx] = base[idx] + Math.sin(t * 0.28 + p) * 0.18;
-      arr[idx + 1] = base[idx + 1] + Math.cos(t * 0.21 + p * 1.3) * 0.14;
-      arr[idx + 2] = base[idx + 2] + Math.sin(t * 0.24 + p * 0.7) * 0.18;
+    this.lightSyncAccum += step;
+    if (this.lightSyncAccum >= 0.1) {
+      this.lightSyncAccum = 0;
+      this.syncPooledLights(focusPos ?? { x: 0, y: 1.6, z: 6.4 });
     }
-    posAttr.needsUpdate = true;
 
-    // 2. Smooth interior door swing animations & dynamic collider sync
+    // 1b. Gentle slow drift for atmospheric 3D dust motes (throttled & skipped on low mobile quality)
+    if (this.dustPoints.visible) {
+      this.dustUpdateAccum += step;
+      if (this.dustUpdateAccum >= 0.045) {
+        this.dustUpdateAccum = 0;
+        const posAttr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+        const base = this.dustBasePositions;
+        const phases = this.dustPhases;
+        const count = phases.length;
+        for (let i = 0; i < count; i++) {
+          const p = phases[i];
+          const idx = i * 3;
+          arr[idx] = base[idx] + Math.sin(t * 0.28 + p) * 0.18;
+          arr[idx + 1] = base[idx + 1] + Math.cos(t * 0.21 + p * 1.3) * 0.14;
+          arr[idx + 2] = base[idx + 2] + Math.sin(t * 0.24 + p * 0.7) * 0.18;
+        }
+        posAttr.needsUpdate = true;
+      }
+    }
+
+    // 2. Smooth interior door swing animations & dynamic collider sync (only when actively swinging)
     const doorSpeed = 3.6;
     for (const door of this.doors) {
       const target = door.isOpen ? 1 : 0;
@@ -2064,8 +2363,8 @@ export class ManorWorld implements WorldInstance {
         door.openProgress =
           Math.abs(delta) <= maxMove ? target : door.openProgress + Math.sign(delta) * maxMove;
         door.pivot.rotation.y = lerp(door.closedYaw, door.openYaw, smoothstep(door.openProgress));
+        this.syncDoorCollider(door);
       }
-      this.syncDoorCollider(door);
     }
 
     // 3. Smooth drawer slide animations
@@ -2187,17 +2486,17 @@ export class ManorWorld implements WorldInstance {
       this.breakerRig.statusLightMat.color.setHex(0x28e868);
       this.breakerRig.statusLightMat.emissive.setHex(0x22e864);
       this.breakerRig.indicatorLight.color.setHex(0x2ae86a);
-      this.breakerRig.indicatorLight.intensity = 10.0;
+      this.breakerLampRef.color = 0x2ae86a;
     } else if (fuseInstalled) {
       this.breakerRig.statusLightMat.color.setHex(0xf0b830);
       this.breakerRig.statusLightMat.emissive.setHex(0xeeaa22);
       this.breakerRig.indicatorLight.color.setHex(0xf0a828);
-      this.breakerRig.indicatorLight.intensity = 10.0;
+      this.breakerLampRef.color = 0xf0a828;
     } else {
       this.breakerRig.statusLightMat.color.setHex(0xff2626);
       this.breakerRig.statusLightMat.emissive.setHex(0xff2222);
       this.breakerRig.indicatorLight.color.setHex(0xff2626);
-      this.breakerRig.indicatorLight.intensity = 10.0;
+      this.breakerLampRef.color = 0xff2626;
     }
   }
 

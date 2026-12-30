@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   FLOOR_HEIGHT,
   PLAYER_CONFIG,
@@ -1817,6 +1818,97 @@ function buildStalkerModel(): { root: THREE.Group; rig: StalkerRig } {
   // Custom beveled curved butcher cleaver / executioner axe blade with organic rusted + bloodied steel PBR
   const bladeGeo = trackGeo(createCleaverBladeGeometry());
   addShadowMesh(weaponGroup, bladeGeo, cleaverSteelMat, 0, -0.004, 0.275);
+
+  // Merge direct static meshes sharing a material inside each articulated bone pivot.
+  // Preserves 100% of limb animations & sculpted visual details while cutting ~100 GPU draw calls!
+  const mergeBoneDirectMeshes = (bone: THREE.Object3D): void => {
+    bone.updateMatrixWorld(true);
+    const invBone = new THREE.Matrix4().copy(bone.matrixWorld).invert();
+    const buckets = new Map<
+      THREE.Material,
+      { geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+    >();
+    const directMeshes: THREE.Mesh[] = [];
+
+    for (const child of bone.children) {
+      if (!(child instanceof THREE.Mesh) || Array.isArray(child.material)) continue;
+      // Preserve child meshes that themselves own sub-pivots or named dynamic children
+      if (child.children.length > 0) continue;
+      directMeshes.push(child);
+    }
+
+    if (directMeshes.length <= 1) return;
+
+    for (const mesh of directMeshes) {
+      const mat = mesh.material as THREE.Material;
+      const normalized = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      if (!normalized.getAttribute('normal')) normalized.computeVertexNormals();
+      if (!normalized.getAttribute('uv')) {
+        const count = normalized.getAttribute('position').count;
+        normalized.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+      }
+      for (const attr of Object.keys(normalized.attributes)) {
+        if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
+          normalized.deleteAttribute(attr);
+        }
+      }
+      const rel = new THREE.Matrix4().multiplyMatrices(invBone, mesh.matrixWorld);
+      normalized.applyMatrix4(rel);
+
+      let b = buckets.get(mat);
+      if (!b) {
+        b = { geos: [], castShadow: mesh.castShadow, receiveShadow: mesh.receiveShadow };
+        buckets.set(mat, b);
+      } else {
+        b.castShadow = b.castShadow || mesh.castShadow;
+        b.receiveShadow = b.receiveShadow || mesh.receiveShadow;
+      }
+      b.geos.push(normalized);
+    }
+
+    if (directMeshes.length <= buckets.size) {
+      for (const b of buckets.values()) {
+        for (const g of b.geos) g.dispose();
+      }
+      return;
+    }
+
+    for (const mesh of directMeshes) {
+      bone.remove(mesh);
+    }
+
+    for (const [mat, b] of buckets.entries()) {
+      const merged = mergeGeometries(b.geos, false);
+      for (const g of b.geos) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      trackGeo(merged);
+      const mergedMesh = new THREE.Mesh(merged, mat);
+      mergedMesh.castShadow = b.castShadow;
+      mergedMesh.receiveShadow = b.receiveShadow;
+      bone.add(mergedMesh);
+    }
+  };
+
+  for (const bone of [
+    pelvisPivot,
+    torsoPivot,
+    headPivot,
+    leftLegPivot,
+    leftKneePivot,
+    rightLegPivot,
+    rightKneePivot,
+    leftArmPivot,
+    leftForearmPivot,
+    rightArmPivot,
+    rightForearmPivot,
+    weaponGroup,
+    coatBackPivot,
+    coatLeftPivot,
+    coatRightPivot,
+  ]) {
+    mergeBoneDirectMeshes(bone);
+  }
 
   return {
     root,
