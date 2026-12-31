@@ -23,6 +23,7 @@ import {
 } from '../src/ui/touchHelpers.ts';
 import { computeStageViewport } from '../src/app/viewport.ts';
 import { createMatchQueries } from '../src/net/matchQueries.ts';
+import { computeRemoteVoiceVolume } from '../src/net/SpatialVoiceChat.ts';
 import { escapeHtml, formatDuration, stripFloorPrefix } from '../src/ui/hud/format.ts';
 import type { ColliderBox } from '../src/core/types.ts';
 
@@ -683,4 +684,32 @@ test('server.mjs security hardening: rejects unknown game_event kinds, lobby eve
     proc.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 150));
   }
+});
+
+test('computeRemoteVoiceVolume preserves 3D proximity/floor attenuation and anti-echo ducking', () => {
+  const base = {
+    masterMuted: false,
+    inPlayingMatch: true,
+    voiceMode: 'spatial' as const,
+    listenerPos: { x: 0, y: 1.6, z: 0 },
+    listenerFloor: 1 as const,
+    remotePos: { x: 1, y: 0, z: 0 },
+    remoteFloor: 1 as const,
+    localMicActive: false,
+    localSpeakingLevel: 0,
+  };
+
+  assert.equal(computeRemoteVoiceVolume({ ...base, masterMuted: true }), 0);
+
+  const nearSameFloor = computeRemoteVoiceVolume(base);
+  const farSameFloor = computeRemoteVoiceVolume({ ...base, remotePos: { x: 14, y: 0, z: 0 } });
+  const crossFloor = computeRemoteVoiceVolume({ ...base, remoteFloor: 2 });
+  assert.ok(nearSameFloor > farSameFloor, 'Farther teammate must attenuate in spatial mode');
+  assert.ok(nearSameFloor > crossFloor, 'Cross-floor teammate must attenuate in spatial mode');
+
+  // Opening local mic caps headroom; speaking actively ducks remote playback to prevent speakerphone echo loops
+  const micIdle = computeRemoteVoiceVolume({ ...base, localMicActive: true, localSpeakingLevel: 0 });
+  const micSpeaking = computeRemoteVoiceVolume({ ...base, localMicActive: true, localSpeakingLevel: 0.45 });
+  assert.ok(micIdle < nearSameFloor, 'Open local mic should leave AEC headroom below 1.0');
+  assert.ok(micSpeaking < micIdle * 0.65, 'Active local speech should softly duck speaker playback');
 });
