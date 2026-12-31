@@ -40,8 +40,11 @@ export type P2PHandshakeStep =
   | 'idle'
   | 'gathering'
   | 'host_waiting_answer'
+  | 'host_connecting'
   | 'guest_waiting_connect'
   | 'connected';
+
+export type WsDirectUpgradeState = 'idle' | 'upgrading' | 'direct' | 'relay_only';
 
 export type StalkerState =
   | 'patrol'
@@ -570,6 +573,7 @@ export interface CoopHudSnapshot {
   stalkerLastNoiseText: string | null;
   p2pStep: P2PHandshakeStep;
   p2pSignalToken: string | null;
+  wsDirectState?: WsDirectUpgradeState;
   status: 'disconnected' | 'connecting' | 'connected' | 'in_room' | 'error';
   roomCode: string | null;
   role: 'host' | 'guest' | null;

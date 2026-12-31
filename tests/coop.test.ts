@@ -24,6 +24,8 @@ import {
 import { computeStageViewport } from '../src/app/viewport.ts';
 import { createMatchQueries } from '../src/net/matchQueries.ts';
 import { computeRemoteVoiceVolume } from '../src/net/SpatialVoiceChat.ts';
+import { isPublicIceCandidate, sdpHasPublicIceCandidate } from '../src/net/iceServers.ts';
+import { isWsDirectUpgradeSignal } from '../src/net/WebSocketCoopTransport.ts';
 import { escapeHtml, formatDuration, stripFloorPrefix } from '../src/ui/hud/format.ts';
 import type { ColliderBox } from '../src/core/types.ts';
 
@@ -712,4 +714,80 @@ test('computeRemoteVoiceVolume preserves 3D proximity/floor attenuation and anti
   const micSpeaking = computeRemoteVoiceVolume({ ...base, localMicActive: true, localSpeakingLevel: 0.45 });
   assert.ok(micIdle < nearSameFloor, 'Open local mic should leave AEC headroom below 1.0');
   assert.ok(micSpeaking < micIdle * 0.65, 'Active local speech should softly duck speaker playback');
+});
+
+test('Option A direct-upgrade signaling guard & Option B public ICE candidate detection', () => {
+  // Option A direct P2P upgrade signals must be cleanly isolated from SpatialVoiceChat signals
+  assert.equal(
+    isWsDirectUpgradeSignal({ _dcUpgrade: true, dcSignalType: 'hello', peerId: 'p1' }),
+    true,
+  );
+  assert.equal(
+    isWsDirectUpgradeSignal({ _dcUpgrade: true, dcSignalType: 'offer', sdp: { type: 'offer', sdp: 'v=0' } }),
+    true,
+  );
+  assert.equal(
+    isWsDirectUpgradeSignal({ _dcUpgrade: true, dcSignalType: 'answer', sdp: { type: 'answer', sdp: 'v=0' } }),
+    true,
+  );
+  assert.equal(
+    isWsDirectUpgradeSignal({ _dcUpgrade: true, dcSignalType: 'ice', candidate: { candidate: '' } }),
+    true,
+  );
+  assert.equal(isWsDirectUpgradeSignal({ signalType: 'voice_hello' }), false);
+  assert.equal(isWsDirectUpgradeSignal({ signalType: 'offer', sdp: { type: 'offer', sdp: 'v=0' } }), false);
+  assert.equal(isWsDirectUpgradeSignal({ _dcUpgrade: true, dcSignalType: 'unknown' }), false);
+  assert.equal(isWsDirectUpgradeSignal(null), false);
+
+  // Option B ICE gathering must distinguish LAN host candidates from public srflx/relay candidates
+  const hostCand = 'candidate:1 1 udp 2122260223 192.168.1.5 54321 typ host generation 0';
+  const mdnsCand = 'candidate:2 1 udp 2122260223 abcdef.local 54322 typ host generation 0';
+  const srflxCand = 'candidate:3 1 udp 1686052607 112.64.10.22 61234 typ srflx raddr 192.168.1.5 rport 54321';
+  const relayCand = 'candidate:4 1 udp 41885439 45.10.20.30 50000 typ relay raddr 112.64.10.22 rport 61234';
+  assert.equal(isPublicIceCandidate(hostCand), false);
+  assert.equal(isPublicIceCandidate(mdnsCand), false);
+  assert.equal(isPublicIceCandidate(srflxCand), true);
+  assert.equal(isPublicIceCandidate(relayCand), true);
+
+  assert.equal(sdpHasPublicIceCandidate(`v=0\r\na=${hostCand}\r\n`), false);
+  assert.equal(sdpHasPublicIceCandidate(`v=0\r\na=${hostCand}\r\na=${srflxCand}\r\n`), true);
+});
+
+test('server.mjs relays Option A direct-upgrade rtc_signal payloads verbatim in lobby', async () => {
+  const port = 18096;
+  const proc = spawn('node', ['server.mjs'], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port) },
+    stdio: 'pipe',
+  });
+
+  let host: TestWsClient | null = null;
+  let guest: TestWsClient | null = null;
+
+  try {
+    await waitForHealth(port);
+    host = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    guest = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    await Promise.all([host.ready(), guest.ready()]);
+    await host.nextOfType('welcome');
+    await guest.nextOfType('welcome');
+
+    host.send({ type: 'create_room', name: 'DirectHost' });
+    const created = await host.nextOfType('room_created');
+    const code = String(created.code);
+
+    guest.send({ type: 'join_room', code, name: 'DirectGuest' });
+    await Promise.all([guest.nextOfType('room_joined'), host.nextOfType('peer_joined')]);
+
+    const upgradeOffer = { _dcUpgrade: true, dcSignalType: 'offer', sdp: { type: 'offer', sdp: 'v=0\r\n' } };
+    host.send({ type: 'rtc_signal', payload: upgradeOffer });
+    const relayed = await guest.nextOfType('rtc_signal');
+    assert.deepEqual(relayed.payload, upgradeOffer);
+    assert.equal(isWsDirectUpgradeSignal(relayed.payload), true);
+  } finally {
+    host?.close();
+    guest?.close();
+    proc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 150));
+  }
 });

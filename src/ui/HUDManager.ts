@@ -1459,11 +1459,14 @@ export class HUDManager {
       }
 
       const speaking = coop.remoteVoiceLevel > 0.08;
+      const wsDirect = coop.channel === 'ws' && coop.wsDirectState === 'direct';
       const roomBadge =
         coop.channel === 'p2p'
           ? `直连${coop.pingMs ? ` ${coop.pingMs}ms` : ''}`
           : coop.roomCode
-            ? `#${coop.roomCode}`
+            ? wsDirect
+              ? `#${coop.roomCode} · 直连`
+              : `#${coop.roomCode}`
             : '联机';
       if (this.coopHudRoomChip.textContent !== roomBadge) {
         this.coopHudRoomChip.textContent = roomBadge;
@@ -1625,7 +1628,8 @@ export class HUDManager {
 
     // Channel B handshake step visibility
     if (coop.channel === 'p2p' && !inRoom) {
-      const isHostWait = coop.p2pStep === 'host_waiting_answer';
+      const isHostConnecting = coop.p2pStep === 'host_connecting';
+      const isHostWait = coop.p2pStep === 'host_waiting_answer' || isHostConnecting;
       const isGuestWait = coop.p2pStep === 'guest_waiting_connect';
       const isGathering = coop.p2pStep === 'gathering';
       this.coopP2PIdleBox.classList.toggle('is-active', !isHostWait && !isGuestWait);
@@ -1634,13 +1638,19 @@ export class HUDManager {
 
       this.btnP2PCreate.disabled = isGathering;
       this.btnP2PJoin.disabled = isGathering;
-      const p2pCreateText = isGathering ? '正在生成邀请口令...' : '生成邀请口令';
+      const p2pCreateText = isGathering ? '正在收集公网地址...' : '生成邀请口令';
       if (this.btnP2PCreate.textContent !== p2pCreateText) {
         this.btnP2PCreate.textContent = p2pCreateText;
       }
-      const p2pJoinText = isGathering ? '正在生成应答口令...' : '生成应答口令';
+      const p2pJoinText = isGathering ? '正在收集公网地址...' : '生成应答口令';
       if (this.btnP2PJoin.textContent !== p2pJoinText) {
         this.btnP2PJoin.textContent = p2pJoinText;
+      }
+
+      this.btnP2PAcceptAnswer.disabled = isHostConnecting;
+      const p2pAcceptText = isHostConnecting ? '正在建立直连...' : '确认连接';
+      if (this.btnP2PAcceptAnswer.textContent !== p2pAcceptText) {
+        this.btnP2PAcceptAnswer.textContent = p2pAcceptText;
       }
 
       if (coop.p2pSignalToken && coop.p2pSignalToken !== this.lastP2PSignalToken) {
@@ -1667,12 +1677,21 @@ export class HUDManager {
 
     if (inRoom && coop.roomCode) {
       this.lastCoopRoomCode = coop.roomCode;
+      const wsDirect = coop.channel === 'ws' && coop.wsDirectState === 'direct';
+      const wsUpgrading = coop.channel === 'ws' && coop.wsDirectState === 'upgrading';
+      const wsRelayOnly = coop.channel === 'ws' && coop.wsDirectState === 'relay_only';
       const channelTagText =
-        coop.channel === 'p2p' ? '通道 B · 免代理直连' : '通道 A · 房间码直连';
+        coop.channel === 'p2p'
+          ? '通道 B · 免代理直连'
+          : wsDirect
+            ? '通道 A · 已升级直连'
+            : wsUpgrading
+              ? '通道 A · 建立直连中'
+              : '通道 A · 房间码直连';
       if (this.coopRoomChannelTag.textContent !== channelTagText) {
         this.coopRoomChannelTag.textContent = channelTagText;
       }
-      this.coopRoomChannelTag.classList.toggle('is-p2p', coop.channel === 'p2p');
+      this.coopRoomChannelTag.classList.toggle('is-p2p', coop.channel === 'p2p' || wsDirect);
 
       if (this.coopRoomCodeEl.textContent !== coop.roomCode) {
         this.coopRoomCodeEl.textContent = coop.roomCode;
@@ -1682,9 +1701,21 @@ export class HUDManager {
           ? coop.pingMs !== null
             ? `点对点直连延迟 ${coop.pingMs} ms`
             : '点对点免代理直连已建立'
-          : coop.pingMs !== null
-            ? `服务器延迟 ${coop.pingMs} ms`
-            : '已连接房间服务器';
+          : wsDirect
+            ? coop.pingMs !== null
+              ? `直连长通道已建立（不限时）· 延迟 ${coop.pingMs} ms`
+              : '直连长通道已建立（不限时）'
+            : wsUpgrading
+              ? coop.pingMs !== null
+                ? `房间已连通，自动建立直连中... (${coop.pingMs} ms)`
+                : '房间已连通，自动建立直连中...'
+              : wsRelayOnly
+                ? coop.pingMs !== null
+                  ? `服务器中转延迟 ${coop.pingMs} ms`
+                  : '已连接房间服务器（中转模式）'
+                : coop.pingMs !== null
+                  ? `服务器延迟 ${coop.pingMs} ms`
+                  : '已连接房间服务器';
       if (this.coopPingEl.textContent !== pingText) {
         this.coopPingEl.textContent = pingText;
       }

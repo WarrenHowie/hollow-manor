@@ -13,6 +13,7 @@ import type {
   Vec3Like,
   VersusRole,
   WeaponItemId,
+  WsDirectUpgradeState,
 } from '../core/types.ts';
 
 export type RoomRole = 'host' | 'guest';
@@ -55,6 +56,7 @@ export interface CoopRoomState {
   errorMessage: string | null;
   p2pStep: P2PHandshakeStep;
   p2pSignalToken: string | null;
+  wsDirectState?: WsDirectUpgradeState;
 }
 
 export interface PlayerPosePayload {

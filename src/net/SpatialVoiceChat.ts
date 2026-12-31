@@ -211,8 +211,9 @@ export class SpatialVoiceChat {
     this.peerPresent = true;
     this.ensurePeerConnection();
 
-    // Ensure a sendrecv audio transceiver exists upfront so either side can hear immediately
-    if (this.pc) {
+    // Only the offerer (host) pre-creates a sendrecv transceiver; the guest receives it via
+    // the host's offer so Unified Plan never creates an orphaned mid=null second transceiver.
+    if (this.pc && role === 'host') {
       const audioTr = this.getAudioTransceiver();
       if (!audioTr) {
         try {
@@ -224,7 +225,14 @@ export class SpatialVoiceChat {
     }
 
     if (this.localStream && this.pc) {
-      this.attachLocalTracksToPeer();
+      void this.attachLocalTracksToPeer().then(() => {
+        if (role === 'host') {
+          this.requestNegotiation();
+        } else {
+          this.callbacks.sendSignal({ signalType: 'voice_hello' });
+        }
+      });
+      return;
     }
 
     if (role === 'host') {
@@ -300,7 +308,7 @@ export class SpatialVoiceChat {
 
     if (this.peerPresent) {
       this.ensurePeerConnection();
-      this.attachLocalTracksToPeer();
+      await this.attachLocalTracksToPeer();
       this.requestNegotiation();
     }
     return true;
@@ -419,7 +427,7 @@ export class SpatialVoiceChat {
       if (this.peerPresent && !this.isPolite) {
         this.ensurePeerConnection();
         if (this.localStream) {
-          this.attachLocalTracksToPeer();
+          await this.attachLocalTracksToPeer();
         }
         this.requestNegotiation();
       }
@@ -453,7 +461,7 @@ export class SpatialVoiceChat {
 
         if (desc.type === 'offer') {
           if (this.localStream) {
-            this.attachLocalTracksToPeer();
+            await this.attachLocalTracksToPeer();
           } else {
             // Ensure receive side is open even before local mic is turned on
             const tr = this.getAudioTransceiver();
@@ -594,14 +602,14 @@ export class SpatialVoiceChat {
 
   private getAudioTransceiver(): RTCRtpTransceiver | null {
     if (!this.pc) return null;
-    return (
-      this.pc
-        .getTransceivers()
-        .find(
-          (tr) =>
-            tr.receiver.track?.kind === 'audio' || tr.sender.track?.kind === 'audio',
-        ) ?? null
-    );
+    const active = this.pc
+      .getTransceivers()
+      .filter(
+        (tr) =>
+          tr.direction !== 'stopped' &&
+          (tr.receiver.track?.kind === 'audio' || tr.sender.track?.kind === 'audio'),
+      );
+    return active.find((tr) => tr.mid !== null) ?? active[0] ?? null;
   }
 
   private ensurePeerConnection(): void {
@@ -664,24 +672,26 @@ export class SpatialVoiceChat {
     };
   }
 
-  private attachLocalTracksToPeer(): void {
+  private async attachLocalTracksToPeer(): Promise<void> {
     if (!this.pc || !this.localStream) return;
     const audioTrack = this.localStream.getAudioTracks()[0];
     if (!audioTrack) return;
 
     audioTrack.enabled = !this.micMuted;
 
-    // Always force the audio transceiver direction to 'sendrecv' so a session initially
-    // negotiated without a mic ('recvonly'/'inactive') actually transmits RTP once unmuted.
+    // Always force the negotiated audio transceiver direction to 'sendrecv' so a session
+    // initially negotiated without a mic ('recvonly'/'inactive') transmits RTP once unmuted.
     const audioTr = this.getAudioTransceiver();
     if (audioTr) {
       if (audioTr.direction !== 'sendrecv') {
         audioTr.direction = 'sendrecv';
       }
       this.localAudioSender = audioTr.sender;
-      void audioTr.sender.replaceTrack(audioTrack).catch(() => {
+      try {
+        await audioTr.sender.replaceTrack(audioTrack);
+      } catch {
         // Fallback silently
-      });
+      }
       return;
     }
 
@@ -690,9 +700,11 @@ export class SpatialVoiceChat {
       .find((s) => s.track?.kind === 'audio' || s.track === null);
     if (existingSender) {
       this.localAudioSender = existingSender;
-      void existingSender.replaceTrack(audioTrack).catch(() => {
+      try {
+        await existingSender.replaceTrack(audioTrack);
+      } catch {
         // Ignore
-      });
+      }
     } else {
       const tr = this.pc.addTransceiver(audioTrack, {
         direction: 'sendrecv',
@@ -721,7 +733,7 @@ export class SpatialVoiceChat {
     try {
       this.makingOffer = true;
       if (this.localStream) {
-        this.attachLocalTracksToPeer();
+        await this.attachLocalTracksToPeer();
       }
       const offer = await this.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
       if (this.pc.signalingState !== 'stable') {

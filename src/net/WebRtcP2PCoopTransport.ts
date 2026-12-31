@@ -1,4 +1,4 @@
-import { SHARED_ICE_SERVERS } from './iceServers.ts';
+import { isPublicIceCandidate, SHARED_ICE_SERVERS } from './iceServers.ts';
 import { decodeP2PSignalToken, encodeP2PSignalToken } from './p2pToken.ts';
 import type {
   CoopRoomState,
@@ -13,8 +13,9 @@ import type {
 } from './protocol.ts';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const ICE_GRACE_AFTER_CANDIDATE_MS = 1350;
-const ICE_MAX_WAIT_MS = 3200;
+const ICE_GRACE_AFTER_PUBLIC_CANDIDATE_MS = 1100;
+const ICE_MAX_WAIT_MS = 6500;
+const P2P_CONNECT_TIMEOUT_MS = 14_000;
 const PING_INTERVAL_MS = 5000;
 
 function generateVisualRoomCode(): string {
@@ -63,9 +64,10 @@ function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
         finish();
         return;
       }
-      // Once we have a srflx/host candidate, give remaining STUN servers a brief window
-      if (graceTimer === null) {
-        graceTimer = window.setTimeout(finish, ICE_GRACE_AFTER_CANDIDATE_MS);
+      // Wait for at least one public srflx/relay candidate before starting the short
+      // wrap-up grace timer; local LAN host candidates arrive in ~2ms and must not cut off STUN.
+      if (graceTimer === null && isPublicIceCandidate(ev.candidate.candidate)) {
+        graceTimer = window.setTimeout(finish, ICE_GRACE_AFTER_PUBLIC_CANDIDATE_MS);
       }
     };
 
@@ -88,6 +90,7 @@ export class WebRtcP2PCoopTransport implements CoopTransport {
   private dc: RTCDataChannel | null = null;
   private pingTimer: number | null = null;
   private disconnectGraceTimer: number | null = null;
+  private connectTimeoutTimer: number | null = null;
   private lastPingSentAt = 0;
   private localName = '探索者';
   private remotePeerId: string | null = null;
@@ -312,21 +315,47 @@ export class WebRtcP2PCoopTransport implements CoopTransport {
       throw new Error(msg);
     }
 
+    if (this.state.p2pStep === 'connected') {
+      return;
+    }
+
+    // Prevent double-click / re-entry once the remote answer has already been applied
+    if (this.state.p2pStep === 'host_connecting' || this.pc.signalingState === 'stable') {
+      return;
+    }
+
+    if (this.pc.signalingState !== 'have-local-offer') {
+      const msg = '当前直连握手已过期，请点击「取消」后重新生成邀请口令';
+      this.updateState({ errorMessage: msg });
+      this.callbacks.onError(msg);
+      throw new Error(msg);
+    }
+
+    let parsed;
     try {
-      const parsed = await decodeP2PSignalToken(answerTokenInput);
+      parsed = await decodeP2PSignalToken(answerTokenInput);
       if (parsed.kind !== 'answer') {
         throw new Error('请粘贴好友发回的「应答口令」（以 HMA 开头）');
       }
-
-      this.remotePeerId = parsed.peerId;
-      this.remoteName = parsed.name;
-      await this.pc.setRemoteDescription({ type: 'answer', sdp: parsed.sdp });
-      this.updateState({ errorMessage: null });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '应答口令无效，请让好友重新复制';
       this.updateState({ errorMessage: msg });
       this.callbacks.onError(msg);
       throw err;
+    }
+
+    this.remotePeerId = parsed.peerId;
+    this.remoteName = parsed.name;
+    this.updateState({ p2pStep: 'host_connecting', errorMessage: null });
+
+    try {
+      await this.pc.setRemoteDescription({ type: 'answer', sdp: parsed.sdp });
+      this.startConnectTimeout();
+    } catch {
+      const msg = '应答口令与当前邀请不匹配或已失效，请双方点击取消后重新生成';
+      this.updateState({ p2pStep: 'host_waiting_answer', errorMessage: msg });
+      this.callbacks.onError(msg);
+      throw new Error(msg);
     }
   }
 
@@ -430,40 +459,87 @@ export class WebRtcP2PCoopTransport implements CoopTransport {
     const pc = new RTCPeerConnection({ iceServers: SHARED_ICE_SERVERS });
     this.pc = pc;
 
-    pc.onconnectionstatechange = () => {
+    const handleConnChange = (): void => {
+      if (this.pc !== pc) return;
       const conn = pc.connectionState;
-      if (conn === 'connected') {
+      const ice = pc.iceConnectionState;
+      if (conn === 'connected' || ice === 'connected' || ice === 'completed') {
+        this.clearConnectTimeout();
         if (this.disconnectGraceTimer !== null) {
           window.clearTimeout(this.disconnectGraceTimer);
           this.disconnectGraceTimer = null;
         }
-      } else if (conn === 'disconnected') {
-        if (this.disconnectGraceTimer === null) {
+      } else if (conn === 'disconnected' || ice === 'disconnected') {
+        if (this.state.p2pStep === 'connected' && this.disconnectGraceTimer === null) {
           this.disconnectGraceTimer = window.setTimeout(() => {
             this.disconnectGraceTimer = null;
-            if (this.pc === pc && pc.connectionState !== 'connected') {
-              this.handlePeerDropped('timeout');
+            if (this.pc === pc) {
+              const curConn = pc.connectionState;
+              const curIce = pc.iceConnectionState;
+              const recovered =
+                curConn === 'connected' || curIce === 'connected' || curIce === 'completed';
+              if (!recovered) {
+                this.handlePeerDropped('timeout');
+              }
             }
-          }, 4000);
+          }, 4500);
         }
-      } else if (conn === 'failed' || conn === 'closed') {
+      } else if (conn === 'failed' || ice === 'failed' || conn === 'closed') {
+        this.clearConnectTimeout();
         if (this.state.p2pStep === 'connected') {
           this.handlePeerDropped('connection_failed');
-        } else if (conn === 'failed') {
-          const msg = '直连穿透受限（双方网络 NAT 限制较严），可尝试切回通道 A 或更换网络';
-          this.updateState({ errorMessage: msg });
+        } else if (conn === 'failed' || ice === 'failed') {
+          const msg =
+            '直连穿透受限（双方可能处于手机流量或严格 NAT 网络），建议切回「通道 A · 房间码服务器」或双方连 Wi-Fi 后重试';
+          this.teardownConnection(false);
+          this.updateState({
+            status: 'error',
+            p2pStep: 'idle',
+            p2pSignalToken: null,
+            errorMessage: msg,
+          });
           this.callbacks.onError(msg);
         }
       }
     };
 
+    pc.onconnectionstatechange = handleConnChange;
+    pc.oniceconnectionstatechange = handleConnChange;
+
     return pc;
+  }
+
+  private startConnectTimeout(): void {
+    this.clearConnectTimeout();
+    this.connectTimeoutTimer = window.setTimeout(() => {
+      this.connectTimeoutTimer = null;
+      if (this.state.p2pStep === 'host_connecting') {
+        const msg =
+          '直连穿透超时（双方可能处于手机流量或严格 NAT 网络），建议切回「通道 A · 房间码服务器」或双方连 Wi-Fi 后重试';
+        this.teardownConnection(false);
+        this.updateState({
+          status: 'error',
+          p2pStep: 'idle',
+          p2pSignalToken: null,
+          errorMessage: msg,
+        });
+        this.callbacks.onError(msg);
+      }
+    }, P2P_CONNECT_TIMEOUT_MS);
+  }
+
+  private clearConnectTimeout(): void {
+    if (this.connectTimeoutTimer !== null) {
+      window.clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = null;
+    }
   }
 
   private bindDataChannel(dc: RTCDataChannel): void {
     this.dc = dc;
 
     dc.onopen = () => {
+      this.clearConnectTimeout();
       this.send({
         type: 'p2p_hello',
         peerId: this.state.peerId,
@@ -518,6 +594,7 @@ export class WebRtcP2PCoopTransport implements CoopTransport {
 
   private teardownConnection(notify = false): void {
     this.stopPingLoop();
+    this.clearConnectTimeout();
     if (this.disconnectGraceTimer !== null) {
       window.clearTimeout(this.disconnectGraceTimer);
       this.disconnectGraceTimer = null;
@@ -542,6 +619,7 @@ export class WebRtcP2PCoopTransport implements CoopTransport {
       const peerConn = this.pc;
       this.pc = null;
       peerConn.onconnectionstatechange = null;
+      peerConn.oniceconnectionstatechange = null;
       peerConn.ondatachannel = null;
       try {
         peerConn.close();

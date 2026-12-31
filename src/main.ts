@@ -229,6 +229,7 @@ function main(): void {
     errorMessage: null,
     p2pStep: 'idle',
     p2pSignalToken: null,
+    wsDirectState: 'idle',
   };
   let localDowned = false;
   let localBleedout = COOP_BLEEDOUT_SECONDS;
@@ -3036,6 +3037,7 @@ function main(): void {
       stalkerLastNoiseText,
       p2pStep: roomState.p2pStep,
       p2pSignalToken: roomState.p2pSignalToken,
+      wsDirectState: roomState.wsDirectState ?? 'idle',
       status: roomState.status,
       roomCode: roomState.roomCode,
       role: roomState.role,
@@ -3341,6 +3343,8 @@ function main(): void {
     startCoopMatch: (seed?: number, allowSolo = false) => {
       transport.startMatch(seed, allowSolo);
     },
+    returnToCoopLobby: () => transport.returnToLobby(),
+    leaveCoopRoom: () => transport.leaveRoom(),
     stalkerAttack: () => tryStalkerAttack(),
     stalkerSense: () => tryStalkerSense(),
     skipVersusHeadstartForTest: () => {
