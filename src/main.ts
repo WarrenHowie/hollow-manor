@@ -1,5 +1,24 @@
 import './style.css';
 import * as THREE from 'three';
+import {
+  countActivePointLights,
+  countShadowCastingLights,
+  shouldExposeDebugBridge,
+} from './app/debugBridge.ts';
+import { createManorEnvironmentMap } from './app/environment.ts';
+import {
+  COOP_BLEEDOUT_SECONDS,
+  COOP_NET_INTERVAL_MS,
+  COOP_REVIVE_IMMUNE_SECONDS,
+  detectCoarsePointerDevice,
+  FREE_MODE_STALKER_SNAPSHOT,
+  getPixelRatioCap,
+  mapToastTone as mapTone,
+  readStoredBool,
+  readStoredNumber,
+  readStoredQuality,
+} from './app/settings.ts';
+import { computeStageViewport } from './app/viewport.ts';
 import { createHorrorAudio } from './audio/HorrorAudio.ts';
 import { ITEM_METADATA, NOISE_RADII, PLAYER_CONFIG, VERSUS_CONFIG, WEAPON_CONFIG } from './core/constants.ts';
 import { clamp, dist2D, dist3D, formatFloorLabel, getRoomLabel } from './core/math.ts';
@@ -16,10 +35,8 @@ import type {
   ItemId,
   MultiplayerMatchMode,
   SoundEvent,
-  StalkerSnapshot,
   TransportChannel,
   Vec3Like,
-  VersusRole,
 } from './core/types.ts';
 import { PlayerController } from './entities/PlayerController.ts';
 import { RemoteTeammate } from './entities/RemoteTeammate.ts';
@@ -39,6 +56,7 @@ import {
   findStalkerInteractTarget,
 } from './gameplay/versusRules.ts';
 import { CoopTransportSwitch } from './net/CoopTransportSwitch.ts';
+import { createMatchQueries } from './net/matchQueries.ts';
 import { isP2POfferToken } from './net/p2pToken.ts';
 import type {
   CoopRoomState,
@@ -46,119 +64,13 @@ import type {
   HostWorldTickPayload,
   PlayerPosePayload,
   QuickPingKind,
-  RoomMember,
   RoomOptions,
   RtcSignalPayload,
 } from './net/protocol.ts';
 import { SpatialVoiceChat } from './net/SpatialVoiceChat.ts';
+import { packWorldTickMasks, reconcileGuestWorldTick } from './net/worldTickSync.ts';
 import { HUDManager } from './ui/HUDManager.ts';
 import { createManorWorld } from './world/ManorWorld.ts';
-
-const FREE_MODE_STALKER_SNAPSHOT: StalkerSnapshot = {
-  position: { x: 0, y: 100, z: 0 },
-  yaw: 0,
-  floor: 3,
-  state: 'patrol',
-  distanceToPlayer: 999,
-  hasLineOfSight: false,
-  pathLength: 0,
-  witnessedHideSpotId: null,
-};
-
-const COOP_BLEEDOUT_SECONDS = 45;
-const COOP_REVIVE_IMMUNE_SECONDS = 3.5;
-const COOP_NET_INTERVAL_MS = 65;
-
-/**
- * Bakes a lightweight procedural gothic-manor PBR environment map via PMREMGenerator
- * so metallic/glossy materials (brass, rusted iron, keys, tools, axe blade, ceramic tiles)
- * reflect warm amber sconces and cool midnight-blue window bounce instead of looking flat.
- */
-function createManorEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Texture {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileCubemapShader();
-
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x090c13);
-
-  const unitPlane = new THREE.PlaneGeometry(1, 1);
-  const tempMaterials: THREE.Material[] = [];
-
-  const makeCardMat = (hex: number, radiance = 1.0): THREE.MeshBasicMaterial => {
-    const color = new THREE.Color(hex).multiplyScalar(radiance);
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    tempMaterials.push(mat);
-    return mat;
-  };
-
-  const addOrientedCard = (
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    hex: number,
-    radiance: number,
-    rotX?: number,
-    rotY?: number,
-  ): void => {
-    const mesh = new THREE.Mesh(unitPlane, makeCardMat(hex, radiance));
-    mesh.position.set(x, y, z);
-    mesh.scale.set(w, h, 1);
-    if (rotX !== undefined || rotY !== undefined) {
-      mesh.rotation.set(rotX ?? 0, rotY ?? 0, 0);
-    } else {
-      mesh.lookAt(0, 0, 0);
-    }
-    envScene.add(mesh);
-  };
-
-  // Dark timber floor, shadowy plaster ceiling, and wainscoting walls
-  addOrientedCard(0, -3.2, 0, 14, 14, 0x19120d, 1.0, -Math.PI * 0.5, 0);
-  addOrientedCard(0, 4.4, 0, 14, 14, 0x10131a, 1.0, Math.PI * 0.5, 0);
-  addOrientedCard(0, 0.6, -6.6, 14, 8, 0x141317, 1.0, 0, 0);
-  addOrientedCard(0, 0.6, 6.6, 14, 8, 0x161214, 1.0, 0, Math.PI);
-  addOrientedCard(-6.6, 0.6, 0, 14, 8, 0x11151e, 1.0, 0, Math.PI * 0.5);
-  addOrientedCard(6.6, 0.6, 0, 14, 8, 0x181310, 1.0, 0, -Math.PI * 0.5);
-
-  // Subtle warm dark-oak floor bounce so undersides of brass/iron props retain definition
-  addOrientedCard(0, -3.05, 0.4, 5.4, 5.4, 0x2c2016, 0.9, -Math.PI * 0.5, 0);
-
-  // Warm amber ceiling chandelier & stairwell sconce bounce cards (HDR radiance for specular glints)
-  addOrientedCard(0, 4.15, -0.7, 2.3, 2.3, 0xffbe72, 4.2, Math.PI * 0.5, 0);
-  addOrientedCard(4.0, 2.5, 2.4, 1.35, 1.65, 0xffa855, 2.8);
-  addOrientedCard(-4.1, 1.9, -2.6, 1.15, 1.35, 0xf29f50, 2.2);
-
-  // Cool midnight-blue window moonlight bounce cards for chiaroscuro metal contrast
-  addOrientedCard(-6.25, 1.5, 1.8, 2.4, 3.6, 0x6c92d8, 2.6);
-  addOrientedCard(5.9, 1.7, -3.1, 2.0, 3.0, 0x5a7ec2, 2.0);
-  addOrientedCard(0.3, 2.3, -6.25, 3.2, 1.8, 0x7599dc, 1.6);
-
-  const envTarget = pmrem.fromScene(envScene, 0.04);
-  const envTexture = envTarget.texture;
-
-  envScene.clear();
-  unitPlane.dispose();
-  for (const mat of tempMaterials) {
-    mat.dispose();
-  }
-  pmrem.dispose();
-
-  let targetDisposed = false;
-  const onTextureDispose = (): void => {
-    if (targetDisposed) return;
-    targetDisposed = true;
-    envTexture.removeEventListener('dispose', onTextureDispose);
-    envTarget.dispose();
-  };
-  envTexture.addEventListener('dispose', onTextureDispose);
-
-  return envTexture;
-}
 
 function main(): void {
   const gameRoot = document.getElementById('game-root') as HTMLElement | null;
@@ -168,46 +80,7 @@ function main(): void {
     throw new Error('Missing #game-root, #game-canvas, or #ui-layer root elements.');
   }
 
-  const isCoarsePointerDevice =
-    typeof window !== 'undefined' &&
-    ((typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
-      (typeof navigator !== 'undefined' &&
-        (navigator.maxTouchPoints > 0 ||
-          /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''))));
-
-  const readStoredNumber = (key: string, fallback: number, min: number, max: number): number => {
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (raw !== null) {
-        const parsed = Number.parseFloat(raw);
-        if (Number.isFinite(parsed)) return clamp(parsed, min, max);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return fallback;
-  };
-
-  const readStoredBool = (key: string, fallback: boolean): boolean => {
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (raw === '1' || raw === 'true') return true;
-      if (raw === '0' || raw === 'false') return false;
-    } catch {
-      // Ignore storage errors
-    }
-    return fallback;
-  };
-
-  const readStoredQuality = (fallback: GraphicsQuality): GraphicsQuality => {
-    try {
-      const raw = window.localStorage.getItem('hm_graphics_quality');
-      if (raw === 'low' || raw === 'medium' || raw === 'high') return raw;
-    } catch {
-      // Ignore storage errors
-    }
-    return fallback;
-  };
+  const isCoarsePointerDevice = detectCoarsePointerDevice();
 
   let graphicsQuality: GraphicsQuality = readStoredQuality(isCoarsePointerDevice ? 'low' : 'medium');
   let touchAutoAccel = readStoredBool('hm_touch_auto_accel', true);
@@ -253,19 +126,10 @@ function main(): void {
   let currentStageH = window.innerHeight;
   let syncViewportLayout: () => void = () => {};
 
-  const getPixelRatioCap = (quality: GraphicsQuality): number => {
-    const dpr = window.devicePixelRatio || 1;
-    if (quality === 'low') {
-      // High-DPR mobile screens stay crisp at 0.85x while cutting fragment fill-rate by ~28%
-      return dpr >= 1.5 ? 0.85 : 1.0;
-    }
-    return quality === 'medium' ? 1.15 : 1.45;
-  };
-
   const applyGraphicsQuality = (quality: GraphicsQuality): void => {
     graphicsQuality = quality;
     const dpr = window.devicePixelRatio || 1;
-    renderer.setPixelRatio(Math.min(dpr, getPixelRatioCap(quality)));
+    renderer.setPixelRatio(Math.min(dpr, getPixelRatioCap(quality, dpr)));
 
     const nextShadowType =
       quality === 'low'
@@ -336,6 +200,8 @@ function main(): void {
   let lastShoutToastAt = -10;
   let latestHostTick: HostWorldTickPayload | null = null;
   const remoteHeldItems = new Map<string, ItemId>();
+  const localOwnedUids = new Set<string>();
+  const lastLocalToggleAt = new Map<string, number>();
 
   // 1v1 Asymmetric Versus & Stage 3 Weapon/Ending state
   let survivorHp: number = VERSUS_CONFIG.survivorMaxHp;
@@ -365,28 +231,22 @@ function main(): void {
 
   const tempCamDir = new THREE.Vector3();
 
-  const isMultiplayerMatch = (): boolean =>
-    (gameMode === 'coop' || gameMode === 'versus') && roomState.inMatch;
-  const isCoopMatch = (): boolean => gameMode === 'coop' && roomState.inMatch;
-  const isVersusMatch = (): boolean => gameMode === 'versus' && roomState.inMatch;
-  const isCoopHost = (): boolean => isCoopMatch() && roomState.role === 'host';
-  const isCoopGuest = (): boolean => isCoopMatch() && roomState.role === 'guest';
-  const isMultiplayerHost = (): boolean => isMultiplayerMatch() && roomState.role === 'host';
-  const isMultiplayerGuest = (): boolean => isMultiplayerMatch() && roomState.role === 'guest';
-
-  const getLocalVersusRole = (): VersusRole | null => {
-    if (gameMode !== 'versus' || !roomState.role) return null;
-    return roomState.role === roomState.stalkerSeat ? 'stalker' : 'survivor';
-  };
-  const isLocalVersusStalker = (): boolean =>
-    isVersusMatch() && getLocalVersusRole() === 'stalker';
-  const isLocalVersusSurvivor = (): boolean =>
-    isVersusMatch() && getLocalVersusRole() === 'survivor';
-
-  const getRemoteMember = (): RoomMember | null => {
-    if (!roomState.peerId) return null;
-    return roomState.members.find((m) => m.peerId !== roomState.peerId) ?? null;
-  };
+  const {
+    isMultiplayerMatch,
+    isCoopMatch,
+    isVersusMatch,
+    isCoopHost,
+    isCoopGuest,
+    isMultiplayerHost,
+    isMultiplayerGuest,
+    getLocalVersusRole,
+    isLocalVersusStalker,
+    isLocalVersusSurvivor,
+    getRemoteMember,
+  } = createMatchQueries({
+    getGameMode: () => gameMode,
+    getRoomState: () => roomState,
+  });
 
   const emitSound = (event: SoundEvent): void => {
     if (gameMode === 'standard' || isCoopHost()) {
@@ -404,11 +264,6 @@ function main(): void {
     }
     const normalized = clamp((event.radius - 3.5) / 16.5, 0, 1);
     noiseAlertLevel = Math.max(noiseAlertLevel, normalized);
-  };
-
-  const mapTone = (tone?: 'info' | 'warning' | 'success'): 'info' | 'warn' | 'success' => {
-    if (tone === 'warning') return 'warn';
-    return tone ?? 'info';
   };
 
   const player = new PlayerController({
@@ -682,6 +537,8 @@ function main(): void {
     remoteReviveImmune = 0;
     latestHostTick = null;
     remoteHeldItems.clear();
+    localOwnedUids.clear();
+    lastLocalToggleAt.clear();
 
     // Reset 1v1 Versus & Stage 3 Weapon/Ending state
     survivorHp = VERSUS_CONFIG.survivorMaxHp;
@@ -929,11 +786,31 @@ function main(): void {
       }
 
       case 'item_pickup': {
+        // Host arbitrates simultaneous RTT item pickup conflicts so 1 item never duplicates into 2
+        if (isMultiplayerHost() && localOwnedUids.has(ev.uid)) {
+          transport.sendGameEvent({
+            kind: 'item_pickup_denied',
+            uid: ev.uid,
+            itemId: ev.itemId,
+          });
+          return;
+        }
         inventory.markPickedUpByRemote(ev.uid);
         remoteHeldItems.set(ev.uid, ev.itemId);
         if (isCoopMatch()) {
           const meta = ITEM_METADATA[ev.itemId];
           hud.showToast(`${ev.actorName} 拾取了【${meta.name}】`, 'info');
+        }
+        return;
+      }
+
+      case 'item_pickup_denied': {
+        if (localOwnedUids.has(ev.uid)) {
+          localOwnedUids.delete(ev.uid);
+          inventory.revokeLocalItem(ev.itemId);
+          remoteHeldItems.set(ev.uid, ev.itemId);
+          const meta = ITEM_METADATA[ev.itemId];
+          hud.showToast(`房主抢先拾取了【${meta.name}】`, 'warn');
         }
         return;
       }
@@ -1168,9 +1045,15 @@ function main(): void {
       }
 
       case 'weapon_stun_stalker': {
+        const cfg = WEAPON_CONFIG[ev.weapon];
+        if (!cfg) return;
         if (isCoopHost()) {
+          const aiDur =
+            ev.weapon === 'crossbow' && ev.headshot
+              ? WEAPON_CONFIG.crossbow.aiHeadshotStunSec
+              : cfg.aiStunSec;
           stalker.applyStun(
-            ev.durationSec,
+            aiDur,
             world,
             ev.knockbackDir,
             ev.weapon === 'shotgun' ? WEAPON_CONFIG.shotgun.knockbackDist : 0,
@@ -1178,8 +1061,8 @@ function main(): void {
           audio.playStalkerStunned?.();
           hud.showToast(
             ev.weapon === 'shotgun'
-              ? `队友的猎枪将追猎者轰倒昏厥 ${ev.durationSec} 秒！`
-              : `队友的麻醉箭命中追猎者，昏厥 ${ev.durationSec} 秒！`,
+              ? `队友的猎枪将追猎者轰倒昏厥 ${aiDur} 秒！`
+              : `队友的麻醉箭命中追猎者，昏厥 ${aiDur} 秒！`,
             'success',
           );
         } else if (isLocalVersusStalker()) {
@@ -1187,7 +1070,11 @@ function main(): void {
             hud.showToast('韧性保护生效，抵挡了控制效果！', 'info');
             return;
           }
-          const cfg = WEAPON_CONFIG[ev.weapon];
+          // Sanity check range so out-of-range/spoofed remote stun packets cannot hit across the map
+          if (teammate.isActive()) {
+            const d = dist3D(player.getSnapshot().position, teammate.getPosition());
+            if (d > cfg.range + 4.0) return;
+          }
           localStunnedRemaining = cfg.versusStunSec;
           localStunSlowRemaining = cfg.versusSlowSec;
           localStunImmunityRemaining = cfg.versusImmunitySec;
@@ -1247,8 +1134,11 @@ function main(): void {
       }
 
       case 'versus_hit': {
-        if (isLocalVersusSurvivor()) {
-          survivorHp = ev.remainingHp;
+        if (isLocalVersusSurvivor() && survivorHp > 0) {
+          // Validate & clamp incoming HP so tampered payloads cannot insta-kill or set negative HP
+          const expectedMin = Math.max(0, survivorHp - 1);
+          const rawHp = Number.isFinite(ev.remainingHp) ? Math.floor(ev.remainingHp) : expectedMin;
+          survivorHp = clamp(rawHp, expectedMin, VERSUS_CONFIG.survivorMaxHp);
           survivorHitBoostTimer = VERSUS_CONFIG.survivorHitBoostSec;
           timesSpotted += 1;
           audio.playStalkerHit();
@@ -1511,23 +1401,13 @@ function main(): void {
         if (!isMultiplayerGuest()) return;
         elapsedSeconds = tick.elapsedSeconds;
 
+        reconcileGuestWorldTick(tick, world, puzzle, inventory, lastLocalToggleAt, performance.now());
+
         if (isVersusMatch()) {
-          // In 1v1 Versus, locks/items/combat are driven reliably by game_event so a Guest Survivor
-          // never gets overwritten by a slightly delayed Host Stalker tick.
           return;
         }
 
         latestHostTick = tick;
-        puzzle.applyRemoteBreakerState(world, tick.fuseInstalled, tick.locks.shutterOpen);
-        puzzle.applyRemoteExitLocks(world, tick.locks, tick.exitOpened);
-        if (tick.crateOpened) {
-          puzzle.applyRemoteCrateOpened(world, inventory);
-        }
-        if (tick.sewerState) {
-          puzzle.applyRemoteSteamValve(world, tick.sewerState.steamCleared);
-          puzzle.applyRemoteSewerGate(world, tick.sewerState.gateUnlocked);
-          puzzle.applyRemoteSewerExit(world, tick.sewerState.grateBroken, tick.sewerOpened);
-        }
 
         // Sync downed/bleedout timers authoritatively from Host
         localDowned = tick.guestDowned;
@@ -1630,6 +1510,10 @@ function main(): void {
 
   const tryStalkerSense = (): boolean => {
     if (phase !== 'playing' || !isLocalVersusStalker()) return false;
+    if (localStunnedRemaining > 0) {
+      hud.showToast('眩晕期间无法使用猎手直觉！', 'warn');
+      return false;
+    }
     if (versusHeadstartRemaining > 0) {
       hud.showToast(`猎杀倒计时中（还剩 ${Math.ceil(versusHeadstartRemaining)} 秒）`, 'info');
       return false;
@@ -1670,8 +1554,8 @@ function main(): void {
       return { fired: false, hitStalker: false };
     }
     const snap = player.getSnapshot();
-    if (snap.hidingType === 'wardrobe' || snap.hidingType === 'bed') {
-      hud.showToast('藏身处内空间狭小，无法开火！', 'warn');
+    if (snap.hidingSpotId !== null) {
+      hud.showToast('躲藏期间空间狭小，无法开火！', 'warn');
       return { fired: false, hitStalker: false };
     }
     if (weaponCooldown > 0) {
@@ -1877,7 +1761,8 @@ function main(): void {
         // Ignore
       }
     },
-    onTouchModeChange: () => {
+    onTouchModeChange: (enabled: boolean) => {
+      teammate.setTouchMode(enabled);
       syncViewportLayout();
     },
     onToggleMute: () => {
@@ -2066,8 +1951,12 @@ function main(): void {
     player.camera.getWorldDirection(tempCamDir);
     const camDir = { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z };
 
-    // Human Stalker interaction in 1v1 Versus mode: open/close doors & search wardrobes/bed
+    // Human Stalker interaction in 1v1 Versus mode: open/close doors & search hide spots (blocked while stunned!)
     if (isLocalVersusStalker()) {
+      if (localStunnedRemaining > 0) {
+        hud.showToast('眩晕期间无法交互或搜查！', 'warn');
+        return { handled: false };
+      }
       const stalkerTarget = findStalkerInteractTarget(
         snap,
         world,
@@ -2082,6 +1971,7 @@ function main(): void {
         const door = world.doors.find((d) => d.id === stalkerTarget.id);
         if (!door) return { handled: false };
         world.setDoorOpen(door.id, !door.isOpen);
+        lastLocalToggleAt.set(`door:${door.id}`, performance.now());
         audio.playDoorCreak(1.0);
         transport.sendGameEvent({ kind: 'door_set', doorId: door.id, open: door.isOpen });
         return { handled: true };
@@ -2173,6 +2063,19 @@ function main(): void {
       prevTarget?.kind === 'item' ? inventory.getItemByUid(prevTarget.id) : null;
 
     const result = puzzle.interact(currentTarget, snap, world, inventory, puzzleCallbacks);
+
+    // Track local uid ownership & recent local toggles for conflict-free reconciliation
+    if (result.handled && prevTarget) {
+      if (prevTarget.kind === 'door') {
+        lastLocalToggleAt.set(`door:${prevTarget.id}`, performance.now());
+      } else if (prevTarget.kind === 'drawer') {
+        lastLocalToggleAt.set(`drawer:${prevTarget.id}`, performance.now());
+      } else if (prevTarget.kind === 'bookcase') {
+        lastLocalToggleAt.set('bookcase', performance.now());
+      } else if (prevTarget.kind === 'item' && targetItem) {
+        localOwnedUids.add(targetItem.uid);
+      }
+    }
 
     // Replicate authoritative/cooperative interaction outcome across room (Co-op & 1v1 Versus)
     if (result.handled && isMultiplayerMatch() && prevTarget) {
@@ -2313,14 +2216,17 @@ function main(): void {
       { x: tempCamDir.x, y: tempCamDir.y, z: tempCamDir.z },
       puzzleCallbacks,
     );
-    if (res.dropped && isMultiplayerMatch()) {
-      transport.sendGameEvent({
-        kind: 'item_drop',
-        uid: res.dropped.uid,
-        itemId: res.dropped.itemId,
-        position: { ...res.dropped.position },
-        floor: res.dropped.floor,
-      });
+    if (res.dropped) {
+      localOwnedUids.delete(res.dropped.uid);
+      if (isMultiplayerMatch()) {
+        transport.sendGameEvent({
+          kind: 'item_drop',
+          uid: res.dropped.uid,
+          itemId: res.dropped.itemId,
+          position: { ...res.dropped.position },
+          floor: res.dropped.floor,
+        });
+      }
     }
     return res;
   };
@@ -2431,13 +2337,9 @@ function main(): void {
   const orientationResizeTimers: number[] = [];
   syncViewportLayout = (): void => {
     const vv = window.visualViewport;
-    const rawW = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
-    const rawH = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
-
-    // Default landscape on mobile/touch even inside portrait-locked webviews (e.g. Android/iOS WeChat)
-    const forcedLandscape = hud.isTouchMode() && rawH > rawW;
-    const stageW = forcedLandscape ? rawH : rawW;
-    const stageH = forcedLandscape ? rawW : rawH;
+    const rawW = vv ? vv.width : window.innerWidth;
+    const rawH = vv ? vv.height : window.innerHeight;
+    const { forcedLandscape, stageW, stageH } = computeStageViewport(rawW, rawH, hud.isTouchMode());
     currentForcedLandscape = forcedLandscape;
     currentStageW = stageW;
     currentStageH = stageH;
@@ -2454,7 +2356,7 @@ function main(): void {
     }
 
     const dpr = window.devicePixelRatio || 1;
-    renderer.setPixelRatio(Math.min(dpr, getPixelRatioCap(graphicsQuality)));
+    renderer.setPixelRatio(Math.min(dpr, getPixelRatioCap(graphicsQuality, dpr)));
     renderer.setSize(stageW, stageH);
     player.resize(stageW, stageH);
     hud.setLandscapeStage(forcedLandscape, stageW, stageH);
@@ -2465,6 +2367,10 @@ function main(): void {
   };
 
   const onOrientationChange = (): void => {
+    for (const oldId of orientationResizeTimers) {
+      window.clearTimeout(oldId);
+    }
+    orientationResizeTimers.length = 0;
     syncViewportLayout();
     for (const delayMs of [120, 360]) {
       const id = window.setTimeout(syncViewportLayout, delayMs);
@@ -2472,7 +2378,8 @@ function main(): void {
     }
   };
 
-  // Sync initial stage layout immediately (activates forced landscape right away in portrait mobile webviews)
+  // Sync initial stage layout & teammate touch nameplate state immediately
+  teammate.setTouchMode(hud.isTouchMode());
   syncViewportLayout();
 
   // Attempt early audio unlock for eerie lobby ambience (falls back cleanly to first tap/key gesture)
@@ -2861,6 +2768,7 @@ function main(): void {
     });
 
     if (isMultiplayerHost()) {
+      const masks = packWorldTickMasks(world);
       transport.sendWorldTick({
         elapsedSeconds,
         stalker: stalker.getNetworkState(),
@@ -2870,6 +2778,7 @@ function main(): void {
         crateOpened: puzzle.isCrateOpened(),
         exitOpened: puzzle.isExitOpened(),
         sewerOpened: puzzle.isSewerOpened(),
+        ...masks,
         stalkerStunRemaining: stalker.getStunRemaining(),
         hostDowned: localDowned,
         hostBleedout: localBleedout,
@@ -2957,25 +2866,9 @@ function main(): void {
         stageSize: { w: currentStageW, h: currentStageH },
         forcedLandscape: currentForcedLandscape,
         cameraFov: Math.round(player.camera.fov * 10) / 10,
-        activePointLights: (() => {
-          let n = 0;
-          scene.traverse((obj) => {
-            if ((obj as THREE.PointLight).isPointLight && obj.visible) {
-              n += 1;
-            }
-          });
-          return n;
-        })(),
+        activePointLights: countActivePointLights(scene),
         envMapActive: scene.environment !== null,
-        shadowLights: (() => {
-          let count = 0;
-          scene.traverse((obj) => {
-            if ((obj as THREE.Light).isLight && (obj as THREE.Light).castShadow) {
-              count += 1;
-            }
-          });
-          return count;
-        })(),
+        shadowLights: countShadowCastingLights(scene),
         flashlightShadowSize: {
           w: player.flashlight.shadow.mapSize.x,
           h: player.flashlight.shadow.mapSize.y,
@@ -3120,6 +3013,7 @@ function main(): void {
       teammate.dispose();
       player.dispose();
       stalker.dispose();
+      puzzle.dispose(inventory);
       inventory.dispose();
       audio.dispose();
       hud.dispose();
@@ -3130,7 +3024,9 @@ function main(): void {
     },
   };
 
-  (window as unknown as { __HOLLOW_MANOR__: typeof debugBridge }).__HOLLOW_MANOR__ = debugBridge;
+  if (shouldExposeDebugBridge()) {
+    (window as unknown as { __HOLLOW_MANOR__: typeof debugBridge }).__HOLLOW_MANOR__ = debugBridge;
+  }
 }
 
 main();

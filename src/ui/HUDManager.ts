@@ -1,12 +1,10 @@
 import { isWeaponItem, ITEM_METADATA } from '../core/constants.ts';
 import { clamp, formatFloorLabel } from '../core/math.ts';
 import type {
-  FloorNumber,
   GameMode,
   GamePhase,
   GraphicsQuality,
   HUDStateSnapshot,
-  InteractTarget,
   ItemId,
   MultiplayerMatchMode,
   UICallbacks,
@@ -25,211 +23,16 @@ interface SlotRefs {
   name: HTMLSpanElement;
   renderedItem: ItemId | null | undefined;
 }
-
-const ITEM_SVG_ICONS: Record<ItemId, string> = {
-  fuse: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <rect x="4" y="11" width="6" height="10" rx="1.5" fill="currentColor" opacity="0.9"/>
-    <rect x="22" y="11" width="6" height="10" rx="1.5" fill="currentColor" opacity="0.9"/>
-    <rect x="10" y="12.5" width="12" height="7" stroke="currentColor" stroke-width="1.6" fill="currentColor" fill-opacity="0.14"/>
-    <path d="M10 16 L13.5 16 L15 13.8 L17 18.2 L18.5 16 L22 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-  bolt_cutters: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <path d="M9 26 L15 14 L12 8 C11 6.5 13.5 5.5 15 7.5 L16 10 L17 7.5 C18.5 5.5 21 6.5 20 8 L17 14 L23 26" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="16" cy="14" r="2.2" fill="currentColor"/>
-    <path d="M8 22 L11 26 M24 22 L21 26" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-  </svg>`,
-  crowbar: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <path d="M8 25 L21 11 C23 9 25.5 9.5 26 12 C26.3 13.5 25.2 14.5 24 14.2" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M6.5 26.5 L10 23.2 M6 24.2 L8.2 26.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-  </svg>`,
-  exit_key: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <circle cx="11" cy="16" r="5" stroke="currentColor" stroke-width="2.1"/>
-    <circle cx="11" cy="16" r="1.6" fill="currentColor"/>
-    <path d="M16 16 L27 16 M22 16 L22 20.5 M25.5 16 L25.5 19.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
-  </svg>`,
-  valve_wheel: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <circle cx="16" cy="16" r="9.5" stroke="currentColor" stroke-width="2.6"/>
-    <circle cx="16" cy="16" r="2.6" fill="currentColor"/>
-    <path d="M16 6.5V25.5M6.5 16H25.5M9.5 9.5L22.5 22.5M22.5 9.5L9.5 22.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-  </svg>`,
-  cellar_key: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <circle cx="10.5" cy="16" r="4.6" stroke="currentColor" stroke-width="2.2"/>
-    <path d="M15.1 16H27.5M21 16V21M25 16V20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-  </svg>`,
-  crossbow: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <path d="M6 22L24 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M14 6C19.5 8 23.5 12 26 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-    <path d="M14 6L12 18L26 18" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 2"/>
-    <path d="M22 8.5L27 8L24.5 12.5" fill="currentColor"/>
-  </svg>`,
-  shotgun: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <path d="M4.5 20.5L11 17.5L27.5 11.5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-    <path d="M12.5 19.5L28 13.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    <path d="M4.5 20.5L6.5 24.5L12 21.5" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
-  </svg>`,
-};
-
-const TOUCH_BTN_ICONS = {
-  interact: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M12 3.5V11M8.5 6.5V12M15.5 6.5V12.5M6 10.5V14.5C6 18 8.4 20.5 12 20.5C15.6 20.5 18 18 18 14.5V10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-  sprint: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M6.5 6L12.5 12L6.5 18M12.5 6L18.5 12L12.5 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-  crouch: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <circle cx="13" cy="6.5" r="2.2" stroke="currentColor" stroke-width="1.8"/>
-    <path d="M7 18.5H17M9.5 18.5L11 13.5L14.5 15L15.5 18.5M10 13L13 10.5L16.5 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-  flashlight: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M6 16.5L12.5 10L15 12.5L8.5 19L6 16.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-    <path d="M12.5 10L15.5 7L18 9.5L15 12.5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-    <path d="M17.5 4.5L19 3M20 7.5H22M19.5 11.5L21 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-  </svg>`,
-  drop: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M12 4.5V15.5M8 12L12 16L16 12M6 19.5H18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-};
-
-const MENU_SVG_ICONS = {
-  crest: `<svg viewBox="0 0 56 56" fill="none" aria-hidden="true">
-    <path d="M28 4C18 4 11 11.8 11 21.5C11 28.4 14.3 33.4 18.8 36.2L17.6 43.2H38.4L37.2 36.2C41.7 33.4 45 28.4 45 21.5C45 11.8 38 4 28 4Z" stroke="currentColor" stroke-width="2" fill="rgba(16,8,10,0.72)"/>
-    <ellipse cx="21.5" cy="22.5" rx="3.8" ry="4.4" fill="#c92a35"/>
-    <ellipse cx="34.5" cy="22.5" rx="3.8" ry="4.4" fill="#c92a35"/>
-    <path d="M28 27L25.6 32H30.4L28 27Z" fill="currentColor" opacity="0.88"/>
-    <path d="M21 39V43M25.5 39V43M30.5 39V43M35 39V43" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M28 45.5C28 45.5 25.2 49.4 25.2 51.3C25.2 52.8 26.5 54 28 54C29.5 54 30.8 52.8 30.8 51.3C30.8 49.4 28 45.5 28 45.5Z" fill="#c92a35"/>
-  </svg>`,
-  standard: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M14.8 3.2L16.8 5.2L8.6 13.4L6.2 11L14.8 3.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-    <path d="M6.2 11L3.5 16.5L9 13.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M12.2 5.8L14.2 7.8" stroke="currentColor" stroke-width="1.5"/>
-  </svg>`,
-  free: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M10 3.2C8.4 5.2 7.5 6.8 7.5 8.4C7.5 9.8 8.6 10.9 10 10.9C11.4 10.9 12.5 9.8 12.5 8.4C12.5 6.8 11.6 5.2 10 3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-    <rect x="6.2" y="11" width="7.6" height="5.2" rx="1.4" stroke="currentColor" stroke-width="1.5"/>
-    <path d="M5 16.5H15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-  </svg>`,
-  guide: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M3.5 4.5C3.5 3.9 4 3.5 4.6 3.5H8.5C9.4 3.5 10 4.1 10 5V16C10 15.2 9.3 14.6 8.4 14.6H4.6C4 14.6 3.5 14.2 3.5 13.6V4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-    <path d="M16.5 4.5C16.5 3.9 16 3.5 15.4 3.5H11.5C10.6 3.5 10 4.1 10 5V16C10 15.2 10.7 14.6 11.6 14.6H15.4C16 14.6 16.5 14.2 16.5 13.6V4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-  </svg>`,
-  playKey: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <circle cx="7" cy="10" r="3.4" stroke="currentColor" stroke-width="1.8"/>
-    <path d="M10.4 10H17.2M14.4 10V13M16.6 10V12.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-  </svg>`,
-  touch: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <rect x="5.2" y="2.5" width="9.6" height="15" rx="2" stroke="currentColor" stroke-width="1.5"/>
-    <circle cx="10" cy="14.6" r="1" fill="currentColor"/>
-    <path d="M8 5.2H12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-  </svg>`,
-  soundOn: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M3.8 8H6.8L10.8 4.6V15.4L6.8 12H3.8V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-    <path d="M13.5 7.2C14.7 8.4 14.7 11.6 13.5 12.8M15.6 5.2C17.8 7.5 17.8 12.5 15.6 14.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-  </svg>`,
-  soundOff: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M3.8 8H6.8L10.8 4.6V15.4L6.8 12H3.8V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-    <path d="M13.5 7.5L17.2 12.5M17.2 7.5L13.5 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-  </svg>`,
-  coop: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <circle cx="7.2" cy="7.2" r="2.7" stroke="currentColor" stroke-width="1.5"/>
-    <path d="M2.8 15.8C3.2 12.9 5 11.4 7.2 11.4C9.4 11.4 11.2 12.9 11.6 15.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-    <circle cx="13.5" cy="7.8" r="2.2" stroke="currentColor" stroke-width="1.5"/>
-    <path d="M11.8 11.8C12.3 11.6 12.9 11.5 13.5 11.5C15.4 11.5 16.9 12.8 17.3 15.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-  </svg>`,
-  versus: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M4 16L14.5 5.5M12 4.5L15.5 4.5L15.5 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M16 16L5.5 5.5M8 4.5L4.5 4.5L4.5 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-  micOn: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <rect x="7.2" y="2.8" width="5.6" height="9.2" rx="2.8" stroke="currentColor" stroke-width="1.6"/>
-    <path d="M4.8 9.8C4.8 12.8 7.1 15 10 15C12.9 15 15.2 12.8 15.2 9.8M10 15V17.6M7.4 17.6H12.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-  </svg>`,
-  micOff: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <rect x="7.2" y="2.8" width="5.6" height="9.2" rx="2.8" stroke="currentColor" stroke-width="1.6"/>
-    <path d="M4.8 9.8C4.8 12.8 7.1 15 10 15C12.9 15 15.2 12.8 15.2 9.8M10 15V17.6M3.5 3.5L16.5 16.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-  </svg>`,
-  settings: `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <circle cx="10" cy="10" r="2.7" stroke="currentColor" stroke-width="1.5"/>
-    <path d="M10 2.5V4.4M10 15.6V17.5M2.5 10H4.4M15.6 10H17.5M4.7 4.7L6.1 6.1M13.9 13.9L15.3 15.3M15.3 4.7L13.9 6.1M6.1 13.9L4.7 15.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-  </svg>`,
-};
-
-function detectInitialTouchMode(): boolean {
-  if (typeof window === 'undefined') return false;
-  const coarse =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches;
-  const maxPoints =
-    typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number'
-      ? navigator.maxTouchPoints
-      : 0;
-  const mobileUa =
-    typeof navigator !== 'undefined' &&
-    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-  return coarse || maxPoints > 0 || mobileUa;
-}
-
-function getTouchInteractLabel(target: InteractTarget | null): string {
-  if (!target) return '交互';
-  switch (target.kind) {
-    case 'item':
-      return '拾取';
-    case 'door':
-      return target.label.includes('关') ? '关门' : '开门';
-    case 'drawer':
-      return '抽屉';
-    case 'wardrobe':
-      return target.label.includes('走出') ? '走出' : '躲藏';
-    case 'bed':
-      return target.label.includes('爬出') ? '爬出' : '躲藏';
-    case 'check_hide':
-      return '搜查';
-    case 'crate':
-      return '撬箱';
-    case 'breaker':
-      return '配电';
-    case 'revive':
-      return '救援';
-    case 'bookcase':
-      return '暗门';
-    case 'boarded':
-      return '撬木板';
-    case 'chute':
-      return '滑道';
-    case 'steam_valve':
-      return '关阀';
-    case 'sewer_gate':
-      return '开栅';
-    case 'sewer_exit':
-      return target.label.includes('钻出') ? '逃生' : '破网';
-    case 'crawl_tunnel':
-      return '蹲钻';
-    case 'exit':
-      if (target.label.includes('逃生') || target.label.includes('推开')) {
-        return '逃生';
-      }
-      return '解锁';
-  }
-}
-
-function formatDuration(seconds: number): string {
-  const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-function itemColorHex(itemId: ItemId): string {
-  return `#${ITEM_METADATA[itemId].color.toString(16).padStart(6, '0')}`;
-}
-
-function stripFloorPrefix(roomName: string, floor: FloorNumber): string {
-  const prefix = `${formatFloorLabel(floor)} `;
-  if (roomName.startsWith(prefix)) {
-    return roomName.slice(prefix.length).trim();
-  }
-  return roomName;
-}
+import { ITEM_SVG_ICONS, MENU_SVG_ICONS } from './hud/icons.ts';
+import {
+  detectInitialTouchMode,
+  escapeHtml,
+  formatDuration,
+  getTouchInteractLabel,
+  itemColorHex,
+  stripFloorPrefix,
+} from './hud/format.ts';
+import { buildHudMarkup } from './hud/markup.ts';
 
 export class HUDManager {
   private readonly container: HTMLElement;
@@ -462,6 +265,8 @@ export class HUDManager {
   private lastStaminaWidth = '';
   private lastNoiseKey = '';
   private lastHudMicWidth = '';
+  private lastHudPingVisible = true;
+  private cachedJoystickRect: DOMRect | null = null;
   private lastTouchCrouchPressed = '';
   private lastTouchFlashPressed = '';
   private joyPointerId: number | null = null;
@@ -483,7 +288,7 @@ export class HUDManager {
 
     this.root = document.createElement('div');
     this.root.className = 'hm-ui-root';
-    this.root.innerHTML = this.buildMarkup();
+    this.root.innerHTML = buildHudMarkup();
     this.container.replaceChildren(this.root);
 
     // Query cached DOM refs
@@ -738,7 +543,11 @@ export class HUDManager {
     const next = Boolean(enabled);
     const changed = this.touchMode !== next;
     this.touchMode = next;
+    this.cachedJoystickRect = null;
     this.root.classList.toggle('is-touch-mode', next);
+    this.btnHudMic.title = next ? '切换麦克风' : '切换麦克风 (V)';
+    this.btnHudVoiceMode.title = next ? '切换 3D 近距空间语音 / 全图对讲' : '切换 3D 近距空间语音 / 全图对讲 (B)';
+    this.btnHudPing.title = next ? '发送位置集合信号' : '发送位置集合信号 (Q)';
     this.syncTouchToggleButton();
     this.syncTouchLayerVisibility();
     this.pointerPill.classList.toggle(
@@ -756,6 +565,7 @@ export class HUDManager {
   public setLandscapeStage(forcedLandscape: boolean, stageWidth: number, stageHeight: number): void {
     this.forcedLandscape = forcedLandscape;
     this.stageWidth = Math.max(320, stageWidth);
+    this.cachedJoystickRect = null;
     const useCompactLandscape = forcedLandscape || (stageWidth > stageHeight && stageHeight <= 560);
     this.root.classList.toggle('is-landscape-stage', useCompactLandscape);
   }
@@ -1219,6 +1029,12 @@ export class HUDManager {
       } else {
         this.selectedHintWrap.classList.remove('is-visible');
         this.dropHint.classList.remove('is-visible');
+        if (this.selectedDesc.textContent) {
+          this.selectedDesc.textContent = '';
+        }
+        if (this.dropHint.textContent) {
+          this.dropHint.textContent = '';
+        }
       }
     }
 
@@ -1557,6 +1373,9 @@ export class HUDManager {
 
     if (!coop) return;
 
+    const modalOpen = this.coopModal.classList.contains('is-open');
+    if (!isMultiplayerPlaying && !modalOpen) return;
+
     // 1. Sync In-Game Co-op / Versus Panel & Downed Banner
     if (isMultiplayerPlaying) {
       if (isCoopMatch && coop.localDowned) {
@@ -1606,7 +1425,11 @@ export class HUDManager {
           const hpLabel = `猎物生命 ${coop.survivorHp}/${coop.survivorMaxHp}`;
           const senseLine =
             coop.stalkerSenseActiveText ||
-            (coop.stalkerLastNoiseText ? `声源：${coop.stalkerLastNoiseText}` : '倾听声响或按 [R] 感知');
+            (coop.stalkerLastNoiseText
+              ? `声源：${coop.stalkerLastNoiseText}`
+              : this.touchMode
+                ? '倾听声响或点击直觉感知'
+                : '倾听声响或按 [R] 感知');
           statusLine = `${hpLabel} · ${senseLine}`;
         } else {
           const hpLabel =
@@ -1622,7 +1445,10 @@ export class HUDManager {
 
         // Repurpose Q button in Versus: Stalker gets 直觉, Survivor hides Q ping
         if (isStalker) {
-          this.btnHudPing.style.display = '';
+          if (!this.lastHudPingVisible) {
+            this.lastHudPingVisible = true;
+            this.btnHudPing.style.display = '';
+          }
           const sensePrefix = this.touchMode ? '' : '[R] ';
           const senseText =
             coop.stalkerSenseCooldown > 0.1
@@ -1632,11 +1458,15 @@ export class HUDManager {
             this.btnHudPing.textContent = senseText;
           }
           this.btnHudPing.classList.toggle('is-live', coop.stalkerSenseCooldown <= 0.1);
-        } else {
+        } else if (this.lastHudPingVisible) {
+          this.lastHudPingVisible = false;
           this.btnHudPing.style.display = 'none';
         }
       } else {
-        this.btnHudPing.style.display = '';
+        if (!this.lastHudPingVisible) {
+          this.lastHudPingVisible = true;
+          this.btnHudPing.style.display = '';
+        }
         const pingLabel = this.touchMode ? '信号' : '[Q] 信号';
         if (this.btnHudPing.textContent !== pingLabel) {
           this.btnHudPing.textContent = pingLabel;
@@ -1702,6 +1532,8 @@ export class HUDManager {
       }
       this.btnHudVoiceMode.classList.toggle('is-live', coop.voiceMode === 'spatial');
     }
+
+    if (!modalOpen) return;
 
     // 2. Sync Co-op / Versus Room Modal (Channel A vs Channel B, Pre-Room vs In-Room Lobby)
     const inRoom = coop.status === 'in_room' && Boolean(coop.roomCode);
@@ -1823,10 +1655,10 @@ export class HUDManager {
           : 'is-guest';
 
         const hostHtml = host
-          ? `<div class="hm-coop-member-slot"><span>${this.escapeHtml(host.name)}</span><span class="hm-coop-role-tag ${hostRoleClass}">${hostRoleLabel}</span></div>`
+          ? `<div class="hm-coop-member-slot"><span>${escapeHtml(host.name)}</span><span class="hm-coop-role-tag ${hostRoleClass}">${hostRoleLabel}</span></div>`
           : `<div class="hm-coop-member-slot is-empty"><span>等待房主...</span></div>`;
         const guestHtml = guest
-          ? `<div class="hm-coop-member-slot"><span>${this.escapeHtml(guest.name)}</span><span class="hm-coop-role-tag ${guestRoleClass}">${guestRoleLabel}</span></div>`
+          ? `<div class="hm-coop-member-slot"><span>${escapeHtml(guest.name)}</span><span class="hm-coop-role-tag ${guestRoleClass}">${guestRoleLabel}</span></div>`
           : `<div class="hm-coop-member-slot is-empty"><span>等待好友加入房间...</span></div>`;
         this.coopMembersList.innerHTML = hostHtml + guestHtml;
       }
@@ -1875,14 +1707,6 @@ export class HUDManager {
         : '等待好友加入 (1/2)';
       this.coopGuestWaitNote.classList.toggle('is-visible', !isHost);
     }
-  }
-
-  private escapeHtml(str: string): string {
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
   }
 
   private readPlayerNickname(): string {
@@ -1970,7 +1794,8 @@ export class HUDManager {
   }
 
   private updateJoystickFromClientPoint(clientX: number, clientY: number): void {
-    const rect = this.touchJoystick.getBoundingClientRect();
+    const rect = this.cachedJoystickRect ?? this.touchJoystick.getBoundingClientRect();
+    this.cachedJoystickRect = rect;
     const cx = rect.left + rect.width * 0.5;
     const cy = rect.top + rect.height * 0.5;
     const baseSize = Math.min(rect.width, rect.height);
@@ -2848,6 +2673,7 @@ export class HUDManager {
         if (this.joyPointerId !== null) return;
 
         this.joyPointerId = ev.pointerId;
+        this.cachedJoystickRect = this.touchJoystick.getBoundingClientRect();
         this.touchJoystick.classList.add('is-active');
         try {
           this.touchJoystick.setPointerCapture(ev.pointerId);
@@ -2967,883 +2793,5 @@ export class HUDManager {
       throw new Error(`Missing HUD element: ${selector}`);
     }
     return el;
-  }
-
-  private buildMarkup(): string {
-    return `
-      <!-- Atmospheric Overlays -->
-      <div class="hm-danger-vignette" aria-hidden="true"></div>
-      <div class="hm-stun-overlay" aria-hidden="true"></div>
-
-      <div class="hm-wardrobe-overlay" aria-hidden="true">
-        <div class="hm-wardrobe-frame-top"></div>
-        <div class="hm-wardrobe-slats hm-wardrobe-slats-left"></div>
-        <div class="hm-wardrobe-slats hm-wardrobe-slats-right"></div>
-        <div class="hm-wardrobe-frame-bottom"></div>
-      </div>
-
-      <div class="hm-underhide-overlay" aria-hidden="true"></div>
-
-      <!-- Jump Scare Overlay -->
-      <div class="hm-jumpscare-overlay" aria-hidden="true">
-        <div class="hm-jumpscare-strobe"></div>
-        <div class="hm-jumpscare-silhouette">
-          <svg viewBox="0 0 400 400" fill="none">
-            <path d="M95 400 C102 310 120 265 152 246 C140 218 144 170 166 138 C178 119 190 112 200 112 C210 112 222 119 234 138 C256 170 260 218 248 246 C280 265 298 310 305 400 Z" fill="#050203"/>
-            <ellipse cx="182" cy="176" rx="9" ry="4.5" fill="#f7e8d4"/>
-            <ellipse cx="218" cy="176" rx="9" ry="4.5" fill="#f7e8d4"/>
-            <circle cx="182" cy="176" r="2.5" fill="#9c0c14"/>
-            <circle cx="218" cy="176" r="2.5" fill="#9c0c14"/>
-            <path d="M174 214 Q200 232 226 214 Q200 222 174 214 Z" fill="#4f0409"/>
-          </svg>
-        </div>
-        <svg class="hm-jumpscare-slashes" viewBox="0 0 1000 600" preserveAspectRatio="none">
-          <path class="hm-slash hm-slash-1" d="M120 40 L890 520" />
-          <path class="hm-slash hm-slash-2" d="M840 55 L170 545" />
-          <path class="hm-slash hm-slash-3" d="M210 15 L930 430" />
-        </svg>
-      </div>
-
-      <div class="hm-fps-pill" data-hm="fps-pill" aria-live="off">60 FPS · 均衡</div>
-
-      <!-- In-Game HUD -->
-      <section class="hm-hud" aria-label="游戏状态栏">
-        <!-- Mobile Multi-Touch Controls Layer -->
-        <div id="touch-controls-layer" class="hm-touch-layer" aria-label="触控操作区">
-          <div id="touch-look-zone" class="hm-touch-look-zone" aria-hidden="true"></div>
-
-          <button id="btn-touch-pause" type="button" class="hm-touch-pause" aria-label="暂停游戏">
-            <span class="hm-touch-pause-icon" aria-hidden="true">⏸</span>
-            <span>暂停</span>
-          </button>
-
-          <div id="touch-joystick" class="hm-touch-joystick" role="application" aria-label="移动摇杆">
-            <span class="hm-joy-tick hm-joy-tick-n" aria-hidden="true"></span>
-            <span class="hm-joy-tick hm-joy-tick-s" aria-hidden="true"></span>
-            <span class="hm-joy-tick hm-joy-tick-w" aria-hidden="true"></span>
-            <span class="hm-joy-tick hm-joy-tick-e" aria-hidden="true"></span>
-            <div id="touch-joystick-knob" class="hm-touch-joystick-knob" aria-hidden="true"></div>
-          </div>
-
-          <div class="hm-touch-actions" role="group" aria-label="动作按键">
-            <button id="btn-touch-interact" type="button" class="hm-touch-btn hm-touch-interact">
-              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.interact}</span>
-              <span class="hm-touch-btn-label" data-hm="touch-interact-label">交互</span>
-            </button>
-
-            <button
-              id="btn-touch-sprint"
-              type="button"
-              class="hm-touch-btn hm-touch-sprint"
-              aria-pressed="false"
-            >
-              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.sprint}</span>
-              <span class="hm-touch-btn-label">奔跑</span>
-            </button>
-
-            <button
-              id="btn-touch-crouch"
-              type="button"
-              class="hm-touch-btn hm-touch-crouch"
-              aria-pressed="false"
-            >
-              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.crouch}</span>
-              <span class="hm-touch-btn-label">蹲伏</span>
-            </button>
-
-            <button
-              id="btn-touch-flashlight"
-              type="button"
-              class="hm-touch-btn hm-touch-flashlight is-active"
-              aria-pressed="true"
-            >
-              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.flashlight}</span>
-              <span class="hm-touch-btn-label" data-hm="touch-flashlight-label">手电</span>
-            </button>
-
-            <button
-              id="btn-touch-drop"
-              type="button"
-              class="hm-touch-btn hm-touch-drop is-empty"
-            >
-              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.drop}</span>
-              <span class="hm-touch-btn-label" data-hm="touch-drop-label">丢弃</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="hm-status-panel" title="点击展开或收起逃生三锁详情">
-          <div class="hm-location-row">
-            <span class="hm-floor-badge" data-hm="floor-badge">1F</span>
-            <span class="hm-room-label" data-hm="room-label">大门前厅</span>
-            <span class="hm-mode-badge" data-hm="mode-badge">自由</span>
-            <span class="hm-locks-count hm-locks-count-inline" data-hm="locks-count">0 / 3</span>
-          </div>
-          <div class="hm-lock-chips" aria-label="大门三锁简览">
-            <span class="hm-lock-chip" data-hm="chip-shutter">电闸</span>
-            <span class="hm-lock-chip" data-hm="chip-chain">铁链</span>
-            <span class="hm-lock-chip" data-hm="chip-main">主锁</span>
-          </div>
-          <div class="hm-status-details">
-            <div class="hm-checklist-header">
-              <span data-hm="checklist-title">大门三道封锁</span>
-            </div>
-            <ul class="hm-lock-list">
-              <li class="hm-lock-item" data-hm="lock-shutter">
-                <span class="hm-lock-mark" aria-hidden="true"></span>
-                <span class="hm-lock-name">防盗铁闸</span>
-                <span class="hm-lock-note" data-hm="lock-shutter-note">需3F通电</span>
-              </li>
-              <li class="hm-lock-item" data-hm="lock-chain">
-                <span class="hm-lock-mark" aria-hidden="true"></span>
-                <span class="hm-lock-name">铁链挂锁</span>
-                <span class="hm-lock-note" data-hm="lock-chain-note">需断线钳</span>
-              </li>
-              <li class="hm-lock-item" data-hm="lock-main">
-                <span class="hm-lock-mark" aria-hidden="true"></span>
-                <span class="hm-lock-name">主门锁芯</span>
-                <span class="hm-lock-note" data-hm="lock-main-note">需大门钥匙</span>
-              </li>
-              <li class="hm-lock-item hm-lock-item-sewer" data-hm="lock-sewer">
-                <span class="hm-lock-mark" aria-hidden="true"></span>
-                <span class="hm-lock-name">B1 暗渠线</span>
-                <span class="hm-lock-note" data-hm="lock-sewer-note">需B1手轮关蒸汽</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="hm-top-center">
-          <div class="hm-pointer-pill">点击画面锁定鼠标视角 · 方向键亦可转向 · Esc 暂停</div>
-          <div class="hm-toast" role="status" aria-live="polite" data-tone="info"></div>
-        </div>
-
-        <div class="hm-reticle-wrap">
-          <div class="hm-crosshair" aria-hidden="true"></div>
-          <div class="hm-interact-prompt">
-            <div class="hm-interact-label" data-hm="interact-label"></div>
-            <div class="hm-interact-sublabel is-empty" data-hm="interact-sublabel"></div>
-          </div>
-        </div>
-
-        <div class="hm-vitals-panel">
-          <div class="hm-stamina-wrap">
-            <div class="hm-stamina-head">
-              <span>体力</span>
-              <div class="hm-noise-indicator" data-hm="noise-indicator" title="当前声响">
-                <span class="hm-noise-label">声响</span>
-                <span class="hm-noise-bars" aria-hidden="true">
-                  <span class="hm-noise-bar"></span>
-                  <span class="hm-noise-bar"></span>
-                  <span class="hm-noise-bar"></span>
-                </span>
-              </div>
-            </div>
-            <div class="hm-stamina-track">
-              <div class="hm-stamina-fill" data-hm="stamina-fill" style="width: 100%"></div>
-            </div>
-          </div>
-          <div class="hm-badges-row">
-            <span class="hm-badge hm-posture-badge" data-hm="posture-badge" data-mode="stand">站立</span>
-            <span class="hm-badge hm-flashlight-badge is-on" data-hm="flashlight-badge">[F] 手电: 开</span>
-          </div>
-        </div>
-
-        <div class="hm-coop-panel" aria-label="双人联机与语音状态">
-          <div class="hm-coop-hud-top">
-            <div class="hm-coop-teammate-row">
-              <span class="hm-coop-hud-dot" data-hm="coop-hud-dot" aria-hidden="true"></span>
-              <span class="hm-coop-hud-name" data-hm="coop-hud-name">队友</span>
-            </div>
-            <span class="hm-coop-hud-room" data-hm="coop-hud-room">联机</span>
-          </div>
-          <div class="hm-coop-hud-loc" data-hm="coop-hud-loc">1F 大门前厅 · 1m</div>
-          <div class="hm-coop-hud-actions">
-            <button id="btn-hud-mic" type="button" class="hm-coop-mini-btn" title="切换麦克风 (V)">
-              ${MENU_SVG_ICONS.micOff}<span>[V] 开麦</span>
-            </button>
-            <button id="btn-hud-voice-mode" type="button" class="hm-coop-mini-btn is-live" title="切换 3D 近距空间语音 / 全图对讲 (B)">
-              [B] 3D空间
-            </button>
-            <button id="btn-hud-ping" type="button" class="hm-coop-mini-btn" title="发送位置集合信号 (Q)">
-              [Q] 信号
-            </button>
-          </div>
-          <div class="hm-hud-mic-track" aria-hidden="true">
-            <div class="hm-hud-mic-fill" data-hm="hud-mic-bar"></div>
-          </div>
-        </div>
-
-        <div class="hm-downed-banner" role="alert">
-          你已被追猎者击倒！剩余 <strong data-hm="downed-timer">45</strong> 秒 · <span data-hm="downed-hint">呼唤队友靠近按 [E] 救援</span>
-        </div>
-
-        <div class="hm-headstart-banner" role="status">
-          <span data-hm="headstart-text">猎杀准备倒计时：5 秒</span>
-        </div>
-
-        <div class="hm-stalker-action-bar" aria-label="追猎者动作提示">
-          <span class="hm-stalker-chip is-ready" data-hm="stalker-attack-chip">[左键/空格] 挥刀斩击 · 就绪</span>
-          <span class="hm-stalker-chip">[E] 开门 / 搜查衣柜与床底</span>
-          <span class="hm-stalker-chip" data-hm="stalker-sense-chip">[R] 猎手直觉 · 就绪</span>
-        </div>
-
-        <div class="hm-inventory-wrap">
-          <div class="hm-selected-hint">
-            <span class="hm-selected-desc" data-hm="selected-desc"></span>
-            <span class="hm-drop-hint" data-hm="drop-hint">[G] 丢弃引怪</span>
-          </div>
-          <div class="hm-inventory-bar" role="group" aria-label="物品栏">
-            <button type="button" class="hm-inv-slot is-selected" data-slot="0">
-              <span class="hm-slot-key">1</span>
-              <span class="hm-slot-icon"></span>
-              <span class="hm-slot-name">空</span>
-            </button>
-            <button type="button" class="hm-inv-slot" data-slot="1">
-              <span class="hm-slot-key">2</span>
-              <span class="hm-slot-icon"></span>
-              <span class="hm-slot-name">空</span>
-            </button>
-            <button type="button" class="hm-inv-slot hm-inv-slot-weapon" data-slot="2">
-              <span class="hm-slot-key">3·武</span>
-              <span class="hm-slot-icon"></span>
-              <span class="hm-slot-name">武器槽</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Title / Start Screen (Frameless Live-3D Horror Lobby) -->
-      <section class="hm-overlay hm-screen-menu" aria-label="开始界面">
-        <header class="hm-lobby-topbar">
-          <div class="hm-lobby-pill">
-            <span class="hm-lobby-dot" aria-hidden="true"></span>
-            <span>四层阴暗古宅 · 密道与双结局逃生</span>
-          </div>
-
-          <div class="hm-lobby-tools">
-            <span class="hm-lobby-mode-chip" data-hm="menu-top-mode">标准生存模式</span>
-            <button
-              id="btn-menu-settings-top"
-              type="button"
-              class="hm-lobby-icon-btn"
-              title="画质、灵敏度与帧率设置"
-              aria-label="打开设置"
-            >
-              ${MENU_SVG_ICONS.settings}
-            </button>
-            <button
-              id="btn-menu-guide-top"
-              type="button"
-              class="hm-lobby-icon-btn"
-              title="逃生说明与操作"
-              aria-label="打开逃生说明"
-            >
-              ${MENU_SVG_ICONS.guide}
-            </button>
-            <button
-              id="btn-menu-mute"
-              type="button"
-              class="hm-lobby-icon-btn"
-              title="点击静音"
-              aria-label="切换音效开关"
-              aria-pressed="false"
-            >
-              ${MENU_SVG_ICONS.soundOn}
-            </button>
-          </div>
-        </header>
-
-        <div class="hm-lobby-hero">
-          <div class="hm-hero-title-row">
-            <span class="hm-hero-crest" aria-hidden="true">${MENU_SVG_ICONS.crest}</span>
-            <h1 class="hm-hero-title" data-text="HOLLOW MANOR">HOLLOW MANOR</h1>
-          </div>
-          <div class="hm-hero-divider" aria-hidden="true">
-            <span class="hm-hero-line"></span>
-            <span class="hm-hero-blood-drop"></span>
-            <span class="hm-hero-line"></span>
-          </div>
-          <div class="hm-hero-subtitle">空 宅 逃 生</div>
-        </div>
-
-        <div class="hm-lobby-dock">
-          <div class="hm-lobby-mode-capsule" role="group" aria-label="选择游戏模式">
-            <button
-              id="btn-mode-standard"
-              type="button"
-              class="hm-capsule-tab is-selected"
-              aria-pressed="true"
-            >
-              <span class="hm-tab-icon">${MENU_SVG_ICONS.standard}</span>
-              <span>标准模式</span>
-            </button>
-            <button
-              id="btn-mode-coop"
-              type="button"
-              class="hm-capsule-tab hm-capsule-tab-coop"
-              aria-pressed="false"
-            >
-              <span class="hm-tab-icon">${MENU_SVG_ICONS.coop}</span>
-              <span>双人合作</span>
-            </button>
-            <button
-              id="btn-mode-versus"
-              type="button"
-              class="hm-capsule-tab hm-capsule-tab-versus"
-              aria-pressed="false"
-            >
-              <span class="hm-tab-icon">${MENU_SVG_ICONS.versus}</span>
-              <span>1v1 对抗</span>
-            </button>
-            <button
-              id="btn-mode-free"
-              type="button"
-              class="hm-capsule-tab hm-capsule-tab-free"
-              aria-pressed="false"
-            >
-              <span class="hm-tab-icon">${MENU_SVG_ICONS.free}</span>
-              <span>自由探索</span>
-            </button>
-          </div>
-
-          <div class="hm-lobby-info-row">
-            <span class="hm-lobby-info-pill">双结局逃生：1F 正门三锁 · B1 地下暗渠</span>
-            <span class="hm-lobby-info-pill hm-lobby-info-hint" data-hm="menu-mode-hint">
-              持械追猎者跨层巡逻 · 可藏衣柜与床底
-            </span>
-          </div>
-
-          <div class="hm-lobby-action-row">
-            <button id="btn-menu-guide" type="button" class="hm-lobby-side-btn">
-              <span class="hm-side-icon">${MENU_SVG_ICONS.guide}</span>
-              <span>逃生说明</span>
-            </button>
-            <button id="btn-start" type="button" class="hm-lobby-start-btn">
-              <span data-hm="btn-start-label">开始游戏</span>
-              <span class="hm-start-icon">${MENU_SVG_ICONS.playKey}</span>
-            </button>
-            <button
-              id="btn-menu-touch"
-              type="button"
-              class="hm-lobby-side-btn"
-              aria-pressed="false"
-            >
-              <span class="hm-side-icon">${MENU_SVG_ICONS.touch}</span>
-              <span data-hm="menu-touch-label">触控：关</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Multiplayer Room Modal (2P Co-op & 1v1 Versus · Channel A & Option B Direct) -->
-        <div
-          id="menu-coop-modal"
-          class="hm-coop-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="coop-modal-title"
-          aria-hidden="true"
-        >
-          <div class="hm-coop-card">
-            <div class="hm-guide-header">
-              <div>
-                <div class="hm-guide-eyebrow">MULTIPLAYER · 2P CO-OP &amp; 1V1 VERSUS</div>
-                <h2 id="coop-modal-title" class="hm-guide-title">双人联机与 1v1 对抗房间</h2>
-              </div>
-              <button
-                id="btn-coop-close"
-                type="button"
-                class="hm-guide-close"
-                aria-label="关闭联机窗口"
-              >
-                ✕
-              </button>
-            </div>
-
-            <!-- View 1: Create or Join Room -->
-            <div class="hm-coop-view is-active" data-hm="coop-pre-view">
-              <div class="hm-channel-switcher" role="group" aria-label="选择联机通道">
-                <button id="btn-channel-ws" type="button" class="hm-channel-tab is-selected" aria-pressed="true">
-                  <strong>通道 A · 房间码服务器</strong>
-                  <span>4 位房间码一键进房 · 不可达自动切 B</span>
-                </button>
-                <button id="btn-channel-p2p" type="button" class="hm-channel-tab" aria-pressed="false">
-                  <strong>通道 B · 免代理直连</strong>
-                  <span>纯静态无需服务器 · 国内未挂代理直连</span>
-                </button>
-              </div>
-
-              <div class="hm-coop-fallback-banner" data-hm="coop-fallback-banner" role="status"></div>
-
-              <div class="hm-coop-setup-bar">
-                <div class="hm-coop-name-row">
-                  <label for="coop-name-input">你的昵称</label>
-                  <input
-                    id="coop-name-input"
-                    class="hm-coop-input"
-                    type="text"
-                    maxlength="12"
-                    placeholder="探索者"
-                    value="探索者"
-                  />
-                </div>
-                <div class="hm-pre-mode-row" role="group" aria-label="房间玩法">
-                  <button id="btn-pre-mode-coop" type="button" class="hm-mode-pill is-selected" aria-pressed="true">
-                    双人合作逃生
-                  </button>
-                  <button id="btn-pre-mode-versus" type="button" class="hm-mode-pill hm-mode-pill-versus" aria-pressed="false">
-                    1v1 追逃对抗
-                  </button>
-                </div>
-              </div>
-
-              <label class="hm-coop-toggle-row hm-coop-pre-voice-opt">
-                <input id="coop-voice-attracts-create" type="checkbox" checked />
-                <span>尖叫引怪（大声说话会惊动追猎者或暴露声源）</span>
-              </label>
-
-              <!-- Channel A: 4-Digit Room Code Server -->
-              <div class="hm-channel-pane is-active" data-hm="coop-channel-ws">
-                <div class="hm-coop-split">
-                  <div class="hm-coop-box">
-                    <h3>创建新房间</h3>
-                    <p>生成 4 位房间码与邀请链接，分享给好友一键进房，房主可随时切换玩法与阵营。</p>
-                    <button id="btn-coop-create" type="button" class="hm-btn hm-btn-primary">
-                      创建联机房间
-                    </button>
-                  </div>
-
-                  <div class="hm-coop-box">
-                    <h3>加入好友房间</h3>
-                    <p>输入好友发来的 4 位房间码（或直接粘贴通道 B 邀请口令自动识别）。</p>
-                    <input
-                      id="coop-code-input"
-                      class="hm-coop-input hm-coop-code-input"
-                      type="text"
-                      maxlength="4096"
-                      placeholder="4 位房间码"
-                      autocomplete="off"
-                    />
-                    <button id="btn-coop-join" type="button" class="hm-btn hm-btn-secondary">
-                      加入房间
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Channel B: Serverless Direct Handshake -->
-              <div class="hm-channel-pane" data-hm="coop-channel-p2p">
-                <div class="hm-p2p-stage is-active" data-hm="coop-p2p-idle">
-                  <div class="hm-coop-split">
-                    <div class="hm-coop-box">
-                      <h3>① 房主创建免代理直连</h3>
-                      <p>无需房间服务器，点击生成「邀请口令」发给微信/QQ 好友，对方发回应答口令即可直连。</p>
-                      <button id="btn-p2p-create" type="button" class="hm-btn hm-btn-primary">
-                        生成邀请口令
-                      </button>
-                    </div>
-
-                    <div class="hm-coop-box">
-                      <h3>② 好友粘贴口令加入</h3>
-                      <p>粘贴房主发来的邀请口令（HMO 开头，可整段聊天复制），生成应答口令发回。</p>
-                      <textarea
-                        id="coop-p2p-offer-input"
-                        class="hm-coop-textarea"
-                        rows="3"
-                        placeholder="粘贴房主的邀请口令 (HMO...)"
-                      ></textarea>
-                      <button id="btn-p2p-join" type="button" class="hm-btn hm-btn-secondary">
-                        生成应答口令
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="hm-p2p-stage" data-hm="coop-p2p-host">
-                  <div class="hm-p2p-step-box">
-                    <div class="hm-p2p-step-title">步骤 1 / 2 · 复制以下「邀请口令」发给好友</div>
-                    <textarea id="coop-p2p-offer-output" class="hm-coop-textarea hm-coop-token-out" rows="3" readonly></textarea>
-                    <div class="hm-p2p-btn-row">
-                      <button id="btn-p2p-copy-offer" type="button" class="hm-btn hm-btn-secondary">复制邀请口令</button>
-                      <button id="btn-p2p-copy-offer-link" type="button" class="hm-btn hm-btn-ghost">复制直连链接</button>
-                    </div>
-                  </div>
-                  <div class="hm-p2p-step-box">
-                    <div class="hm-p2p-step-title">步骤 2 / 2 · 粘贴好友发回的「应答口令」完成连接</div>
-                    <textarea
-                      id="coop-p2p-answer-input"
-                      class="hm-coop-textarea"
-                      rows="2"
-                      placeholder="粘贴好友发回的应答口令 (HMA...)"
-                    ></textarea>
-                    <div class="hm-p2p-btn-row">
-                      <button id="btn-p2p-cancel-host" type="button" class="hm-btn hm-btn-ghost">取消</button>
-                      <button id="btn-p2p-accept-answer" type="button" class="hm-btn hm-btn-primary">确认连接</button>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="hm-p2p-stage" data-hm="coop-p2p-guest">
-                  <div class="hm-p2p-step-box">
-                    <div class="hm-p2p-step-title">已生成「应答口令」· 复制发回给房主，等待房主确认即可进房</div>
-                    <textarea id="coop-p2p-answer-output" class="hm-coop-textarea hm-coop-token-out" rows="3" readonly></textarea>
-                    <div class="hm-p2p-btn-row">
-                      <button id="btn-p2p-cancel-guest" type="button" class="hm-btn hm-btn-ghost">取消返回</button>
-                      <button id="btn-p2p-copy-answer" type="button" class="hm-btn hm-btn-primary">复制应答口令</button>
-                    </div>
-                    <div class="hm-p2p-wait-hint">保持此窗口打开，房主粘贴后将自动建立直连并进入等待房间...</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- View 2: Inside Waiting Room -->
-            <div class="hm-coop-view" data-hm="coop-lobby-view">
-              <div class="hm-coop-room-banner">
-                <div>
-                  <div class="hm-coop-room-meta-row">
-                    <span class="hm-coop-room-code-label">房间码</span>
-                    <span class="hm-coop-channel-tag" data-hm="coop-room-channel-tag">通道 A · 房间码直连</span>
-                  </div>
-                  <div class="hm-coop-room-code" data-hm="coop-room-code">----</div>
-                  <div class="hm-coop-ping" data-hm="coop-ping">已连接房间服务器</div>
-                </div>
-                <button id="btn-coop-copy-link" type="button" class="hm-btn hm-btn-secondary">
-                  复制邀请链接
-                </button>
-              </div>
-
-              <div class="hm-lobby-match-bar">
-                <div class="hm-lobby-match-pills" role="group" aria-label="对局玩法">
-                  <button id="btn-lobby-mode-coop" type="button" class="hm-mode-pill is-selected">
-                    双人合作逃生
-                  </button>
-                  <button id="btn-lobby-mode-versus" type="button" class="hm-mode-pill hm-mode-pill-versus">
-                    1v1 追逃对抗
-                  </button>
-                </div>
-                <button id="btn-lobby-swap-roles" type="button" class="hm-coop-mini-btn hm-swap-role-btn">
-                  ⇄ 互换阵营
-                </button>
-              </div>
-
-              <div class="hm-coop-members" data-hm="coop-members-list"></div>
-
-              <div class="hm-coop-voice-box">
-                <div class="hm-coop-voice-status-row">
-                  <span class="hm-coop-voice-status" data-hm="coop-lobby-voice-status">等待好友进房建立语音</span>
-                </div>
-                <div class="hm-coop-voice-controls">
-                  <button id="btn-coop-lobby-mic" type="button" class="hm-coop-mini-btn">
-                    开启麦克风试音
-                  </button>
-                  <button id="btn-coop-lobby-voice-mode" type="button" class="hm-coop-mini-btn is-live">
-                    语音：3D 近距空间
-                  </button>
-                </div>
-                <div class="hm-voice-meters-grid">
-                  <div class="hm-voice-meter-item">
-                    <span>我方麦克风</span>
-                    <div class="hm-mic-meter" title="我方实时麦克风音量">
-                      <div class="hm-mic-meter-fill" data-hm="coop-lobby-mic-bar"></div>
-                    </div>
-                  </div>
-                  <div class="hm-voice-meter-item">
-                    <span>对方语音接收</span>
-                    <div class="hm-mic-meter" title="对方实时语音音量">
-                      <div class="hm-mic-meter-fill hm-mic-meter-remote" data-hm="coop-lobby-remote-bar"></div>
-                    </div>
-                  </div>
-                </div>
-                <label class="hm-coop-toggle-row">
-                  <input id="coop-voice-attracts-room" type="checkbox" checked />
-                  <span>尖叫引怪：麦克风音量过大时惊动追猎者 / 暴露声源（房主可调）</span>
-                </label>
-              </div>
-
-              <div class="hm-coop-footer">
-                <button id="btn-coop-leave" type="button" class="hm-btn hm-btn-ghost">
-                  离开房间
-                </button>
-                <div class="hm-coop-guest-wait" data-hm="coop-guest-wait">
-                  等待房主开始游戏...
-                </div>
-                <button id="btn-coop-start-match" type="button" class="hm-btn hm-btn-primary" disabled>
-                  等待好友加入 (1/2)
-                </button>
-              </div>
-            </div>
-
-            <div class="hm-coop-error" data-hm="coop-modal-error" role="alert"></div>
-          </div>
-        </div>
-
-        <!-- Main Lobby Quick Settings Modal (Sensitivity, Auto-Accel & Graphics Quality) -->
-        <div
-          id="menu-settings-modal"
-          class="hm-guide-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="settings-modal-title"
-          aria-hidden="true"
-        >
-          <div class="hm-guide-card hm-settings-card">
-            <div class="hm-guide-header">
-              <div>
-                <div class="hm-guide-eyebrow">CONTROLS &amp; PERFORMANCE</div>
-                <h2 id="settings-modal-title" class="hm-guide-title">操控灵敏度与画质设置</h2>
-              </div>
-              <button
-                id="btn-settings-close"
-                type="button"
-                class="hm-guide-close"
-                aria-label="关闭设置"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div class="hm-setting-group">
-              <div class="hm-setting-row">
-                <label for="slider-menu-sensitivity">视角 / 滑屏灵敏度</label>
-                <span class="hm-setting-val" data-hm="menu-sensitivity-value">1.25×</span>
-              </div>
-              <input
-                id="slider-menu-sensitivity"
-                class="hm-slider"
-                type="range"
-                min="0.4"
-                max="3.0"
-                step="0.05"
-                value="1.25"
-              />
-              <div class="hm-preset-row" role="group" aria-label="灵敏度快捷档位">
-                <button type="button" class="hm-preset-chip" data-sens-preset="0.7">低 0.7×</button>
-                <button type="button" class="hm-preset-chip" data-sens-preset="1.2">标准 1.2×</button>
-                <button type="button" class="hm-preset-chip" data-sens-preset="1.8">高 1.8×</button>
-                <button type="button" class="hm-preset-chip" data-sens-preset="2.4">极速 2.4×</button>
-              </div>
-            </div>
-
-            <div class="hm-setting-group">
-              <div class="hm-setting-row">
-                <span>画质与帧率档位</span>
-                <span class="hm-setting-hint">手机端推荐「流畅」稳 60 帧</span>
-              </div>
-              <div class="hm-quality-row" role="group" aria-label="画质档位">
-                <button type="button" class="hm-preset-chip" data-quality="low">流畅 · 60帧优先</button>
-                <button type="button" class="hm-preset-chip" data-quality="medium">均衡</button>
-                <button type="button" class="hm-preset-chip" data-quality="high">高清</button>
-              </div>
-            </div>
-
-            <div class="hm-setting-group hm-setting-toggles">
-              <button id="btn-menu-auto-accel" type="button" class="hm-btn hm-btn-ghost is-active" aria-pressed="true">
-                滑屏自适应加速：开启
-              </button>
-              <button id="btn-menu-show-fps" type="button" class="hm-btn hm-btn-ghost" aria-pressed="false">
-                帧率显示：关闭
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Dismissible Survival Guide Modal -->
-        <div
-          id="menu-guide-modal"
-          class="hm-guide-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="guide-modal-title"
-          aria-hidden="true"
-        >
-          <div class="hm-guide-card">
-            <div class="hm-guide-header">
-              <div>
-                <div class="hm-guide-eyebrow">SURVIVAL MANUAL</div>
-                <h2 id="guide-modal-title" class="hm-guide-title">空宅逃生指南</h2>
-              </div>
-              <button
-                id="btn-guide-close"
-                type="button"
-                class="hm-guide-close"
-                aria-label="关闭说明"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p class="hm-guide-intro">
-              四层阴森古宅（B1 地下室至 3F 阁楼）暗藏旋转暗门、低矮爬行暗道、木板封路捷径与 3F 滑槽退路。在追猎者逼近之前，选择任一逃生路线突破封锁，或寻获防身武器反制脱身。支持单人潜行、双人合作与 1v1 追逃对抗。
-            </p>
-
-            <div class="hm-briefing-grid">
-              <div class="hm-briefing-box">
-                <h3 class="hm-briefing-heading">双逃生路线与防身反制</h3>
-                <ol class="hm-objective-list">
-                  <li><strong>结局一 · 1F 正门逃生</strong><span>装保险丝拉 3F 配电闸（1.8 秒蓄能预警，可走东北滑槽撤至 1F）、剪断大门铁链、撬开 2F 木箱取钥匙；双人合作还需关闭 B1 蒸汽阀卸除机械总栓</span></li>
-                  <li><strong>结局二 · B1 地下暗渠</strong><span>用阀门手轮关闭 B1 锅炉房高压蒸汽阀，拿地窖铁钥开暗渠铁门，再用断线钳或撬棍破开排水栅栏逃生</span></li>
-                  <li><strong>防身武器与暗道</strong><span>3 号专属武器栏可装配静音「古董麻醉手弩」或高威「双管猎枪」（可震退追猎者并轰开封板捷径）；下蹲可钻过 3 处低矮暗道，书房暗柜后藏有秘密密室</span></li>
-                  <li><strong>1v1 追逃对抗</strong><span>1 人扮演追猎者（左键/空格挥刀、E 搜查躲藏点、R 猎手直觉），1 人扮演 2 血逃生者（可借 3F 滑槽、暗道与防身武器周旋）</span></li>
-                </ol>
-              </div>
-              <div class="hm-briefing-box">
-                <h3 class="hm-briefing-heading">生存与联机操作</h3>
-                <div class="hm-controls-list">
-                  <div class="hm-ctrl-row"><kbd>W A S D</kbd><span>移动脚步</span></div>
-                  <div class="hm-ctrl-row"><kbd>Shift</kbd><span>奔跑（耗体力且发声）</span></div>
-                  <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行 / 钻桌底与暗道</span></div>
-                  <div class="hm-ctrl-row"><kbd>F</kbd><span>开关手电筒</span></div>
-                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 躲藏 / 滑槽 / 救援 / 搜查</span></div>
-                  <div class="hm-ctrl-row"><kbd>左键 / 空格</kbd><span>逃生者开火（3 号武器栏）/ 追猎者挥刀</span></div>
-                  <div class="hm-ctrl-row"><kbd>1-2 / 3 / G</kbd><span>工具栏 / 武器栏 / 丢弃诱敌</span></div>
-                  <div class="hm-ctrl-row"><kbd>V / B / Q / R</kbd><span>开麦静音 / 3D与对讲 / 信号 / 猎手直觉</span></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Pause Overlay -->
-      <section class="hm-overlay hm-screen-pause" aria-label="暂停菜单">
-        <div class="hm-modal-card hm-pause-card">
-          <div class="hm-pause-header">
-            <h2 class="hm-modal-title">已暂停</h2>
-            <p class="hm-modal-sub" data-hm="pause-sub">屏住呼吸，黑暗中的脚步尚未远去。</p>
-          </div>
-
-          <div class="hm-pause-body">
-            <div class="hm-pause-col-left">
-              <div class="hm-setting-group">
-                <div class="hm-setting-row">
-                  <label for="slider-sensitivity">视角 / 滑屏灵敏度</label>
-                  <span class="hm-setting-val" data-hm="sensitivity-value">1.25×</span>
-                </div>
-                <input
-                  id="slider-sensitivity"
-                  class="hm-slider"
-                  type="range"
-                  min="0.4"
-                  max="3.0"
-                  step="0.05"
-                  value="1.25"
-                />
-                <div class="hm-preset-row" role="group" aria-label="灵敏度快捷档位">
-                  <button type="button" class="hm-preset-chip" data-sens-preset="0.7">低 0.7×</button>
-                  <button type="button" class="hm-preset-chip" data-sens-preset="1.2">标准 1.2×</button>
-                  <button type="button" class="hm-preset-chip" data-sens-preset="1.8">高 1.8×</button>
-                  <button type="button" class="hm-preset-chip" data-sens-preset="2.4">极速 2.4×</button>
-                </div>
-              </div>
-
-              <div class="hm-setting-group">
-                <div class="hm-setting-row">
-                  <span>画质与帧率档位</span>
-                  <span class="hm-setting-hint">手机端推荐「流畅」</span>
-                </div>
-                <div class="hm-quality-row" role="group" aria-label="画质档位">
-                  <button type="button" class="hm-preset-chip" data-quality="low">流畅</button>
-                  <button type="button" class="hm-preset-chip" data-quality="medium">均衡</button>
-                  <button type="button" class="hm-preset-chip" data-quality="high">高清</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="hm-pause-col-right">
-              <div class="hm-setting-group hm-setting-toggles">
-                <button id="btn-pause-auto-accel" type="button" class="hm-btn hm-btn-ghost is-active" aria-pressed="true">
-                  自适应加速：开
-                </button>
-                <button id="btn-pause-show-fps" type="button" class="hm-btn hm-btn-ghost" aria-pressed="false">
-                  帧率显示：关
-                </button>
-                <button id="btn-mute" type="button" class="hm-btn hm-btn-ghost" aria-pressed="false">
-                  音效：开启
-                </button>
-                <button id="btn-touch-toggle" type="button" class="hm-btn hm-btn-ghost" aria-pressed="false">
-                  触控按键: 关闭
-                </button>
-                <button id="btn-mode-switch-pause" type="button" class="hm-btn hm-btn-ghost hm-btn-mode-switch">
-                  切为自由模式（无追猎者）
-                </button>
-              </div>
-
-              <div class="hm-modal-actions">
-                <button id="btn-resume" type="button" class="hm-btn hm-btn-primary">继续潜行</button>
-                <div class="hm-modal-actions-row">
-                  <button id="btn-restart-pause" type="button" class="hm-btn hm-btn-secondary">重新开始</button>
-                  <button id="btn-menu-pause" type="button" class="hm-btn hm-btn-ghost">返回主界面</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Death Screen -->
-      <section class="hm-overlay hm-screen-dead" aria-label="死亡结算">
-        <div class="hm-modal-card hm-dead-card">
-          <div class="hm-dead-eyebrow" data-hm="death-eyebrow">狩猎终结</div>
-          <h2 class="hm-dead-title" data-hm="death-title">你死在了空宅之中</h2>
-          <p class="hm-dead-cause" data-hm="death-cause">追猎者的利刃终结了你的逃亡</p>
-
-          <div class="hm-stats-grid">
-            <div class="hm-stat-item">
-              <span class="hm-stat-label">存活时间</span>
-              <strong class="hm-stat-value" data-hm="death-time">00:00</strong>
-            </div>
-            <div class="hm-stat-item">
-              <span class="hm-stat-label">已解门锁</span>
-              <strong class="hm-stat-value" data-hm="death-locks">0 / 3</strong>
-            </div>
-            <div class="hm-stat-item">
-              <span class="hm-stat-label">被发现次数</span>
-              <strong class="hm-stat-value" data-hm="death-spotted">0 次</strong>
-            </div>
-          </div>
-
-          <div class="hm-modal-actions">
-            <button id="btn-restart-death" type="button" class="hm-btn hm-btn-danger">重新挑战</button>
-            <div class="hm-modal-actions-row">
-              <button id="btn-try-free-death" type="button" class="hm-btn hm-btn-free-alt">自由模式熟悉地图</button>
-              <button id="btn-menu-death" type="button" class="hm-btn hm-btn-ghost">返回主界面</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Escape Victory Screen -->
-      <section class="hm-overlay hm-screen-escaped" aria-label="逃脱成功">
-        <div class="hm-modal-card hm-win-card">
-          <div class="hm-win-eyebrow" data-hm="win-eyebrow">月色破雾 · 生还归来</div>
-          <h2 class="hm-win-title" data-hm="win-title">成功逃离空宅！</h2>
-          <p class="hm-win-desc" data-hm="win-desc">你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。</p>
-
-          <div class="hm-stats-grid hm-stats-moonlight">
-            <div class="hm-stat-item">
-              <span class="hm-stat-label">通关耗时</span>
-              <strong class="hm-stat-value" data-hm="win-time">00:00</strong>
-            </div>
-            <div class="hm-stat-item">
-              <span class="hm-stat-label">被发现次数</span>
-              <strong class="hm-stat-value" data-hm="win-spotted">0 次</strong>
-            </div>
-            <div class="hm-stat-item">
-              <span class="hm-stat-label">已解除门锁</span>
-              <strong class="hm-stat-value" data-hm="win-locks">3 / 3</strong>
-            </div>
-          </div>
-
-          <div class="hm-modal-actions">
-            <button id="btn-restart-win" type="button" class="hm-btn hm-btn-moonlight">再次逃生</button>
-            <button id="btn-try-standard-win" type="button" class="hm-btn hm-btn-primary hm-btn-conditional">
-              挑战标准模式（开启追猎者）
-            </button>
-            <button id="btn-menu-win" type="button" class="hm-btn hm-btn-ghost">返回主界面</button>
-          </div>
-        </div>
-      </section>
-    `;
   }
 }

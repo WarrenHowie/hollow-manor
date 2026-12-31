@@ -950,7 +950,22 @@ export class InventorySystem {
   }
 
   /**
+   * Revokes a locally held item without spawning a world mesh (used when Host arbitrates
+   * a simultaneous RTT item pickup conflict so items can never be duplicated).
+   */
+  revokeLocalItem(itemId: ItemId): boolean {
+    for (let i = 0; i < 3; i += 1) {
+      if (this.slots[i] === itemId) {
+        this.slots[i] = null;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Mirrors a remote teammate dropping an item onto the floor so the local player can pick it up.
+   * Strictly matches by exact `uid` so duplicate/mismatched events never resurrect someone else's item.
    */
   placeDroppedByRemote(
     uid: string,
@@ -959,11 +974,6 @@ export class InventorySystem {
     floor: FloorNumber,
   ): WorldItemInstance {
     let tracked = this.trackedItems.find((entry) => entry.instance.uid === uid);
-    if (!tracked) {
-      tracked = this.trackedItems.find(
-        (entry) => entry.instance.itemId === itemId && entry.instance.pickedUp,
-      );
-    }
 
     if (!tracked) {
       const mesh = createProceduralItemMesh(itemId);

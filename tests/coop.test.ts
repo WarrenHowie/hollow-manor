@@ -21,6 +21,9 @@ import {
   computeTouchLookDelta,
   mapTouchToStageAxes,
 } from '../src/ui/touchHelpers.ts';
+import { computeStageViewport } from '../src/app/viewport.ts';
+import { createMatchQueries } from '../src/net/matchQueries.ts';
+import { escapeHtml, formatDuration, stripFloorPrefix } from '../src/ui/hud/format.ts';
 import type { ColliderBox } from '../src/core/types.ts';
 
 function waitForHealth(port: number, timeoutMs = 8000): Promise<{ ok: boolean; rooms: number }> {
@@ -348,13 +351,17 @@ test('1v1 Versus yaw mapping and slash hit validation respect range, cone, walls
     true,
   );
 
-  // Blocked when survivor is hidden inside wardrobe or under antique bed
+  // Blocked when survivor is hidden inside wardrobe, under antique bed, or under furniture
   assert.equal(
     evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, survivorInFront, survivorInFrontEye, 'wardrobe', []),
     false,
   );
   assert.equal(
     evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, survivorInFront, survivorInFrontEye, 'bed', []),
+    false,
+  );
+  assert.equal(
+    evaluateStalkerSlashHit(stalkerPos, stalkerEye, 0, survivorInFront, survivorInFrontEye, 'under_furniture', []),
     false,
   );
 
@@ -474,7 +481,66 @@ test('adaptCopyForTouch eliminates all desktop keyboard prompts cleanly for mobi
   assert.equal(adaptCopyForTouch('已躲入衣柜（按 E 走出，切勿发出声响）'), '已躲入衣柜（点击交互走出，切勿发出声响）');
   assert.equal(adaptCopyForTouch('已装入【保险丝】！再次按 E 拉下配电闸以升起 1F 防盗铁闸'), '已装入【保险丝】！再次点击交互拉下配电闸以升起 1F 防盗铁闸');
   assert.equal(adaptCopyForTouch('剩余 30 秒 · 按 E 立即救援'), '剩余 30 秒 · 点击交互立即救援');
+  assert.equal(adaptCopyForTouch('[E] 蹲下钻入爬行暗道（也可按 C 蹲伏）'), '点击 蹲下钻入爬行暗道');
+  assert.ok(!/\[[CEFGVRQB]\]|按\s*[CEFGVRQB]|左键\/空格/.test(adaptCopyForTouch('[C] 站立 · [F] 手电 · [左键/空格] 开火 · 按 C 蹲伏')));
   assert.ok(!/\[E\]|按\s*E|按\s*G|\[V\]|\[B\]/.test(adaptCopyForTouch('双人合作逃生开始！（按 V 开麦，按 B 切 3D/对讲）')));
+});
+
+test('server.mjs P0 regression: lone host self-joining own room code does not crash server & non-host gets error', async () => {
+  const port = 18091;
+  const proc = spawn('node', ['server.mjs'], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port) },
+    stdio: 'pipe',
+  });
+
+  let host: TestWsClient | null = null;
+  let guest: TestWsClient | null = null;
+
+  try {
+    await waitForHealth(port);
+    host = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    await host.ready();
+    await host.nextOfType('welcome');
+
+    host.send({ type: 'create_room', name: '独占房主' });
+    const created = await host.nextOfType('room_created');
+    const code = String(created.code);
+
+    // P0 regression: lone host sends join_room with their OWN room code -> must return room_error, NEVER crash!
+    host.send({ type: 'join_room', code, name: '自连攻击' });
+    const selfJoinErr = await host.nextOfType('room_error');
+    assert.ok(String(selfJoinErr.message).includes(code));
+
+    // Verify server process is still alive & healthy and room still accepts a legitimate guest
+    const healthAfter = await waitForHealth(port);
+    assert.equal(healthAfter.ok, true);
+    assert.equal(healthAfter.rooms, 1);
+
+    guest = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    await guest.ready();
+    await guest.nextOfType('welcome');
+    guest.send({ type: 'join_room', code, name: '正常队友' });
+    const [joined] = await Promise.all([
+      guest.nextOfType('room_joined'),
+      host.nextOfType('peer_joined'),
+    ]);
+    assert.equal(joined.role, 'guest');
+
+    // Non-host trying to mutate room options or return to lobby gets consistent room_error feedback
+    guest.send({ type: 'set_room_options', matchMode: 'versus' });
+    const optErr = await guest.nextOfType('room_error');
+    assert.ok(String(optErr.message).includes('只有房主'));
+
+    guest.send({ type: 'return_to_lobby' });
+    const lobbyErr = await guest.nextOfType('room_error');
+    assert.ok(String(lobbyErr.message).includes('只有房主'));
+  } finally {
+    host?.close();
+    guest?.close();
+    proc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 150));
+  }
 });
 
 test('computeTouchLookDelta scales smoothly with sensitivity and auto-acceleration', () => {
@@ -505,4 +571,54 @@ test('mapTouchToStageAxes maps portrait screen coordinates cleanly to +90deg for
   assert.deepEqual(mapTouchToStageAxes(0, 30, true), { x: 30, y: 0 });
   assert.deepEqual(mapTouchToStageAxes(25, 0, true), { x: 0, y: -25 });
   assert.deepEqual(mapTouchToStageAxes(-18, 12, true), { x: 12, y: 18 });
+});
+
+test('Extracted pure modules: viewport forced-landscape, matchQueries & HUD formatting', () => {
+  assert.deepEqual(computeStageViewport(390, 844, true), {
+    forcedLandscape: true,
+    stageW: 844,
+    stageH: 390,
+  });
+  assert.deepEqual(computeStageViewport(844, 390, true), {
+    forcedLandscape: false,
+    stageW: 844,
+    stageH: 390,
+  });
+  assert.deepEqual(computeStageViewport(1280, 760, false), {
+    forcedLandscape: false,
+    stageW: 1280,
+    stageH: 760,
+  });
+
+  const q = createMatchQueries({
+    getGameMode: () => 'versus',
+    getRoomState: () => ({
+      channel: 'ws',
+      status: 'in_room',
+      peerId: 'p1',
+      roomCode: 'ABCD',
+      role: 'guest',
+      members: [
+        { peerId: 'p0', name: 'Host', role: 'host' },
+        { peerId: 'p1', name: 'Guest', role: 'guest' },
+      ],
+      voiceAttractsStalker: true,
+      matchMode: 'versus',
+      stalkerSeat: 'guest',
+      inMatch: true,
+      pingMs: 12,
+      errorMessage: null,
+      p2pStep: 'idle',
+      p2pSignalToken: null,
+    }),
+  });
+  assert.equal(q.isMultiplayerMatch(), true);
+  assert.equal(q.isLocalVersusStalker(), true);
+  assert.equal(q.isLocalVersusSurvivor(), false);
+  assert.equal(q.getRemoteMember()?.peerId, 'p0');
+
+  assert.equal(formatDuration(125), '02:05');
+  assert.equal(stripFloorPrefix('B1 锅炉房', 0), '锅炉房');
+  assert.equal(stripFloorPrefix('3F 配电室', 3), '配电室');
+  assert.equal(escapeHtml('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
 });

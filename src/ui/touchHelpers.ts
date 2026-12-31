@@ -29,9 +29,13 @@ export function adaptCopyForTouch(text: string): string {
   out = out.replace(/按\s*\[?G\]?\s*丢弃/g, '点击丢弃');
   out = out.replace(/按\s*\[?G\]?\s*/g, '点击丢弃');
   out = out.replace(/按\s*\[?R\]?\s*/g, '点击直觉');
+  out = out.replace(/按\s*\[?C\]?\s*/g, '点击蹲伏');
+  out = out.replace(/按\s*\[?F\]?\s*/g, '点击手电');
+  out = out.replace(/\[左键\/空格\]\s*/g, '点击 ');
+  out = out.replace(/左键\/空格/g, '右下角按钮');
 
-  // Strip any remaining standalone shortcut brackets like "[V] ", "[B] ", "[Q] ", "[R] ", "[F] "
-  out = out.replace(/\[[EFGVRQB]\]\s*/g, '');
+  // Strip any remaining standalone shortcut brackets like "[C] ", "[V] ", "[B] ", "[Q] ", "[R] ", "[F] "
+  out = out.replace(/\[[CEFGVRQB]\]\s*/g, '');
 
   return out.trim();
 }

@@ -1635,6 +1635,28 @@ body {
   gap: 6px;
 }
 
+.hm-controls-touch,
+.hm-only-touch {
+  display: none !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-controls-desktop,
+.hm-ui-root.is-touch-mode .hm-only-desktop {
+  display: none !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-controls-touch {
+  display: flex !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-only-touch {
+  display: block !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-inv-slot:not(.hm-inv-slot-weapon) .hm-slot-key {
+  display: none;
+}
+
 .hm-ctrl-row {
   display: flex;
   align-items: center;

@@ -34,7 +34,11 @@ export function evaluateStalkerSlashHit(
   survivorHidingType: 'wardrobe' | 'bed' | 'under_furniture' | null,
   colliders: ColliderBox[],
 ): boolean {
-  if (survivorHidingType === 'wardrobe' || survivorHidingType === 'bed') {
+  if (
+    survivorHidingType === 'wardrobe' ||
+    survivorHidingType === 'bed' ||
+    survivorHidingType === 'under_furniture'
+  ) {
     return false;
   }
 
@@ -121,16 +125,16 @@ export function findStalkerInteractTarget(
     }
   };
 
-  // 1. Inspect wardrobes & 2F antique bed for hiding survivor
+  // 1. Inspect wardrobes, 2F antique bed & crawl-under furniture hiding spots for hiding survivor
   for (const spot of world.hideSpots) {
-    if (spot.type !== 'wardrobe' && spot.type !== 'bed') continue;
     const floorY = FLOOR_ELEVATIONS[spot.floor];
     if (Math.abs(floorY - stalker.position.y) > 2.0) continue;
 
     const isBed = spot.type === 'bed';
+    const isUnder = spot.type === 'under_furniture';
     const point: Vec3Like = {
       x: spot.anchorPos.x,
-      y: floorY + (isBed ? 0.65 : 1.15),
+      y: floorY + (isBed || isUnder ? 0.65 : 1.15),
       z: spot.anchorPos.z,
     };
     const ready = hideCheckCooldown <= 0;
@@ -138,7 +142,7 @@ export function findStalkerInteractTarget(
       {
         kind: 'check_hide',
         id: spot.id,
-        label: isBed ? '[E] 搜查床底' : '[E] 搜查衣柜',
+        label: isBed ? '[E] 搜查床底' : isUnder ? '[E] 搜查桌底' : '[E] 搜查衣柜',
         sublabel: ready
           ? `${spot.name} · 若藏有猎物将当场擒杀`
           : `搜查冷却中 (${hideCheckCooldown.toFixed(1)}s)`,
@@ -148,7 +152,7 @@ export function findStalkerInteractTarget(
       },
       point,
       floorY + 0.1,
-      floorY + (isBed ? 1.55 : 2.15),
+      floorY + (isBed || isUnder ? 1.55 : 2.15),
       0.08,
     );
   }

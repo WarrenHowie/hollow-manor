@@ -93,6 +93,11 @@ export interface HostWorldTickPayload {
   crateOpened: boolean;
   exitOpened: boolean;
   sewerOpened?: boolean;
+  /** Compact bitmasks for doors, drawers, boarded shortcuts & bookcase state reconciliation */
+  doorsMask?: number;
+  drawersMask?: number;
+  secretBookcaseOpen?: boolean;
+  boardedBrokenMask?: number;
   stalkerStunRemaining?: number;
   hostDowned: boolean;
   hostBleedout: number;
@@ -106,6 +111,7 @@ export type GameEventPayload =
   | { kind: 'door_set'; doorId: string; open: boolean }
   | { kind: 'drawer_set'; drawerId: string; open: boolean }
   | { kind: 'item_pickup'; uid: string; itemId: ItemId; actorName: string }
+  | { kind: 'item_pickup_denied'; uid: string; itemId: ItemId }
   | { kind: 'item_drop'; uid: string; itemId: ItemId; position: Vec3Like; floor: FloorNumber }
   | { kind: 'crate_open'; actorName: string }
   | { kind: 'breaker_fuse'; actorName: string }

@@ -1561,17 +1561,19 @@ export class PuzzleManager {
 
   /**
    * Mirrors remote teammate unlocking exit locks or opening the main exit door.
+   * Monotonic (false -> true only) so a slightly delayed 15Hz Host tick never rolls back
+   * a lock the Guest just opened locally.
    */
   applyRemoteExitLocks(
     world: WorldInstance,
     locks: Partial<ExitLocksState>,
     exitOpened?: boolean,
   ): void {
-    if (locks.shutterOpen !== undefined) this.locks.shutterOpen = locks.shutterOpen;
-    if (locks.chainCut !== undefined) this.locks.chainCut = locks.chainCut;
-    if (locks.mainUnlocked !== undefined) this.locks.mainUnlocked = locks.mainUnlocked;
-    if (locks.coopBoltReleased !== undefined) this.locks.coopBoltReleased = locks.coopBoltReleased;
-    if (exitOpened !== undefined) this.exitOpened = exitOpened;
+    if (locks.shutterOpen) this.locks.shutterOpen = true;
+    if (locks.chainCut) this.locks.chainCut = true;
+    if (locks.mainUnlocked) this.locks.mainUnlocked = true;
+    if (locks.coopBoltReleased) this.locks.coopBoltReleased = true;
+    if (exitOpened) this.exitOpened = true;
     world.setBreakerState(this.fuseInstalled, this.locks.shutterOpen);
     world.setExitLockVisuals(this.getLocks(), this.exitOpened);
   }

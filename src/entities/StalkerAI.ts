@@ -2265,8 +2265,9 @@ export class StalkerAI {
     knockbackDir?: Vec3Like,
     knockbackDist = 0,
   ): void {
+    const safeDuration = clamp(Number.isFinite(durationSec) ? durationSec : 0, 0.5, 18.0);
     this.state = 'stunned';
-    this.stunTimer = Math.max(this.stunTimer, durationSec);
+    this.stunTimer = Math.min(18.0, Math.max(this.stunTimer, safeDuration));
     this.attackTimer = 0;
     this.attackKillFired = false;
     this.hasDirectLOS = false;
@@ -2389,13 +2390,12 @@ export class StalkerAI {
   }
 
   public getSnapshot(): StalkerSnapshot {
-    const remainingPath =
-      this.pathIndex < this.path.length
-        ? this.path.slice(this.pathIndex)
-        : [];
-    let pathLen = computePathLength(remainingPath);
-    if (remainingPath.length > 0) {
-      pathLen += dist3D(this.position, remainingPath[0]);
+    let pathLen = 0;
+    if (this.pathIndex < this.path.length) {
+      pathLen += dist3D(this.position, this.path[this.pathIndex]);
+      for (let i = this.pathIndex; i < this.path.length - 1; i += 1) {
+        pathLen += dist3D(this.path[i], this.path[i + 1]);
+      }
     }
 
     return {

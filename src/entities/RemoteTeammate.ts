@@ -80,6 +80,7 @@ export class RemoteTeammate {
   private bleedoutRemaining = 45;
   private speaking = false;
   private nameplateVisible = true;
+  private touchMode = false;
   private injured = false;
   private crouchBlend = 0;
   private downedBlend = 0;
@@ -414,6 +415,13 @@ export class RemoteTeammate {
     this.nameplateSprite.visible = visible;
   }
 
+  public setTouchMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.touchMode === next) return;
+    this.touchMode = next;
+    this.redrawNameplate();
+  }
+
   public setInjured(injured: boolean): void {
     this.injured = injured;
   }
@@ -622,7 +630,7 @@ export class RemoteTeammate {
 
   private redrawNameplate(): void {
     const secs = Math.max(0, Math.ceil(this.bleedoutRemaining));
-    const key = `${this.displayName}|${this.isDowned ? `D${secs}` : 'A'}|${this.speaking ? 'S' : 'Q'}|${this.hidingType ?? 'N'}`;
+    const key = `${this.displayName}|${this.isDowned ? `D${secs}` : 'A'}|${this.speaking ? 'S' : 'Q'}|${this.hidingType ?? 'N'}|${this.touchMode ? 'T' : 'K'}`;
     if (key === this.lastNameplateKey) return;
     this.lastNameplateKey = key;
 
@@ -659,7 +667,10 @@ export class RemoteTeammate {
     if (this.isDowned) {
       ctx.font = '700 22px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = '#ffe5e7';
-      ctx.fillText(`倒地呼救 ${secs}s · [E] 救援`, w * 0.5, h * 0.5);
+      const rescueText = this.touchMode
+        ? `倒地呼救 ${secs}s · 点击交互救援`
+        : `倒地呼救 ${secs}s · [E] 救援`;
+      ctx.fillText(rescueText, w * 0.5, h * 0.5);
     } else {
       const prefix = this.speaking ? '🎙 ' : this.hidingType ? '👁 躲藏 · ' : '';
       ctx.font = '600 24px system-ui, -apple-system, sans-serif';
