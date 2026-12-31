@@ -24,10 +24,84 @@ const MIME_TYPES = {
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_ROOMS = 200;
+const MAX_CLIENTS = 600;
 const ROOM_IDLE_TTL_MS = 30 * 60 * 1000;
 const MAX_WS_PAYLOAD_BYTES = 32 * 1024;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const MAX_MISSED_PONGS = 4;
+const WS_RATE_LIMIT_PER_SEC = 120;
+const WS_RATE_BURST = 180;
+const ROOM_CREATE_COOLDOWN_MS = 500;
+
+const ALLOWED_GAME_EVENT_KINDS = new Set([
+  'door_set',
+  'drawer_set',
+  'item_pickup',
+  'item_pickup_denied',
+  'item_drop',
+  'crate_open',
+  'breaker_fuse',
+  'breaker_power',
+  'exit_chain',
+  'exit_unlock',
+  'exit_escape',
+  'bookcase_set',
+  'secret_door_set',
+  'boarded_break',
+  'chute_use',
+  'steam_valve_shut',
+  'sewer_gate_unlock',
+  'sewer_grate_break',
+  'well_raise',
+  'safe_open',
+  'plank_bridge_place',
+  'display_case_break',
+  'courtyard_progress',
+  'alarm_deploy',
+  'weapon_fire',
+  'weapon_stun_stalker',
+  'sound_event',
+  'stalker_footstep',
+  'player_downed',
+  'revive_request',
+  'player_revived',
+  'team_wiped',
+  'quick_ping',
+  'voice_shout',
+  'versus_slash',
+  'versus_hit',
+  'versus_hide_check',
+  'versus_killed',
+  'versus_sense_pulse',
+]);
+
+const HOST_ONLY_GAME_EVENTS = new Set([
+  'item_pickup_denied',
+  'stalker_footstep',
+  'player_downed',
+  'player_revived',
+  'team_wiped',
+]);
+
+const VERSUS_STALKER_ONLY_EVENTS = new Set([
+  'versus_slash',
+  'versus_hit',
+  'versus_hide_check',
+  'versus_killed',
+  'versus_sense_pulse',
+]);
+
+function consumeRateToken(meta) {
+  const now = Date.now();
+  const elapsedSec = Math.max(0, (now - meta.rateLastRefillAt) / 1000);
+  meta.rateTokens = Math.min(WS_RATE_BURST, meta.rateTokens + elapsedSec * WS_RATE_LIMIT_PER_SEC);
+  meta.rateLastRefillAt = now;
+  if (meta.rateTokens < 1) {
+    return false;
+  }
+  meta.rateTokens -= 1;
+  return true;
+}
 
 /** @type {Map<string, any>} */
 const rooms = new Map();
@@ -41,7 +115,7 @@ function sanitizeName(raw, fallback) {
 }
 
 function generateRoomCode() {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
     let code = '';
     const bytes = crypto.randomBytes(4);
     for (let i = 0; i < 4; i += 1) {
@@ -51,7 +125,11 @@ function generateRoomCode() {
       return code;
     }
   }
-  return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 4);
+  let fallback = crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 6);
+  while (rooms.has(fallback)) {
+    fallback = crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 6);
+  }
+  return fallback;
 }
 
 function sendJson(ws, payload) {
@@ -161,6 +239,9 @@ function gcStaleRooms() {
 function handleWsMessage(ws, rawData) {
   const meta = clients.get(ws);
   if (!meta) return;
+  if (!consumeRateToken(meta)) {
+    return;
+  }
 
   let msg;
   try {
@@ -179,6 +260,12 @@ function handleWsMessage(ws, rawData) {
     }
 
     case 'create_room': {
+      const now = Date.now();
+      if (now - meta.lastCreateRoomAt < ROOM_CREATE_COOLDOWN_MS) {
+        sendJson(ws, { type: 'room_error', message: '操作过于频繁，请稍后再试' });
+        return;
+      }
+      meta.lastCreateRoomAt = now;
       removeClientFromRoom(ws, 'switched');
       gcStaleRooms();
 
@@ -191,6 +278,8 @@ function handleWsMessage(ws, rawData) {
       const name = sanitizeName(msg.name, '房主');
       const voiceAttractsStalker =
         typeof msg.voiceAttractsStalker === 'boolean' ? msg.voiceAttractsStalker : true;
+      const matchMode = msg.matchMode === 'versus' ? 'versus' : 'coop';
+      const stalkerSeat = msg.stalkerSeat === 'guest' ? 'guest' : 'host';
 
       const room = {
         code,
@@ -199,6 +288,8 @@ function handleWsMessage(ws, rawData) {
         phase: 'lobby',
         seed: 0,
         voiceAttractsStalker,
+        matchMode,
+        stalkerSeat,
         createdAt: Date.now(),
         lastActivityAt: Date.now(),
       };
@@ -212,6 +303,8 @@ function handleWsMessage(ws, rawData) {
         role: 'host',
         members: serializeMembers(room),
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
       });
       return;
     }
@@ -224,21 +317,41 @@ function handleWsMessage(ws, rawData) {
         return;
       }
 
+      if (meta.roomCode === code) {
+        sendJson(ws, { type: 'room_error', message: `你已在房间 ${code} 中` });
+        return;
+      }
+
+      const initialRoom = rooms.get(code);
+      if (!initialRoom || !initialRoom.host) {
+        sendJson(ws, { type: 'room_error', message: `未找到房间 ${code}，请检查房间码` });
+        return;
+      }
+      if (initialRoom.host.peerId === meta.peerId) {
+        sendJson(ws, { type: 'room_error', message: `你已是房间 ${code} 的房主` });
+        return;
+      }
+      if (initialRoom.guest && initialRoom.guest.peerId !== meta.peerId) {
+        sendJson(ws, { type: 'room_error', message: `房间 ${code} 已满（最多 2 人）` });
+        return;
+      }
+      if (initialRoom.phase !== 'lobby') {
+        sendJson(ws, { type: 'room_error', message: `房间 ${code} 对局已开始，请等待房主返回大厅` });
+        return;
+      }
+
+      removeClientFromRoom(ws, 'switched');
+      // Re-fetch after leaving previous room to prevent dereferencing a deleted/mutated room
       const room = rooms.get(code);
       if (!room || !room.host) {
-        sendJson(ws, { type: 'room_error', message: `未找到房间 ${code}，请检查房间码` });
+        sendJson(ws, { type: 'room_error', message: `房间 ${code} 已关闭` });
         return;
       }
       if (room.guest && room.guest.peerId !== meta.peerId) {
         sendJson(ws, { type: 'room_error', message: `房间 ${code} 已满（最多 2 人）` });
         return;
       }
-      if (room.phase !== 'lobby') {
-        sendJson(ws, { type: 'room_error', message: `房间 ${code} 对局已开始，请等待房主返回大厅` });
-        return;
-      }
 
-      removeClientFromRoom(ws, 'switched');
       const name = sanitizeName(msg.name, '队友');
       room.guest = { ws, peerId: meta.peerId, name };
       room.lastActivityAt = Date.now();
@@ -254,6 +367,8 @@ function handleWsMessage(ws, rawData) {
         phase: room.phase,
         seed: room.seed,
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
       });
       sendJson(room.host.ws, {
         type: 'peer_joined',
@@ -273,16 +388,27 @@ function handleWsMessage(ws, rawData) {
     case 'set_room_options': {
       if (!meta.roomCode) return;
       const room = rooms.get(meta.roomCode);
-      if (!room || !room.host || room.host.peerId !== meta.peerId) return;
+      if (!room || !room.host || room.host.peerId !== meta.peerId) {
+        sendJson(ws, { type: 'room_error', message: '只有房主可以修改房间设置' });
+        return;
+      }
 
       if (typeof msg.voiceAttractsStalker === 'boolean') {
         room.voiceAttractsStalker = msg.voiceAttractsStalker;
+      }
+      if (msg.matchMode === 'coop' || msg.matchMode === 'versus') {
+        room.matchMode = msg.matchMode;
+      }
+      if (msg.stalkerSeat === 'host' || msg.stalkerSeat === 'guest') {
+        room.stalkerSeat = msg.stalkerSeat;
       }
       room.lastActivityAt = Date.now();
 
       const payload = {
         type: 'room_options',
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
       };
       sendJson(room.host.ws, payload);
       if (room.guest) sendJson(room.guest.ws, payload);
@@ -297,7 +423,7 @@ function handleWsMessage(ws, rawData) {
         return;
       }
       if (!room.guest && !msg.allowSolo) {
-        sendJson(ws, { type: 'room_error', message: '请等待队友加入房间后再开始' });
+        sendJson(ws, { type: 'room_error', message: '请等待好友加入房间后再开始' });
         return;
       }
 
@@ -314,6 +440,8 @@ function handleWsMessage(ws, rawData) {
         code: room.code,
         seed: room.seed,
         voiceAttractsStalker: room.voiceAttractsStalker,
+        matchMode: room.matchMode,
+        stalkerSeat: room.stalkerSeat,
         members: serializeMembers(room),
       };
       sendJson(room.host.ws, payload);
@@ -324,7 +452,10 @@ function handleWsMessage(ws, rawData) {
     case 'return_to_lobby': {
       if (!meta.roomCode) return;
       const room = rooms.get(meta.roomCode);
-      if (!room || !room.host || room.host.peerId !== meta.peerId) return;
+      if (!room || !room.host || room.host.peerId !== meta.peerId) {
+        sendJson(ws, { type: 'room_error', message: '只有房主可以返回房间大厅' });
+        return;
+      }
 
       room.phase = 'lobby';
       room.lastActivityAt = Date.now();
@@ -337,13 +468,53 @@ function handleWsMessage(ws, rawData) {
       return;
     }
 
-    case 'player_pose':
-    case 'world_state':
-    case 'game_event':
     case 'rtc_signal': {
       if (!meta.roomCode) return;
       const room = rooms.get(meta.roomCode);
       if (!room) return;
+      room.lastActivityAt = Date.now();
+
+      const target = getOtherPeer(room, meta.peerId);
+      if (!target) return;
+
+      sendJson(target.ws, {
+        type: msg.type,
+        fromPeerId: meta.peerId,
+        payload: msg.payload,
+      });
+      return;
+    }
+
+    case 'player_pose':
+    case 'world_state':
+    case 'game_event': {
+      if (!meta.roomCode) return;
+      const room = rooms.get(meta.roomCode);
+      if (!room || room.phase !== 'playing') return;
+
+      const isSenderHost = Boolean(room.host && room.host.peerId === meta.peerId);
+      if (msg.type === 'world_state' && !isSenderHost) {
+        return;
+      }
+
+      if (msg.type === 'game_event') {
+        const payload = msg.payload;
+        if (!payload || typeof payload !== 'object' || typeof payload.kind !== 'string') {
+          return;
+        }
+        if (!ALLOWED_GAME_EVENT_KINDS.has(payload.kind)) {
+          return;
+        }
+        if (HOST_ONLY_GAME_EVENTS.has(payload.kind) && !isSenderHost) {
+          return;
+        }
+        if (VERSUS_STALKER_ONLY_EVENTS.has(payload.kind)) {
+          if (room.matchMode !== 'versus') return;
+          const senderSeat = isSenderHost ? 'host' : 'guest';
+          if (senderSeat !== room.stalkerSeat) return;
+        }
+      }
+
       room.lastActivityAt = Date.now();
 
       const target = getOtherPeer(room, meta.peerId);
@@ -435,8 +606,20 @@ const wss = new WebSocketServer({
 });
 
 wss.on('connection', (ws) => {
+  if (clients.size >= MAX_CLIENTS) {
+    ws.close(1013, 'Server busy');
+    return;
+  }
   const peerId = `p_${crypto.randomBytes(6).toString('hex')}`;
-  clients.set(ws, { peerId, roomCode: null, missedPongs: 0 });
+  const now = Date.now();
+  clients.set(ws, {
+    peerId,
+    roomCode: null,
+    missedPongs: 0,
+    rateTokens: WS_RATE_BURST,
+    rateLastRefillAt: now,
+    lastCreateRoomAt: 0,
+  });
 
   sendJson(ws, { type: 'welcome', peerId });
 
@@ -448,7 +631,12 @@ wss.on('connection', (ws) => {
   ws.on('message', (data) => {
     const meta = clients.get(ws);
     if (meta) meta.missedPongs = 0;
-    handleWsMessage(ws, data);
+    try {
+      handleWsMessage(ws, data);
+    } catch (err) {
+      console.error('WS message handling error:', err);
+      sendJson(ws, { type: 'room_error', message: '服务器处理请求异常，请重试' });
+    }
   });
 
   ws.on('close', () => {
@@ -485,7 +673,8 @@ wss.on('close', () => {
 });
 
 const port = Number(process.env.PORT || 8080);
-const host = process.env.K_SERVICE || process.env.HOST === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
+const bindAll = Boolean(process.env.K_SERVICE) || process.env.HOST === '0.0.0.0';
+const host = bindAll ? '0.0.0.0' : '127.0.0.1';
 
 server.listen(port, host, () => {
   console.log(`Hollow Manor HTTP + WS Room Server listening on http://${host}:${port}`);

@@ -59,6 +59,7 @@ export function findWaypointPath(
   startId: string,
   goalId: string,
   waypoints: WaypointNode[],
+  openShortcuts?: ReadonlySet<string>,
 ): WaypointNode[] {
   const nodeMap = new Map<string, WaypointNode>();
   for (let i = 0; i < waypoints.length; i++) {
@@ -116,6 +117,13 @@ export function findWaypointPath(
 
       const neighborNode = nodeMap.get(neighborId);
       if (!neighborNode) continue;
+      if (
+        neighborNode.shortcutId &&
+        neighborId !== goalId &&
+        (!openShortcuts || !openShortcuts.has(neighborNode.shortcutId))
+      ) {
+        continue;
+      }
 
       const tentativeG = currentG + weightedDistance(currentNode, neighborNode);
       const existingG = gScore.get(neighborId) ?? Infinity;

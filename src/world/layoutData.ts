@@ -1,1322 +1,45 @@
+import type { ColliderBox, FloorSlab, Vec3Like } from '../core/types.ts';
 import type {
-  ColliderBox,
-  FloorNumber,
-  FloorSlab,
-  ItemSpawnSpot,
-  SlopeZone,
-  Vec3Like,
-  WaypointNode,
-} from '../core/types';
+  BoardedShortcutDef,
+  CrawlTunnelDef,
+  EscapeChuteDef,
+  ManorLayoutData,
+  PropBoxDef,
+  SecretBookcaseDef,
+  WallMaterialKey,
+  WallSegmentDef,
+} from './layout/types.ts';
+import {
+  createDoorDefs,
+  createDrawerDefs,
+  createFloorSlabs,
+  createGlassHazardZones,
+  createHideSpotDefs,
+  createItemSpawns,
+  createSlopes,
+  DOOR_H,
+  DOOR_W,
+} from './layout/fixtures.ts';
+import { createWaypoints } from './layout/waypoints.ts';
 
-export type WallMaterialKey = 'wallpaper' | 'atticWall' | 'bathroomWall' | 'darkOak';
-export type PropMaterialKey =
-  | 'darkOak'
-  | 'crateWood'
-  | 'rustedIron'
-  | 'porcelain'
-  | 'mattress'
-  | 'woodFloor';
-
-export interface WallSegmentDef {
-  id: string;
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-  minZ: number;
-  maxZ: number;
-  material: WallMaterialKey;
-}
-
-export interface PropBoxDef {
-  id: string;
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-  minZ: number;
-  maxZ: number;
-  material: PropMaterialKey;
-  collider: boolean;
-  blocksVision: boolean;
-  tag?: ColliderBox['tag'];
-}
-
-export interface DoorDef {
-  id: string;
-  name: string;
-  floor: FloorNumber;
-  room: string;
-  hingePos: Vec3Like;
-  centerPos: Vec3Like;
-  colliderId: string;
-  closedYaw: number;
-  openYaw: number;
-  width: number;
-  height: number;
-  thickness: number;
-  axis: 'x' | 'z';
-}
-
-export interface DrawerDef {
-  id: string;
-  name: string;
-  floor: FloorNumber;
-  room: string;
-  cabinetBox: {
-    minX: number;
-    maxX: number;
-    minY: number;
-    maxY: number;
-    minZ: number;
-    maxZ: number;
-  };
-  drawerSize: { width: number; height: number; depth: number };
-  closedPos: Vec3Like;
-  openOffset: Vec3Like;
-  itemAnchorClosed: Vec3Like;
-  itemAnchorOpen: Vec3Like;
-}
-
-export interface HideSpotDef {
-  id: string;
-  name: string;
-  type: 'wardrobe' | 'bed' | 'under_furniture';
-  floor: FloorNumber;
-  room: string;
-  anchorPos: Vec3Like;
-  insidePos: Vec3Like;
-  lookYaw: number;
-  exitPos: Vec3Like;
-  zone?: {
-    minX: number;
-    maxX: number;
-    minZ: number;
-    maxZ: number;
-  };
-  wardrobeCenter?: Vec3Like;
-  wardrobeRotY?: number;
-  furnitureBox?: {
-    minX: number;
-    maxX: number;
-    minY: number;
-    maxY: number;
-    minZ: number;
-    maxZ: number;
-  };
-}
-
-export interface ManorLayoutData {
-  floorSlabs: FloorSlab[];
-  slopes: SlopeZone[];
-  staticColliders: ColliderBox[];
-  doors: DoorDef[];
-  drawers: DrawerDef[];
-  hideSpots: HideSpotDef[];
-  itemSpawns: ItemSpawnSpot[];
-  waypoints: WaypointNode[];
-  wallMeshes: WallSegmentDef[];
-  railingMeshes: WallSegmentDef[];
-  propBoxes: PropBoxDef[];
-  exitDoorPos: Vec3Like;
-  breakerBoxPos: Vec3Like;
-  sealedCratePos: Vec3Like;
-  sealedCrateKeyAnchor: Vec3Like;
-}
+export type {
+  BoardedShortcutDef,
+  CrawlTunnelDef,
+  DoorDef,
+  DrawerDef,
+  EscapeChuteDef,
+  HideSpotDef,
+  ManorLayoutData,
+  PropBoxDef,
+  PropMaterialKey,
+  SecretBookcaseDef,
+  WallMaterialKey,
+  WallSegmentDef,
+} from './layout/types.ts';
 
 const WALL_THICK = 0.24;
 const WALL_HALF = WALL_THICK / 2;
-const DOOR_W = 1.7;
-const DOOR_H = 2.55;
-
-function createFloorSlabs(): FloorSlab[] {
-  return [
-    // 1F (y = 0.0): full footprint
-    { id: 'slab_1f_main', floor: 1, minX: -12, maxX: 12, minZ: -10, maxZ: 10, y: 0.0 },
-
-    // 2F (y = 4.0): omit 1F->2F opening x in [5.0, 8.0], z in [-7.0, 1.5]
-    { id: 'slab_2f_west', floor: 2, minX: -12, maxX: 5.0, minZ: -10, maxZ: 10, y: 4.0 },
-    { id: 'slab_2f_east', floor: 2, minX: 8.0, maxX: 12, minZ: -10, maxZ: 10, y: 4.0 },
-    { id: 'slab_2f_stair_north', floor: 2, minX: 5.0, maxX: 8.0, minZ: -10, maxZ: -7.0, y: 4.0 },
-    { id: 'slab_2f_stair_south', floor: 2, minX: 5.0, maxX: 8.0, minZ: 1.5, maxZ: 10, y: 4.0 },
-
-    // 3F (y = 8.0): omit 2F->3F opening x in [-8.0, -5.0], z in [-7.5, 1.0]
-    { id: 'slab_3f_west', floor: 3, minX: -12, maxX: -8.0, minZ: -10, maxZ: 10, y: 8.0 },
-    { id: 'slab_3f_east', floor: 3, minX: -5.0, maxX: 12, minZ: -10, maxZ: 10, y: 8.0 },
-    { id: 'slab_3f_stair_north', floor: 3, minX: -8.0, maxX: -5.0, minZ: -10, maxZ: -7.5, y: 8.0 },
-    { id: 'slab_3f_stair_south', floor: 3, minX: -8.0, maxX: -5.0, minZ: 1.0, maxZ: 10, y: 8.0 },
-  ];
-}
-
-function createSlopes(): SlopeZone[] {
-  return [
-    {
-      id: 'slope_1f_to_2f',
-      fromFloor: 1,
-      toFloor: 2,
-      minX: 5.0,
-      maxX: 8.0,
-      minZ: -7.0,
-      maxZ: 1.0,
-      axis: 'z',
-      startCoord: 1.0,
-      endCoord: -7.0,
-      startY: 0.0,
-      endY: 4.0,
-    },
-    {
-      id: 'slope_2f_to_3f',
-      fromFloor: 2,
-      toFloor: 3,
-      minX: -8.0,
-      maxX: -5.0,
-      minZ: -7.0,
-      maxZ: 1.0,
-      axis: 'z',
-      startCoord: -7.0,
-      endCoord: 1.0,
-      startY: 4.0,
-      endY: 8.0,
-    },
-  ];
-}
-
-function createDoorDefs(): DoorDef[] {
-  const half = (DOOR_W - 0.02) / 2; // 0.84m
-  const panelW = DOOR_W - 0.02; // 1.68m
-  const panelH = DOOR_H - 0.02; // 2.53m
-  const thick = 0.08;
-
-  return [
-    // 1F Doors (3)
-    {
-      id: 'door_1f_kitchen_lobby',
-      name: '1F 厨房大门',
-      floor: 1,
-      room: '1F 厨房',
-      hingePos: { x: -4.0, y: 0.0, z: 6.0 - half },
-      centerPos: { x: -4.0, y: 1.25, z: 6.0 },
-      colliderId: 'col_door_1f_kitchen_lobby',
-      closedYaw: -Math.PI / 2,
-      openYaw: -Math.PI / 2 + 1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'z',
-    },
-    {
-      id: 'door_1f_kitchen_storage',
-      name: '1F 储藏室门',
-      floor: 1,
-      room: '1F 储藏室',
-      hingePos: { x: -8.0 - half, y: 0.0, z: -2.0 },
-      centerPos: { x: -8.0, y: 1.25, z: -2.0 },
-      colliderId: 'col_door_1f_kitchen_storage',
-      closedYaw: 0,
-      openYaw: -1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'x',
-    },
-    {
-      id: 'door_1f_storage_north',
-      name: '1F 北回廊侧门',
-      floor: 1,
-      room: '1F 储藏室',
-      hingePos: { x: -4.0, y: 0.0, z: -6.0 - half },
-      centerPos: { x: -4.0, y: 1.25, z: -6.0 },
-      colliderId: 'col_door_1f_storage_north',
-      closedYaw: -Math.PI / 2,
-      openYaw: -Math.PI / 2 + 1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'z',
-    },
-
-    // 2F Doors (5)
-    {
-      id: 'door_2f_bedroom_west',
-      name: '2F 卧室西门',
-      floor: 2,
-      room: '2F 主卧室',
-      hingePos: { x: -10.0 - half, y: 4.0, z: 1.0 },
-      centerPos: { x: -10.0, y: 5.25, z: 1.0 },
-      colliderId: 'col_door_2f_bedroom_west',
-      closedYaw: 0,
-      openYaw: -1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'x',
-    },
-    {
-      id: 'door_2f_bedroom_hall',
-      name: '2F 卧室厅门',
-      floor: 2,
-      room: '2F 主卧室',
-      hingePos: { x: -4.0, y: 4.0, z: 5.5 - half },
-      centerPos: { x: -4.0, y: 5.25, z: 5.5 },
-      colliderId: 'col_door_2f_bedroom_hall',
-      closedYaw: -Math.PI / 2,
-      openYaw: -Math.PI / 2 + 1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'z',
-    },
-    {
-      id: 'door_2f_study_hall',
-      name: '2F 书房大门',
-      floor: 2,
-      room: '2F 书房',
-      hingePos: { x: 4.0, y: 4.0, z: 6.0 - half },
-      centerPos: { x: 4.0, y: 5.25, z: 6.0 },
-      colliderId: 'col_door_2f_study_hall',
-      closedYaw: -Math.PI / 2,
-      openYaw: -Math.PI / 2 - 1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'z',
-    },
-    {
-      id: 'door_2f_bath_study',
-      name: '2F 浴室书房连门',
-      floor: 2,
-      room: '2F 浴室',
-      hingePos: { x: 10.0 - half, y: 4.0, z: 2.0 },
-      centerPos: { x: 10.0, y: 5.25, z: 2.0 },
-      colliderId: 'col_door_2f_bath_study',
-      closedYaw: 0,
-      openYaw: -1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'x',
-    },
-    {
-      id: 'door_2f_bath_north',
-      name: '2F 浴室北门',
-      floor: 2,
-      room: '2F 浴室',
-      hingePos: { x: 10.0 - half, y: 4.0, z: -5.0 },
-      centerPos: { x: 10.0, y: 5.25, z: -5.0 },
-      colliderId: 'col_door_2f_bath_north',
-      closedYaw: 0,
-      openYaw: 1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'x',
-    },
-
-    // 3F Doors (2)
-    {
-      id: 'door_3f_elec_west',
-      name: '3F 配电室西门',
-      floor: 3,
-      room: '3F 配电室',
-      hingePos: { x: 3.0, y: 8.0, z: -4.5 - half },
-      centerPos: { x: 3.0, y: 9.25, z: -4.5 },
-      colliderId: 'col_door_3f_elec_west',
-      closedYaw: -Math.PI / 2,
-      openYaw: -Math.PI / 2 - 1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'z',
-    },
-    {
-      id: 'door_3f_elec_south',
-      name: '3F 配电室南门',
-      floor: 3,
-      room: '3F 配电室',
-      hingePos: { x: 7.5 - half, y: 8.0, z: 1.0 },
-      centerPos: { x: 7.5, y: 9.25, z: 1.0 },
-      colliderId: 'col_door_3f_elec_south',
-      closedYaw: 0,
-      openYaw: -1.55,
-      width: panelW,
-      height: panelH,
-      thickness: thick,
-      axis: 'x',
-    },
-  ];
-}
-
-function createDrawerDefs(): DrawerDef[] {
-  return [
-    {
-      id: 'drawer_2f_bedroom_dresser',
-      name: '卧室五斗柜抽屉',
-      floor: 2,
-      room: '2F 主卧室',
-      cabinetBox: {
-        minX: -6.15,
-        maxX: -4.65,
-        minY: 4.0,
-        maxY: 5.05,
-        minZ: 8.8,
-        maxZ: 9.8,
-      },
-      drawerSize: { width: 1.24, height: 0.24, depth: 0.72 },
-      closedPos: { x: -5.4, y: 4.82, z: 9.22 },
-      openOffset: { x: 0, y: 0, z: -0.52 },
-      itemAnchorClosed: { x: -5.4, y: 4.79, z: 9.2 },
-      itemAnchorOpen: { x: -5.4, y: 4.79, z: 8.68 },
-    },
-    {
-      id: 'drawer_2f_study_desk',
-      name: '书房书桌抽屉',
-      floor: 2,
-      room: '2F 书房',
-      cabinetBox: {
-        minX: 5.3,
-        maxX: 7.1,
-        minY: 4.0,
-        maxY: 4.98,
-        minZ: 8.8,
-        maxZ: 9.8,
-      },
-      drawerSize: { width: 1.12, height: 0.22, depth: 0.72 },
-      closedPos: { x: 6.2, y: 4.76, z: 9.22 },
-      openOffset: { x: 0, y: 0, z: -0.52 },
-      itemAnchorClosed: { x: 6.2, y: 4.74, z: 9.2 },
-      itemAnchorOpen: { x: 6.2, y: 4.74, z: 8.68 },
-    },
-  ];
-}
-
-function createHideSpotDefs(): HideSpotDef[] {
-  return [
-    // 1F Hiding Spots (3)
-    {
-      id: 'hide_1f_wardrobe_hall',
-      name: '1F 大厅木衣柜',
-      type: 'wardrobe',
-      floor: 1,
-      room: '1F 中央大厅',
-      anchorPos: { x: 3.85, y: 1.15, z: -1.5 },
-      insidePos: { x: 4.25, y: 0.0, z: -1.5 },
-      lookYaw: Math.PI / 2,
-      exitPos: { x: 3.1, y: 0.0, z: -1.5 },
-      wardrobeCenter: { x: 4.35, y: 0.0, z: -1.5 },
-      wardrobeRotY: -Math.PI / 2,
-    },
-    {
-      id: 'hide_1f_wardrobe_storage',
-      name: '1F 储藏室旧衣柜',
-      type: 'wardrobe',
-      floor: 1,
-      room: '1F 储藏室',
-      anchorPos: { x: -10.77, y: 1.15, z: -6.0 },
-      insidePos: { x: -11.15, y: 0.0, z: -6.0 },
-      lookYaw: -Math.PI / 2,
-      exitPos: { x: -9.8, y: 0.0, z: -6.0 },
-      wardrobeCenter: { x: -11.27, y: 0.0, z: -6.0 },
-      wardrobeRotY: Math.PI / 2,
-    },
-    {
-      id: 'hide_1f_table_kitchen',
-      name: '1F 厨房重木餐桌下',
-      type: 'under_furniture',
-      floor: 1,
-      room: '1F 厨房',
-      anchorPos: { x: -8.0, y: 0.65, z: 4.5 },
-      insidePos: { x: -8.0, y: 0.0, z: 4.5 },
-      lookYaw: 0,
-      exitPos: { x: -5.6, y: 0.0, z: 4.5 },
-      zone: { minX: -9.3, maxX: -6.7, minZ: 3.7, maxZ: 5.3 },
-      furnitureBox: {
-        minX: -9.5,
-        maxX: -6.5,
-        minY: 1.15,
-        maxY: 1.42,
-        minZ: 3.5,
-        maxZ: 5.5,
-      },
-    },
-
-    // 2F Hiding Spots (3)
-    {
-      id: 'hide_2f_bed_bedroom',
-      name: '2F 主卧室古木床',
-      type: 'bed',
-      floor: 2,
-      room: '2F 主卧室',
-      anchorPos: { x: -8.5, y: 4.55, z: 7.7 },
-      insidePos: { x: -8.5, y: 4.26, z: 7.05 },
-      lookYaw: 0,
-      exitPos: { x: -8.5, y: 4.0, z: 5.55 },
-      furnitureBox: {
-        minX: -9.85,
-        maxX: -7.15,
-        minY: 4.46,
-        maxY: 4.86,
-        minZ: 6.45,
-        maxZ: 8.95,
-      },
-    },
-    {
-      id: 'hide_2f_wardrobe_bedroom',
-      name: '2F 卧室老衣柜',
-      type: 'wardrobe',
-      floor: 2,
-      room: '2F 主卧室',
-      anchorPos: { x: -10.77, y: 5.15, z: 4.2 },
-      insidePos: { x: -11.15, y: 4.0, z: 4.2 },
-      lookYaw: -Math.PI / 2,
-      exitPos: { x: -9.8, y: 4.0, z: 4.2 },
-      wardrobeCenter: { x: -11.27, y: 4.0, z: 4.2 },
-      wardrobeRotY: Math.PI / 2,
-    },
-    {
-      id: 'hide_2f_wardrobe_gallery',
-      name: '2F 回廊立柜',
-      type: 'wardrobe',
-      floor: 2,
-      room: '2F 中央回廊',
-      anchorPos: { x: 0.0, y: 5.15, z: 8.78 },
-      insidePos: { x: 0.0, y: 4.0, z: 9.18 },
-      lookYaw: 0,
-      exitPos: { x: 0.0, y: 4.0, z: 7.7 },
-      wardrobeCenter: { x: 0.0, y: 4.0, z: 9.28 },
-      wardrobeRotY: Math.PI,
-    },
-
-    // 3F Hiding Spots (2)
-    {
-      id: 'hide_3f_wardrobe_junk',
-      name: '3F 阁楼旧木柜',
-      type: 'wardrobe',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      anchorPos: { x: -10.77, y: 9.15, z: -3.0 },
-      insidePos: { x: -11.15, y: 8.0, z: -3.0 },
-      lookYaw: -Math.PI / 2,
-      exitPos: { x: -9.8, y: 8.0, z: -3.0 },
-      wardrobeCenter: { x: -11.27, y: 8.0, z: -3.0 },
-      wardrobeRotY: Math.PI / 2,
-    },
-    {
-      id: 'hide_3f_table_attic',
-      name: '3F 阁楼长木桌下',
-      type: 'under_furniture',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      anchorPos: { x: -1.0, y: 8.65, z: 6.5 },
-      insidePos: { x: -1.0, y: 8.0, z: 6.5 },
-      lookYaw: 0,
-      exitPos: { x: -1.0, y: 8.0, z: 4.6 },
-      zone: { minX: -2.4, maxX: 0.4, minZ: 5.7, maxZ: 7.3 },
-      furnitureBox: {
-        minX: -2.6,
-        maxX: 0.6,
-        minY: 9.16,
-        maxY: 9.45,
-        minZ: 5.5,
-        maxZ: 7.5,
-      },
-    },
-  ];
-}
-
-function createItemSpawns(drawers: DrawerDef[]): ItemSpawnSpot[] {
-  const bedroomDresser = drawers.find((d) => d.id === 'drawer_2f_bedroom_dresser')!;
-  const studyDesk = drawers.find((d) => d.id === 'drawer_2f_study_desk')!;
-
-  return [
-    // Crowbar (1F Kitchen & Storage, 3 unlocked spots)
-    {
-      id: 'spawn_crowbar_kitchen_counter',
-      floor: 1,
-      room: '1F 厨房',
-      allowedItems: ['crowbar'],
-      position: { x: -10.8, y: 0.95, z: 7.2 },
-    },
-    {
-      id: 'spawn_crowbar_kitchen_shelf',
-      floor: 1,
-      room: '1F 厨房',
-      allowedItems: ['crowbar'],
-      position: { x: -5.2, y: 0.95, z: 8.2 },
-    },
-    {
-      id: 'spawn_crowbar_storage_crate',
-      floor: 1,
-      room: '1F 储藏室',
-      allowedItems: ['crowbar'],
-      position: { x: -10.5, y: 0.95, z: -8.5 },
-    },
-
-    // Fuse (2F Drawers & Bathroom Vanity, 3 unlocked spots)
-    {
-      id: 'spawn_fuse_bedroom_dresser',
-      floor: 2,
-      room: '2F 主卧室',
-      allowedItems: ['fuse'],
-      position: { ...bedroomDresser.itemAnchorClosed },
-      drawerId: bedroomDresser.id,
-    },
-    {
-      id: 'spawn_fuse_study_desk',
-      floor: 2,
-      room: '2F 书房',
-      allowedItems: ['fuse'],
-      position: { ...studyDesk.itemAnchorClosed },
-      drawerId: studyDesk.id,
-    },
-    {
-      id: 'spawn_fuse_bath_vanity',
-      floor: 2,
-      room: '2F 浴室',
-      allowedItems: ['fuse'],
-      position: { x: 11.2, y: 4.95, z: -1.5 },
-    },
-
-    // Bolt Cutters (3F Attic Tool Area, 3 unlocked spots)
-    {
-      id: 'spawn_cutters_bench_1',
-      floor: 3,
-      room: '3F 阁楼工具区',
-      allowedItems: ['bolt_cutters'],
-      position: { x: 10.8, y: 8.95, z: 4.0 },
-    },
-    {
-      id: 'spawn_cutters_bench_2',
-      floor: 3,
-      room: '3F 阁楼工具区',
-      allowedItems: ['bolt_cutters'],
-      position: { x: 10.8, y: 8.95, z: 8.2 },
-    },
-    {
-      id: 'spawn_cutters_shelf',
-      floor: 3,
-      room: '3F 阁楼工具区',
-      allowedItems: ['bolt_cutters'],
-      position: { x: 5.5, y: 8.95, z: 8.5 },
-    },
-
-    // Exit Key (Inside 2F Study Sealed Crate, requires crowbar to pry open)
-    {
-      id: 'spawn_exit_key_crate',
-      floor: 2,
-      room: '2F 书房',
-      allowedItems: ['exit_key'],
-      position: { x: 9.5, y: 4.55, z: 7.8 },
-      requiresCrateOpen: true,
-    },
-  ];
-}
-
-function createWaypoints(): WaypointNode[] {
-  const nodes: WaypointNode[] = [
-    // ================= 1F (y = 0.0) =================
-    {
-      id: 'wp_1f_foyer',
-      floor: 1,
-      room: '1F 大门前厅',
-      x: 0.0,
-      y: 0.0,
-      z: 6.4,
-      neighbors: ['wp_1f_south_west', 'wp_1f_hall_center', 'wp_1f_south_stair'],
-    },
-    {
-      id: 'wp_1f_south_west',
-      floor: 1,
-      room: '1F 大门前厅',
-      x: -2.0,
-      y: 0.0,
-      z: 6.0,
-      neighbors: ['wp_1f_foyer', 'wp_1f_door_kitchen_lobby', 'wp_1f_hall_center'],
-    },
-    {
-      id: 'wp_1f_south_stair',
-      floor: 1,
-      room: '1F 大门前厅',
-      x: 5.0,
-      y: 0.0,
-      z: 5.2,
-      neighbors: ['wp_1f_foyer', 'wp_1f_stair_entry', 'wp_1f_south_east'],
-    },
-    {
-      id: 'wp_1f_hall_center',
-      floor: 1,
-      room: '1F 中央大厅',
-      x: 0.5,
-      y: 0.0,
-      z: 2.2,
-      neighbors: [
-        'wp_1f_foyer',
-        'wp_1f_south_west',
-        'wp_1f_stair_entry',
-        'wp_1f_hall_west',
-        'wp_1f_hall_wardrobe',
-      ],
-    },
-    {
-      id: 'wp_1f_hall_west',
-      floor: 1,
-      room: '1F 中央大厅',
-      x: -1.8,
-      y: 0.0,
-      z: -1.5,
-      neighbors: ['wp_1f_hall_center', 'wp_1f_hall_wardrobe', 'wp_1f_north_west_hall'],
-    },
-    {
-      id: 'wp_1f_hall_wardrobe',
-      floor: 1,
-      room: '1F 中央大厅',
-      x: 2.2,
-      y: 0.0,
-      z: -1.5,
-      neighbors: ['wp_1f_hall_center', 'wp_1f_hall_west', 'wp_1f_north_mid'],
-    },
-    {
-      id: 'wp_1f_north_west_hall',
-      floor: 1,
-      room: '1F 北回廊',
-      x: -1.8,
-      y: 0.0,
-      z: -6.0,
-      neighbors: ['wp_1f_hall_west', 'wp_1f_door_storage_north', 'wp_1f_north_mid'],
-    },
-    {
-      id: 'wp_1f_north_mid',
-      floor: 1,
-      room: '1F 北回廊',
-      x: 1.8,
-      y: 0.0,
-      z: -8.3,
-      neighbors: ['wp_1f_north_west_hall', 'wp_1f_hall_wardrobe', 'wp_1f_north_east'],
-    },
-    {
-      id: 'wp_1f_north_east',
-      floor: 1,
-      room: '1F 东侧厅廊',
-      x: 9.5,
-      y: 0.0,
-      z: -8.3,
-      neighbors: ['wp_1f_north_mid', 'wp_1f_east_mid'],
-    },
-    {
-      id: 'wp_1f_east_mid',
-      floor: 1,
-      room: '1F 东侧厅廊',
-      x: 9.5,
-      y: 0.0,
-      z: -2.0,
-      neighbors: ['wp_1f_north_east', 'wp_1f_south_east'],
-    },
-    {
-      id: 'wp_1f_south_east',
-      floor: 1,
-      room: '1F 东侧厅廊',
-      x: 9.5,
-      y: 0.0,
-      z: 4.5,
-      neighbors: ['wp_1f_east_mid', 'wp_1f_south_stair', 'wp_1f_stair_entry'],
-    },
-
-    // 1F Kitchen & Storage
-    {
-      id: 'wp_1f_door_kitchen_lobby',
-      floor: 1,
-      room: '1F 厨房',
-      x: -4.0,
-      y: 0.0,
-      z: 6.0,
-      doorId: 'door_1f_kitchen_lobby',
-      neighbors: ['wp_1f_south_west', 'wp_1f_kitchen_se'],
-    },
-    {
-      id: 'wp_1f_kitchen_se',
-      floor: 1,
-      room: '1F 厨房',
-      x: -5.4,
-      y: 0.0,
-      z: 6.0,
-      neighbors: ['wp_1f_door_kitchen_lobby', 'wp_1f_kitchen_ne'],
-    },
-    {
-      id: 'wp_1f_kitchen_ne',
-      floor: 1,
-      room: '1F 厨房',
-      x: -5.4,
-      y: 0.0,
-      z: 1.2,
-      neighbors: ['wp_1f_kitchen_se', 'wp_1f_kitchen_north', 'wp_1f_kitchen_nw'],
-    },
-    {
-      id: 'wp_1f_kitchen_nw',
-      floor: 1,
-      room: '1F 厨房',
-      x: -10.0,
-      y: 0.0,
-      z: 1.2,
-      neighbors: ['wp_1f_kitchen_ne', 'wp_1f_kitchen_north'],
-    },
-    {
-      id: 'wp_1f_kitchen_north',
-      floor: 1,
-      room: '1F 厨房',
-      x: -8.0,
-      y: 0.0,
-      z: 0.2,
-      neighbors: ['wp_1f_kitchen_ne', 'wp_1f_kitchen_nw', 'wp_1f_door_kitchen_storage'],
-    },
-    {
-      id: 'wp_1f_door_kitchen_storage',
-      floor: 1,
-      room: '1F 储藏室',
-      x: -8.0,
-      y: 0.0,
-      z: -2.0,
-      doorId: 'door_1f_kitchen_storage',
-      neighbors: ['wp_1f_kitchen_north', 'wp_1f_storage_south'],
-    },
-    {
-      id: 'wp_1f_storage_south',
-      floor: 1,
-      room: '1F 储藏室',
-      x: -8.0,
-      y: 0.0,
-      z: -3.6,
-      neighbors: ['wp_1f_door_kitchen_storage', 'wp_1f_storage_center'],
-    },
-    {
-      id: 'wp_1f_storage_center',
-      floor: 1,
-      room: '1F 储藏室',
-      x: -8.0,
-      y: 0.0,
-      z: -6.0,
-      neighbors: ['wp_1f_storage_south', 'wp_1f_door_storage_north'],
-    },
-    {
-      id: 'wp_1f_door_storage_north',
-      floor: 1,
-      room: '1F 储藏室',
-      x: -4.0,
-      y: 0.0,
-      z: -6.0,
-      doorId: 'door_1f_storage_north',
-      neighbors: ['wp_1f_storage_center', 'wp_1f_north_west_hall'],
-    },
-
-    // 1F -> 2F Staircase
-    {
-      id: 'wp_1f_stair_entry',
-      floor: 1,
-      room: '1F 中央大厅',
-      x: 6.5,
-      y: 0.0,
-      z: 2.2,
-      neighbors: ['wp_1f_hall_center', 'wp_1f_south_stair', 'wp_1f_south_east', 'wp_1f_stair_bot'],
-    },
-    {
-      id: 'wp_1f_stair_bot',
-      floor: 1,
-      room: '1F-2F 主楼梯',
-      x: 6.5,
-      y: 0.0,
-      z: 1.0,
-      isStair: true,
-      neighbors: ['wp_1f_stair_entry', 'wp_1f_stair_mid'],
-    },
-    {
-      id: 'wp_1f_stair_mid',
-      floor: 2,
-      room: '1F-2F 主楼梯',
-      x: 6.5,
-      y: 2.0,
-      z: -3.0,
-      isStair: true,
-      neighbors: ['wp_1f_stair_bot', 'wp_2f_stair_top'],
-    },
-
-    // ================= 2F (y = 4.0) =================
-    {
-      id: 'wp_2f_stair_top',
-      floor: 2,
-      room: '1F-2F 主楼梯',
-      x: 6.5,
-      y: 4.0,
-      z: -7.0,
-      isStair: true,
-      neighbors: ['wp_1f_stair_mid', 'wp_2f_ne_landing'],
-    },
-    {
-      id: 'wp_2f_ne_landing',
-      floor: 2,
-      room: '2F 北回廊',
-      x: 6.5,
-      y: 4.0,
-      z: -8.5,
-      neighbors: ['wp_2f_stair_top', 'wp_2f_ne_corner', 'wp_2f_north_center'],
-    },
-    {
-      id: 'wp_2f_ne_corner',
-      floor: 2,
-      room: '2F 北回廊',
-      x: 10.0,
-      y: 4.0,
-      z: -8.5,
-      neighbors: ['wp_2f_ne_landing', 'wp_2f_ne_bath_approach'],
-    },
-    {
-      id: 'wp_2f_ne_bath_approach',
-      floor: 2,
-      room: '2F 北回廊',
-      x: 10.0,
-      y: 4.0,
-      z: -6.6,
-      neighbors: ['wp_2f_ne_corner', 'wp_2f_door_bath_north'],
-    },
-    {
-      id: 'wp_2f_north_center',
-      floor: 2,
-      room: '2F 北回廊',
-      x: 1.0,
-      y: 4.0,
-      z: -8.5,
-      neighbors: ['wp_2f_ne_landing', 'wp_2f_nw_stair_entry', 'wp_2f_gallery_north'],
-    },
-    {
-      id: 'wp_2f_nw_stair_entry',
-      floor: 2,
-      room: '2F 北回廊',
-      x: -6.5,
-      y: 4.0,
-      z: -8.5,
-      stalkerSpawnCandidate: true,
-      neighbors: ['wp_2f_north_center', 'wp_2f_nw_corner', 'wp_2f_stair_bot'],
-    },
-    {
-      id: 'wp_2f_nw_corner',
-      floor: 2,
-      room: '2F 北回廊',
-      x: -10.0,
-      y: 4.0,
-      z: -8.5,
-      stalkerSpawnCandidate: true,
-      neighbors: ['wp_2f_nw_stair_entry', 'wp_2f_west_corr_mid'],
-    },
-    {
-      id: 'wp_2f_west_corr_mid',
-      floor: 2,
-      room: '2F 西走廊',
-      x: -10.0,
-      y: 4.0,
-      z: -3.0,
-      neighbors: ['wp_2f_nw_corner', 'wp_2f_west_corr_south'],
-    },
-    {
-      id: 'wp_2f_west_corr_south',
-      floor: 2,
-      room: '2F 西走廊',
-      x: -10.0,
-      y: 4.0,
-      z: -0.5,
-      neighbors: ['wp_2f_west_corr_mid', 'wp_2f_door_bedroom_west'],
-    },
-
-    // 2F Center Gallery & South Hall
-    {
-      id: 'wp_2f_gallery_north',
-      floor: 2,
-      room: '2F 中央回廊',
-      x: 1.0,
-      y: 4.0,
-      z: -5.0,
-      neighbors: ['wp_2f_north_center', 'wp_2f_gallery_center'],
-    },
-    {
-      id: 'wp_2f_gallery_center',
-      floor: 2,
-      room: '2F 中央回廊',
-      x: 0.0,
-      y: 4.0,
-      z: -1.5,
-      neighbors: ['wp_2f_gallery_north', 'wp_2f_south_hall_north'],
-    },
-    {
-      id: 'wp_2f_south_hall_north',
-      floor: 2,
-      room: '2F 中央回廊',
-      x: 0.0,
-      y: 4.0,
-      z: 2.8,
-      neighbors: [
-        'wp_2f_gallery_center',
-        'wp_2f_south_hall_mid',
-        'wp_2f_south_hall_west',
-        'wp_2f_south_hall_east',
-      ],
-    },
-    {
-      id: 'wp_2f_south_hall_mid',
-      floor: 2,
-      room: '2F 中央回廊',
-      x: 0.0,
-      y: 4.0,
-      z: 6.0,
-      neighbors: ['wp_2f_south_hall_north', 'wp_2f_south_hall_west', 'wp_2f_south_hall_east'],
-    },
-    {
-      id: 'wp_2f_south_hall_west',
-      floor: 2,
-      room: '2F 中央回廊',
-      x: -2.2,
-      y: 4.0,
-      z: 5.5,
-      neighbors: ['wp_2f_south_hall_north', 'wp_2f_south_hall_mid', 'wp_2f_door_bedroom_hall'],
-    },
-    {
-      id: 'wp_2f_south_hall_east',
-      floor: 2,
-      room: '2F 中央回廊',
-      x: 2.2,
-      y: 4.0,
-      z: 6.0,
-      neighbors: ['wp_2f_south_hall_north', 'wp_2f_south_hall_mid', 'wp_2f_door_study_hall'],
-    },
-
-    // 2F Master Bedroom
-    {
-      id: 'wp_2f_door_bedroom_west',
-      floor: 2,
-      room: '2F 主卧室',
-      x: -10.0,
-      y: 4.0,
-      z: 1.0,
-      doorId: 'door_2f_bedroom_west',
-      neighbors: ['wp_2f_west_corr_south', 'wp_2f_bedroom_nw'],
-    },
-    {
-      id: 'wp_2f_bedroom_nw',
-      floor: 2,
-      room: '2F 主卧室',
-      x: -10.0,
-      y: 4.0,
-      z: 2.5,
-      neighbors: ['wp_2f_door_bedroom_west', 'wp_2f_bedroom_center'],
-    },
-    {
-      id: 'wp_2f_bedroom_center',
-      floor: 2,
-      room: '2F 主卧室',
-      x: -7.5,
-      y: 4.0,
-      z: 4.2,
-      neighbors: ['wp_2f_bedroom_nw', 'wp_2f_bedroom_east'],
-    },
-    {
-      id: 'wp_2f_bedroom_east',
-      floor: 2,
-      room: '2F 主卧室',
-      x: -5.6,
-      y: 4.0,
-      z: 5.5,
-      neighbors: ['wp_2f_bedroom_center', 'wp_2f_door_bedroom_hall'],
-    },
-    {
-      id: 'wp_2f_door_bedroom_hall',
-      floor: 2,
-      room: '2F 主卧室',
-      x: -4.0,
-      y: 4.0,
-      z: 5.5,
-      doorId: 'door_2f_bedroom_hall',
-      neighbors: ['wp_2f_bedroom_east', 'wp_2f_south_hall_west'],
-    },
-
-    // 2F Bathroom
-    {
-      id: 'wp_2f_door_bath_north',
-      floor: 2,
-      room: '2F 浴室',
-      x: 10.0,
-      y: 4.0,
-      z: -5.0,
-      doorId: 'door_2f_bath_north',
-      neighbors: ['wp_2f_ne_bath_approach', 'wp_2f_bath_center'],
-    },
-    {
-      id: 'wp_2f_bath_center',
-      floor: 2,
-      room: '2F 浴室',
-      x: 9.95,
-      y: 4.0,
-      z: -1.5,
-      neighbors: ['wp_2f_door_bath_north', 'wp_2f_door_bath_study'],
-    },
-    {
-      id: 'wp_2f_door_bath_study',
-      floor: 2,
-      room: '2F 浴室',
-      x: 10.0,
-      y: 4.0,
-      z: 2.0,
-      doorId: 'door_2f_bath_study',
-      neighbors: ['wp_2f_bath_center', 'wp_2f_study_ne'],
-    },
-
-    // 2F Study
-    {
-      id: 'wp_2f_study_ne',
-      floor: 2,
-      room: '2F 书房',
-      x: 10.0,
-      y: 4.0,
-      z: 4.0,
-      neighbors: ['wp_2f_door_bath_study', 'wp_2f_study_center'],
-    },
-    {
-      id: 'wp_2f_study_center',
-      floor: 2,
-      room: '2F 书房',
-      x: 7.0,
-      y: 4.0,
-      z: 6.0,
-      neighbors: ['wp_2f_study_ne', 'wp_2f_door_study_hall'],
-    },
-    {
-      id: 'wp_2f_door_study_hall',
-      floor: 2,
-      room: '2F 书房',
-      x: 4.0,
-      y: 4.0,
-      z: 6.0,
-      doorId: 'door_2f_study_hall',
-      neighbors: ['wp_2f_study_center', 'wp_2f_south_hall_east'],
-    },
-
-    // 2F -> 3F Staircase
-    {
-      id: 'wp_2f_stair_bot',
-      floor: 2,
-      room: '2F-3F 阁楼楼梯',
-      x: -6.5,
-      y: 4.0,
-      z: -7.0,
-      isStair: true,
-      neighbors: ['wp_2f_nw_stair_entry', 'wp_2f_stair_mid'],
-    },
-    {
-      id: 'wp_2f_stair_mid',
-      floor: 3,
-      room: '2F-3F 阁楼楼梯',
-      x: -6.5,
-      y: 6.0,
-      z: -3.0,
-      isStair: true,
-      neighbors: ['wp_2f_stair_bot', 'wp_3f_stair_top'],
-    },
-
-    // ================= 3F (y = 8.0) =================
-    {
-      id: 'wp_3f_stair_top',
-      floor: 3,
-      room: '2F-3F 阁楼楼梯',
-      x: -6.5,
-      y: 8.0,
-      z: 1.0,
-      isStair: true,
-      neighbors: ['wp_2f_stair_mid', 'wp_3f_sw_landing'],
-    },
-    {
-      id: 'wp_3f_sw_landing',
-      floor: 3,
-      room: '3F 楼梯平台',
-      x: -6.5,
-      y: 8.0,
-      z: 2.8,
-      neighbors: ['wp_3f_stair_top', 'wp_3f_west_south', 'wp_3f_junk_center', 'wp_3f_junk_sw'],
-    },
-    {
-      id: 'wp_3f_west_south',
-      floor: 3,
-      room: '3F 楼梯平台',
-      x: -9.4,
-      y: 8.0,
-      z: 2.8,
-      neighbors: ['wp_3f_sw_landing', 'wp_3f_west_mid'],
-    },
-    {
-      id: 'wp_3f_west_mid',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: -9.4,
-      y: 8.0,
-      z: -3.0,
-      stalkerSpawnCandidate: true,
-      neighbors: ['wp_3f_west_south', 'wp_3f_nw_corner'],
-    },
-    {
-      id: 'wp_3f_nw_corner',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: -9.4,
-      y: 8.0,
-      z: -8.7,
-      stalkerSpawnCandidate: true,
-      neighbors: ['wp_3f_west_mid', 'wp_3f_north_mid'],
-    },
-    {
-      id: 'wp_3f_north_mid',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: -1.0,
-      y: 8.0,
-      z: -8.7,
-      stalkerSpawnCandidate: true,
-      neighbors: ['wp_3f_nw_corner', 'wp_3f_junk_north'],
-    },
-    {
-      id: 'wp_3f_junk_north',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: -1.0,
-      y: 8.0,
-      z: -4.5,
-      neighbors: ['wp_3f_north_mid', 'wp_3f_junk_center', 'wp_3f_door_elec_west'],
-    },
-    {
-      id: 'wp_3f_junk_center',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: -1.0,
-      y: 8.0,
-      z: 2.8,
-      neighbors: [
-        'wp_3f_junk_north',
-        'wp_3f_sw_landing',
-        'wp_3f_junk_sw',
-        'wp_3f_junk_east_arch',
-      ],
-    },
-    {
-      id: 'wp_3f_junk_sw',
-      floor: 3,
-      room: '3F 楼梯平台',
-      x: -4.0,
-      y: 8.0,
-      z: 5.5,
-      neighbors: ['wp_3f_sw_landing', 'wp_3f_junk_center', 'wp_3f_junk_south_west'],
-    },
-    {
-      id: 'wp_3f_junk_south_west',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: -4.0,
-      y: 8.0,
-      z: 8.7,
-      neighbors: ['wp_3f_junk_sw', 'wp_3f_junk_south_east'],
-    },
-    {
-      id: 'wp_3f_junk_south_east',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: 1.7,
-      y: 8.0,
-      z: 8.7,
-      neighbors: ['wp_3f_junk_south_west', 'wp_3f_junk_east_arch'],
-    },
-    {
-      id: 'wp_3f_junk_east_arch',
-      floor: 3,
-      room: '3F 阁楼杂物间',
-      x: 1.7,
-      y: 8.0,
-      z: 5.5,
-      neighbors: ['wp_3f_junk_center', 'wp_3f_junk_south_east', 'wp_3f_arch_attic'],
-    },
-    {
-      id: 'wp_3f_arch_attic',
-      floor: 3,
-      room: '3F 阁楼工具区',
-      x: 3.0,
-      y: 8.0,
-      z: 5.5,
-      neighbors: ['wp_3f_junk_east_arch', 'wp_3f_attic_west'],
-    },
-
-    // 3F Electrical Room
-    {
-      id: 'wp_3f_door_elec_west',
-      floor: 3,
-      room: '3F 配电室',
-      x: 3.0,
-      y: 8.0,
-      z: -4.5,
-      doorId: 'door_3f_elec_west',
-      neighbors: ['wp_3f_junk_north', 'wp_3f_elec_center'],
-    },
-    {
-      id: 'wp_3f_elec_center',
-      floor: 3,
-      room: '3F 配电室',
-      x: 7.5,
-      y: 8.0,
-      z: -4.5,
-      stalkerSpawnCandidate: true,
-      neighbors: ['wp_3f_door_elec_west', 'wp_3f_elec_breaker', 'wp_3f_door_elec_south'],
-    },
-    {
-      id: 'wp_3f_elec_breaker',
-      floor: 3,
-      room: '3F 配电室',
-      x: 7.8,
-      y: 8.0,
-      z: -8.0,
-      neighbors: ['wp_3f_elec_center'],
-    },
-    {
-      id: 'wp_3f_door_elec_south',
-      floor: 3,
-      room: '3F 配电室',
-      x: 7.5,
-      y: 8.0,
-      z: 1.0,
-      doorId: 'door_3f_elec_south',
-      neighbors: ['wp_3f_elec_center', 'wp_3f_attic_north'],
-    },
-
-    // 3F Attic Tool Area
-    {
-      id: 'wp_3f_attic_north',
-      floor: 3,
-      room: '3F 阁楼工具区',
-      x: 7.5,
-      y: 8.0,
-      z: 3.5,
-      neighbors: ['wp_3f_door_elec_south', 'wp_3f_attic_center', 'wp_3f_attic_west'],
-    },
-    {
-      id: 'wp_3f_attic_center',
-      floor: 3,
-      room: '3F 阁楼工具区',
-      x: 7.5,
-      y: 8.0,
-      z: 5.8,
-      neighbors: ['wp_3f_attic_north', 'wp_3f_attic_west'],
-    },
-    {
-      id: 'wp_3f_attic_west',
-      floor: 3,
-      room: '3F 阁楼工具区',
-      x: 4.6,
-      y: 8.0,
-      z: 5.5,
-      neighbors: ['wp_3f_arch_attic', 'wp_3f_attic_north', 'wp_3f_attic_center'],
-    },
-  ];
-
-  return nodes;
-}
+const CRAWL_H = 1.36; // Standing (1.75m) & Stalker (2.18m) blocked; Crouch (0.96m, eye 0.84m) passes smoothly!
 
 export function buildManorLayoutData(): ManorLayoutData {
   const floorSlabs = createFloorSlabs();
@@ -1325,6 +48,7 @@ export function buildManorLayoutData(): ManorLayoutData {
   const drawers = createDrawerDefs();
   const hideSpots = createHideSpotDefs();
   const itemSpawns = createItemSpawns(drawers);
+  const glassHazards = createGlassHazardZones();
   const waypoints = createWaypoints();
 
   const wallMeshes: WallSegmentDef[] = [];
@@ -1341,7 +65,8 @@ export function buildManorLayoutData(): ManorLayoutData {
     minZ: number,
     maxZ: number,
     material: WallMaterialKey,
-    colliderMaxY?: number
+    colliderMaxY?: number,
+    tag: ColliderBox['tag'] = 'wall'
   ) => {
     wallMeshes.push({ id, minX, maxX, minY, maxY, minZ, maxZ, material });
     staticColliders.push({
@@ -1354,83 +79,93 @@ export function buildManorLayoutData(): ManorLayoutData {
       maxZ,
       blocksVision: true,
       enabled: true,
-      tag: 'wall',
+      tag,
     });
   };
 
-  /** Add a wall segment along X (constant Z) with one doorway opening */
-  const addWallAlongXWithDoor = (
+  const addWallAlongXWithOpenings = (
     baseId: string,
     zCenter: number,
     xStart: number,
     xEnd: number,
     floorY: number,
     wallTopY: number,
-    doorX: number,
-    doorWidth: number,
-    doorHeight: number,
+    openings: Array<{ center: number; width: number; height: number; isCrawl?: boolean }>,
     material: WallMaterialKey
   ) => {
     const zMin = zCenter - WALL_HALF;
     const zMax = zCenter + WALL_HALF;
-    const openMin = doorX - doorWidth / 2;
-    const openMax = doorX + doorWidth / 2;
+    const sorted = [...openings].sort((a, b) => a.center - b.center);
+    let cursor = xStart;
 
-    if (openMin > xStart + 0.02) {
-      addWall(`${baseId}_left`, xStart, openMin, floorY, wallTopY, zMin, zMax, material);
-    }
-    if (xEnd > openMax + 0.02) {
-      addWall(`${baseId}_right`, openMax, xEnd, floorY, wallTopY, zMin, zMax, material);
-    }
-    if (wallTopY > floorY + doorHeight + 0.02) {
-      addWall(
-        `${baseId}_transom`,
-        openMin,
-        openMax,
-        floorY + doorHeight,
-        wallTopY,
-        zMin,
-        zMax,
-        material
-      );
+    sorted.forEach((op, idx) => {
+      const openMin = op.center - op.width / 2;
+      const openMax = op.center + op.width / 2;
+      if (openMin > cursor + 0.02) {
+        addWall(`${baseId}_seg_${idx}`, cursor, openMin, floorY, wallTopY, zMin, zMax, material);
+      }
+      if (wallTopY > floorY + op.height + 0.02) {
+        addWall(
+          `${baseId}_lintel_${idx}`,
+          openMin,
+          openMax,
+          floorY + op.height,
+          wallTopY,
+          zMin,
+          zMax,
+          material,
+          undefined,
+          op.isCrawl ? 'crawl_lintel' : 'wall'
+        );
+      }
+      cursor = Math.max(cursor, openMax);
+    });
+
+    if (xEnd > cursor + 0.02) {
+      addWall(`${baseId}_end`, cursor, xEnd, floorY, wallTopY, zMin, zMax, material);
     }
   };
 
-  /** Add a wall segment along Z (constant X) with one doorway opening */
-  const addWallAlongZWithDoor = (
+  const addWallAlongZWithOpenings = (
     baseId: string,
     xCenter: number,
     zStart: number,
     zEnd: number,
     floorY: number,
     wallTopY: number,
-    doorZ: number,
-    doorWidth: number,
-    doorHeight: number,
+    openings: Array<{ center: number; width: number; height: number; isCrawl?: boolean }>,
     material: WallMaterialKey
   ) => {
     const xMin = xCenter - WALL_HALF;
     const xMax = xCenter + WALL_HALF;
-    const openMin = doorZ - doorWidth / 2;
-    const openMax = doorZ + doorWidth / 2;
+    const sorted = [...openings].sort((a, b) => a.center - b.center);
+    let cursor = zStart;
 
-    if (openMin > zStart + 0.02) {
-      addWall(`${baseId}_north`, xMin, xMax, floorY, wallTopY, zStart, openMin, material);
-    }
-    if (zEnd > openMax + 0.02) {
-      addWall(`${baseId}_south`, xMin, xMax, floorY, wallTopY, openMax, zEnd, material);
-    }
-    if (wallTopY > floorY + doorHeight + 0.02) {
-      addWall(
-        `${baseId}_transom`,
-        xMin,
-        xMax,
-        floorY + doorHeight,
-        wallTopY,
-        openMin,
-        openMax,
-        material
-      );
+    sorted.forEach((op, idx) => {
+      const openMin = op.center - op.width / 2;
+      const openMax = op.center + op.width / 2;
+      if (openMin > cursor + 0.02) {
+        addWall(`${baseId}_seg_${idx}`, xMin, xMax, floorY, wallTopY, cursor, openMin, material);
+      }
+      if (wallTopY > floorY + op.height + 0.02) {
+        addWall(
+          `${baseId}_lintel_${idx}`,
+          xMin,
+          xMax,
+          floorY + op.height,
+          wallTopY,
+          openMin,
+          openMax,
+          material,
+          undefined,
+          op.isCrawl ? 'crawl_lintel' : 'wall'
+        );
+      }
+      cursor = Math.max(cursor, openMax);
+    });
+
+    if (zEnd > cursor + 0.02) {
+      addWall(`${baseId}_end`, xMin, xMax, floorY, wallTopY, cursor, zEnd, material);
     }
   };
 
@@ -1438,18 +173,26 @@ export function buildManorLayoutData(): ManorLayoutData {
     id: string,
     minX: number,
     maxX: number,
-    minY: number,
-    maxY: number,
+    floorY: number,
     minZ: number,
     maxZ: number
   ) => {
-    railingMeshes.push({ id, minX, maxX, minY, maxY, minZ, maxZ, material: 'darkOak' });
+    railingMeshes.push({
+      id,
+      minX,
+      maxX,
+      minY: floorY,
+      maxY: floorY + 1.05,
+      minZ,
+      maxZ,
+      material: 'darkOak',
+    });
     staticColliders.push({
       id: `col_${id}`,
       minX,
       maxX,
-      minY,
-      maxY,
+      minY: floorY,
+      maxY: floorY + 2.2,
       minZ,
       maxZ,
       blocksVision: false,
@@ -1477,546 +220,585 @@ export function buildManorLayoutData(): ManorLayoutData {
   };
 
   // =========================================================================
-  // 1. OUTER PERIMETER WALLS (thickness 0.3, interior [-11.85, +11.85] x [-9.85, +9.85])
+  // 1. OUTER ENVELOPE WALLS (B1 / 1F Main + Backyard / 2F / 3F)
   // =========================================================================
-  // Single clean full-height perimeter colliders across all 3 stories
-  staticColliders.push(
-    {
-      id: 'col_outer_west',
-      minX: -12.15,
-      maxX: -11.85,
-      minY: -0.2,
-      maxY: 11.8,
-      minZ: -10.15,
-      maxZ: 10.15,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_outer_east',
-      minX: 11.85,
-      maxX: 12.15,
-      minY: -0.2,
-      maxY: 11.8,
-      minZ: -10.15,
-      maxZ: 10.15,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_outer_north',
-      minX: -12.15,
-      maxX: 12.15,
-      minY: -0.2,
-      maxY: 11.8,
-      minZ: -10.15,
-      maxZ: -9.85,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_outer_south_west',
-      minX: -12.15,
-      maxX: -1.0,
-      minY: -0.2,
-      maxY: 11.8,
-      minZ: 9.85,
-      maxZ: 10.15,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_outer_south_east',
-      minX: 1.0,
-      maxX: 12.15,
-      minY: -0.2,
-      maxY: 11.8,
-      minZ: 9.85,
-      maxZ: 10.15,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_outer_south_above_exit',
-      minX: -1.0,
-      maxX: 1.0,
-      minY: 2.78,
-      maxY: 11.8,
-      minZ: 9.85,
-      maxZ: 10.15,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    }
+
+  // --- B1 Outer Stone Walls (y = -4.0..0.0) ---
+  addWall('outer_b1_south', -18.0, 18.0, -4.0, 0.0, 14.0 - WALL_HALF, 14.0 + WALL_HALF, 'stoneBrick');
+  addWall('outer_b1_west', -18.0 - WALL_HALF, -18.0 + WALL_HALF, -4.0, 0.0, -10.0, 14.0, 'stoneBrick');
+  addWall('outer_b1_east', 18.0 - WALL_HALF, 18.0 + WALL_HALF, -4.0, 0.0, -10.0, 14.0, 'stoneBrick');
+  // B1 North Wall has an open archway at x in [11.8, 15.0] leading into Shed Underground Stair Tunnel
+  addWallAlongXWithOpenings(
+    'outer_b1_north',
+    -10.0,
+    -18.0,
+    18.0,
+    -4.0,
+    0.0,
+    [{ center: 13.4, width: 3.1, height: 3.6 }],
+    'stoneBrick'
+  );
+  // B1 Shed Underground Stair Tunnel side & end walls (x in [11.2, 15.6], z in [-16.6, -10.0])
+  addWall('b1_shed_tunnel_west', 11.2 - WALL_HALF, 11.2 + WALL_HALF, -4.0, 0.0, -16.6, -10.0, 'stoneBrick');
+  addWall('b1_shed_tunnel_east', 15.6 - WALL_HALF, 15.6 + WALL_HALF, -4.0, 0.0, -16.6, -10.0, 'stoneBrick');
+  addWall('b1_shed_tunnel_north', 11.2, 15.6, -4.0, 0.0, -16.6 - WALL_HALF, -16.6 + WALL_HALF, 'stoneBrick');
+
+  // --- 1F Main House Outer Walls (y = 0.0..4.0) ---
+  addWall('outer_1f_west', -18.0 - WALL_HALF, -18.0 + WALL_HALF, 0.0, 4.0, -10.0, 14.0, 'wallpaper');
+  addWall('outer_1f_east', 18.0 - WALL_HALF, 18.0 + WALL_HALF, 0.0, 4.0, -10.0, 14.0, 'wallpaper');
+  // 1F South Wall with Main Exit Door alcove (center x = 0, width 2.2m)
+  addWallAlongXWithOpenings(
+    'outer_1f_south',
+    14.0,
+    -18.0,
+    18.0,
+    0.0,
+    4.0,
+    [{ center: 0.0, width: 2.2, height: 2.7 }],
+    'wallpaper'
+  );
+  // Solid backing behind Main Exit Door (removed visually by rig; collider blocks until unlocked)
+  staticColliders.push({
+    id: 'col_exit_door_blocker',
+    minX: -1.15,
+    maxX: 1.15,
+    minY: 0.0,
+    maxY: 2.8,
+    minZ: 13.72,
+    maxZ: 14.18,
+    blocksVision: true,
+    enabled: true,
+    tag: 'exit',
+  });
+
+  // 1F North Wall (z = -10.0) separating Main House from Foggy Backyard:
+  //   - Crawl #1 (Greenhouse <-> Dining) at x = -12.4
+  //   - Boarded Backyard Glass Door at x = 0.0 (width 2.0m)
+  //   - Crawl #2 (East Chapel <-> Tool Shed) at x = +11.0
+  addWallAlongXWithOpenings(
+    'outer_1f_north',
+    -10.0,
+    -18.0,
+    18.0,
+    0.0,
+    4.0,
+    [
+      { center: -12.4, width: 1.36, height: CRAWL_H, isCrawl: true },
+      { center: 0.0, width: 2.0, height: DOOR_H },
+      { center: 11.0, width: 1.36, height: CRAWL_H, isCrawl: true },
+    ],
+    'stoneBrick'
   );
 
-  // Visual outer perimeter segments split per floor so 1F/2F get wallpaper, 2F Bath gets tile, 3F gets attic planks
-  const floorBands: Array<{ floor: FloorNumber; minY: number; maxY: number; mat: WallMaterialKey }> = [
-    { floor: 1, minY: -0.2, maxY: 4.0, mat: 'wallpaper' },
-    { floor: 2, minY: 4.0, maxY: 8.0, mat: 'wallpaper' },
-    { floor: 3, minY: 8.0, maxY: 11.8, mat: 'atticWall' },
-  ];
+  // --- 1F Enclosed Foggy Backyard Perimeter Walls (Z in [-18, -10], open sky above!) ---
+  addWall('yard_wall_west', -18.0 - WALL_HALF, -18.0 + WALL_HALF, 0.0, 4.2, -18.0, -10.0, 'stoneBrick');
+  addWall('yard_wall_east', 18.0 - WALL_HALF, 18.0 + WALL_HALF, 0.0, 4.2, -18.0, -10.0, 'stoneBrick');
+  // Backyard North Wall with Ending C Iron Escape Gate opening at x = 0.0 (width 2.6m)
+  addWallAlongXWithOpenings(
+    'yard_wall_north',
+    -18.0,
+    -18.0,
+    18.0,
+    0.0,
+    4.2,
+    [{ center: 0.0, width: 2.6, height: 3.1 }],
+    'stoneBrick'
+  );
+  staticColliders.push({
+    id: 'col_courtyard_exit_blocker',
+    minX: -1.35,
+    maxX: 1.35,
+    minY: 0.0,
+    maxY: 3.2,
+    minZ: -18.18,
+    maxZ: -17.65,
+    blocksVision: false,
+    enabled: true,
+    tag: 'courtyard_exit',
+  });
 
-  for (const band of floorBands) {
-    wallMeshes.push(
-      {
-        id: `outer_west_f${band.floor}`,
-        minX: -12.15,
-        maxX: -11.85,
-        minY: band.minY,
-        maxY: band.maxY,
-        minZ: -10.15,
-        maxZ: 10.15,
-        material: band.mat,
-      },
-      {
-        id: `outer_north_f${band.floor}`,
-        minX: -11.85,
-        maxX: 11.85,
-        minY: band.minY,
-        maxY: band.maxY,
-        minZ: -10.15,
-        maxZ: -9.85,
-        material: band.mat,
-      }
-    );
+  // --- 2F & 3F Outer Walls (Z in [-10, +14]) ---
+  const addUpperOuterBox = (floorY: number, wallTopY: number, mat: WallMaterialKey, suffix: string) => {
+    addWall(`outer_${suffix}_north`, -18.0, 18.0, floorY, wallTopY, -10.0 - WALL_HALF, -10.0 + WALL_HALF, mat);
+    addWall(`outer_${suffix}_south`, -18.0, 18.0, floorY, wallTopY, 14.0 - WALL_HALF, 14.0 + WALL_HALF, mat);
+    addWall(`outer_${suffix}_west`, -18.0 - WALL_HALF, -18.0 + WALL_HALF, floorY, wallTopY, -10.0, 14.0, mat);
+    addWall(`outer_${suffix}_east`, 18.0 - WALL_HALF, 18.0 + WALL_HALF, floorY, wallTopY, -10.0, 14.0, mat);
+  };
+  addUpperOuterBox(4.0, 8.0, 'wallpaper', '2f');
+  addUpperOuterBox(8.0, 11.8, 'atticWall', '3f');
 
-    if (band.floor === 1) {
-      // Leave real exit doorway opening at x in [-1.0, +1.0], y in [0, 2.78]
-      wallMeshes.push(
-        {
-          id: 'outer_south_f1_west',
-          minX: -11.85,
-          maxX: -1.0,
-          minY: band.minY,
-          maxY: band.maxY,
-          minZ: 9.85,
-          maxZ: 10.15,
-          material: band.mat,
-        },
-        {
-          id: 'outer_south_f1_east',
-          minX: 1.0,
-          maxX: 11.85,
-          minY: band.minY,
-          maxY: band.maxY,
-          minZ: 9.85,
-          maxZ: 10.15,
-          material: band.mat,
-        },
-        {
-          id: 'outer_south_f1_header',
-          minX: -1.0,
-          maxX: 1.0,
-          minY: 2.78,
-          maxY: band.maxY,
-          minZ: 9.85,
-          maxZ: 10.15,
-          material: band.mat,
-        }
-      );
-    } else {
-      wallMeshes.push({
-        id: `outer_south_f${band.floor}`,
-        minX: -11.85,
-        maxX: 11.85,
-        minY: band.minY,
-        maxY: band.maxY,
-        minZ: 9.85,
-        maxZ: 10.15,
-        material: band.mat,
-      });
-    }
+  // =========================================================================
+  // 2. B1 INTERIOR WALLS (y = -4.0..0.0)
+  // =========================================================================
+  // x = -8.0 separates Dungeon/Laundry from Safe Vault/Crypt/Sewer:
+  //   Crawl #7 at z=-6.2, door_b1_dungeon_crypt at z=0.0, door_b1_laundry_crypt at z=2.8
+  addWallAlongZWithOpenings(
+    'w_b1_west_div',
+    -8.0,
+    -10.0,
+    14.0,
+    -4.0,
+    0.0,
+    [
+      { center: -6.2, width: 1.36, height: CRAWL_H, isCrawl: true },
+      { center: 0.0, width: DOOR_W, height: DOOR_H },
+      { center: 2.8, width: DOOR_W, height: DOOR_H },
+    ],
+    'stoneBrick'
+  );
 
-    if (band.floor === 2) {
-      // Split 2F East wall so 2F Bathroom (z in [-5, +2]) shows cracked bathroom tiles
-      wallMeshes.push(
-        {
-          id: 'outer_east_f2_north',
-          minX: 11.85,
-          maxX: 12.15,
-          minY: band.minY,
-          maxY: band.maxY,
-          minZ: -10.15,
-          maxZ: -5.0,
-          material: 'wallpaper',
-        },
-        {
-          id: 'outer_east_f2_bath',
-          minX: 11.85,
-          maxX: 12.15,
-          minY: band.minY,
-          maxY: band.maxY,
-          minZ: -5.0,
-          maxZ: 2.0,
-          material: 'bathroomWall',
-        },
-        {
-          id: 'outer_east_f2_south',
-          minX: 11.85,
-          maxX: 12.15,
-          minY: band.minY,
-          maxY: band.maxY,
-          minZ: 2.0,
-          maxZ: 10.15,
-          material: 'wallpaper',
-        }
-      );
-    } else {
-      wallMeshes.push({
-        id: `outer_east_f${band.floor}`,
-        minX: 11.85,
-        maxX: 12.15,
-        minY: band.minY,
-        maxY: band.maxY,
-        minZ: -10.15,
-        maxZ: 10.15,
-        material: band.mat,
-      });
-    }
+  // x = +4.0 (z in [-10..+4]) separates Safe Vault/Crypt from Boiler:
+  //   Crawl #8 at z=-6.2, door_b1_boiler_crypt at z=0.4
+  addWallAlongZWithOpenings(
+    'w_b1_east_div_n',
+    4.0,
+    -10.0,
+    4.0,
+    -4.0,
+    0.0,
+    [
+      { center: -6.2, width: 1.36, height: CRAWL_H, isCrawl: true },
+      { center: 0.4, width: DOOR_W, height: DOOR_H },
+    ],
+    'stoneBrick'
+  );
+  // x = +6.0 (z in [+4..+14]) separates Sewer from Garage Pit/Coal Hall (solid!)
+  addWall('w_b1_sewer_east', 6.0 - WALL_HALF, 6.0 + WALL_HALF, -4.0, 0.0, 4.0, 14.0, 'stoneBrick');
+  // Close tiny jog x in [4..6] at z = 4.0
+  addWall('w_b1_sewer_jog', 4.0, 6.0, -4.0, 0.0, 4.0 - WALL_HALF, 4.0 + WALL_HALF, 'stoneBrick');
+
+  // z = -2.0 (x in [-8..+4]) separates B1 Safe Vault from Central Crypt (door at x=-2.0)
+  addWallAlongXWithOpenings(
+    'w_b1_vault_south',
+    -2.0,
+    -8.0,
+    4.0,
+    -4.0,
+    0.0,
+    [{ center: -2.0, width: DOOR_W, height: DOOR_H }],
+    'stoneBrick'
+  );
+
+  // z = +2.0 west wing (x in [-18..-8]) open archway at x=-13.0
+  addWallAlongXWithOpenings(
+    'w_b1_west_mid',
+    2.0,
+    -18.0,
+    -8.0,
+    -4.0,
+    0.0,
+    [{ center: -13.0, width: 2.6, height: 2.9 }],
+    'stoneBrick'
+  );
+
+  // z = +2.0 east wing (x in [+4..+18]) open archway at x=+10.0
+  addWallAlongXWithOpenings(
+    'w_b1_east_mid',
+    2.0,
+    4.0,
+    18.0,
+    -4.0,
+    0.0,
+    [{ center: 10.0, width: 3.0, height: 2.9 }],
+    'stoneBrick'
+  );
+
+  // z = +4.0 (x in [-8..+4]) separates Central Crypt from Sewer Escape (door at x=0.0)
+  addWallAlongXWithOpenings(
+    'w_b1_sewer_north',
+    4.0,
+    -8.0,
+    4.0,
+    -4.0,
+    0.0,
+    [{ center: 0.0, width: DOOR_W, height: DOOR_H }],
+    'stoneBrick'
+  );
+  // B1 Sewer narrow inner channel side walls (x=-3.2 and x=+3.2 from z=6.6..14.0) so Steam & Gate cleanly seal passage!
+  addWall('w_b1_sewer_ch_w', -3.2 - WALL_HALF, -3.2 + WALL_HALF, -4.0, 0.0, 6.6, 14.0, 'stoneBrick');
+  addWall('w_b1_sewer_ch_e', 3.2 - WALL_HALF, 3.2 + WALL_HALF, -4.0, 0.0, 6.6, 14.0, 'stoneBrick');
+  addWall('w_b1_sewer_wing_w', -8.0, -3.2, -4.0, 0.0, 6.6 - WALL_HALF, 6.6 + WALL_HALF, 'stoneBrick');
+  addWall('w_b1_sewer_wing_e', 3.2, 6.0, -4.0, 0.0, 6.6 - WALL_HALF, 6.6 + WALL_HALF, 'stoneBrick');
+
+  // B1 Sewer dynamic puzzle colliders (Steam barrier at z=7.4, Sewer Gate at z=10.2, Exit Grate at z=13.75)
+  staticColliders.push({
+    id: 'col_b1_steam_barrier',
+    minX: -3.2,
+    maxX: 3.2,
+    minY: -4.0,
+    maxY: -0.6,
+    minZ: 7.0,
+    maxZ: 7.8,
+    blocksVision: false,
+    enabled: true,
+    tag: 'steam_barrier',
+    shortcutId: 'steam_valve_b1',
+  });
+  staticColliders.push({
+    id: 'col_b1_sewer_gate',
+    minX: -3.2,
+    maxX: 3.2,
+    minY: -4.0,
+    maxY: -0.6,
+    minZ: 10.05,
+    maxZ: 10.35,
+    blocksVision: false,
+    enabled: true,
+    tag: 'sewer_gate',
+    shortcutId: 'sewer_gate_b1',
+  });
+  staticColliders.push({
+    id: 'col_b1_sewer_exit',
+    minX: -1.6,
+    maxX: 1.6,
+    minY: -4.0,
+    maxY: -1.2,
+    minZ: 13.6,
+    maxZ: 14.1,
+    blocksVision: false,
+    enabled: true,
+    tag: 'exit',
+  });
+
+  // B1 Central Crypt decorative stone pillars (offset south of main E-W walk corridor!)
+  for (const [px, pz] of [
+    [-5.2, 1.5],
+    [1.6, 1.5],
+  ]) {
+    addProp({
+      id: `prop_b1_pillar_${px}_${pz}`,
+      minX: px - 0.38,
+      maxX: px + 0.38,
+      minY: -4.0,
+      maxY: 0.0,
+      minZ: pz - 0.38,
+      maxZ: pz + 0.38,
+      material: 'stoneBrick',
+      collider: true,
+      blocksVision: true,
+      tag: 'wall',
+    });
   }
 
   // =========================================================================
-  // 2. INTER-FLOOR SLAB VISION BLOCKERS (strictly below upper floor y so zero snagging)
+  // 3. 1F INTERIOR & BACKYARD PARTITION WALLS (y = 0.0..4.0)
   // =========================================================================
-  // 2F slab vision blockers: y in [3.82, 3.94], omit 1F->2F stairwell x in [5, 8], z in [-7.4, 1.5]
-  staticColliders.push(
-    {
-      id: 'col_slab_2f_west',
-      minX: -12,
-      maxX: 5.0,
-      minY: 3.82,
-      maxY: 3.94,
-      minZ: -10,
-      maxZ: 10,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_slab_2f_east',
-      minX: 8.0,
-      maxX: 12,
-      minY: 3.82,
-      maxY: 3.94,
-      minZ: -10,
-      maxZ: 10,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_slab_2f_north',
-      minX: 5.0,
-      maxX: 8.0,
-      minY: 3.82,
-      maxY: 3.94,
-      minZ: -10,
-      maxZ: -7.4,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_slab_2f_south',
-      minX: 5.0,
-      maxX: 8.0,
-      minY: 3.82,
-      maxY: 3.94,
-      minZ: 1.5,
-      maxZ: 10,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    }
-  );
-
-  // 3F slab vision blockers: y in [7.82, 7.94], omit 2F->3F stairwell x in [-8, -5], z in [-7.5, 1.4]
-  staticColliders.push(
-    {
-      id: 'col_slab_3f_west',
-      minX: -12,
-      maxX: -8.0,
-      minY: 7.82,
-      maxY: 7.94,
-      minZ: -10,
-      maxZ: 10,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_slab_3f_east',
-      minX: -5.0,
-      maxX: 12,
-      minY: 7.82,
-      maxY: 7.94,
-      minZ: -10,
-      maxZ: 10,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_slab_3f_north',
-      minX: -8.0,
-      maxX: -5.0,
-      minY: 7.82,
-      maxY: 7.94,
-      minZ: -10,
-      maxZ: -7.5,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    },
-    {
-      id: 'col_slab_3f_south',
-      minX: -8.0,
-      maxX: -5.0,
-      minY: 7.82,
-      maxY: 7.94,
-      minZ: 1.4,
-      maxZ: 10,
-      blocksVision: true,
-      enabled: true,
-      tag: 'wall',
-    }
-  );
-
-  // =========================================================================
-  // 3. 1F INTERIOR WALLS (y = 0.0 .. 3.8)
-  // =========================================================================
-  // Kitchen East Wall (x = -4.0, z in [-2.0, +9.85]), door at z = +6.0
-  addWallAlongZWithDoor(
-    'w_1f_kitchen_east',
-    -4.0,
-    -2.0,
-    9.85,
-    0.0,
-    3.8,
-    6.0,
-    DOOR_W,
-    DOOR_H,
-    'wallpaper'
-  );
-
-  // Kitchen/Storage Divider Wall (z = -2.0, x in [-11.85, -4.0]), door at x = -8.0
-  addWallAlongXWithDoor(
-    'w_1f_kitchen_north',
-    -2.0,
-    -11.85,
-    -4.0,
-    0.0,
-    3.8,
-    -8.0,
-    DOOR_W,
-    DOOR_H,
-    'wallpaper'
-  );
-
-  // Storage East Wall (x = -4.0, z in [-9.85, -2.0]), door at z = -6.0
-  addWallAlongZWithDoor(
-    'w_1f_storage_east',
-    -4.0,
-    -9.85,
-    -2.0,
-    0.0,
-    3.8,
-    -6.0,
-    DOOR_W,
-    DOOR_H,
-    'wallpaper'
-  );
-
-  // 1F->2F Stairwell Enclosure: West (x=5), East (x=8), North (z=-7); South (z=+1) OPEN!
-  // Side colliders reach 4.0 so zero vertical seam with 2F railings; North collider caps at 3.55 so climbing exit never snags!
-  addWall('w_1f_stair_west', 5.0 - WALL_HALF, 5.0 + WALL_HALF, 0.0, 3.8, -7.12, 1.0, 'wallpaper', 4.0);
-  addWall('w_1f_stair_east', 8.0 - WALL_HALF, 8.0 + WALL_HALF, 0.0, 3.8, -7.12, 1.0, 'wallpaper', 4.0);
-  addWall(
-    'w_1f_stair_north',
-    4.88,
-    8.12,
-    0.0,
-    3.8,
-    -7.0 - WALL_HALF,
-    -7.0 + WALL_HALF,
-    'wallpaper',
-    3.55
-  );
-
-  // =========================================================================
-  // 4. 2F INTERIOR WALLS & RAILINGS (y = 4.0 .. 7.8)
-  // =========================================================================
-  // 2F Master Bedroom North Wall (z = +1.0, x in [-11.85, -8.0] with door at x = -10.0)
-  addWallAlongXWithDoor(
-    'w_2f_bedroom_north_west',
-    1.0,
-    -11.85,
-    -8.0,
-    4.0,
-    7.8,
+  // Backyard West Greenhouse partition at x = -11.0 (wide broken archway at z = -14.0)
+  addWallAlongZWithOpenings(
+    'w_1f_yard_greenhouse',
+    -11.0,
+    -18.0,
     -10.0,
-    DOOR_W,
-    DOOR_H,
-    'wallpaper'
+    0.0,
+    3.6,
+    [{ center: -14.0, width: 3.2, height: 2.9 }],
+    'stoneBrick'
   );
-  // 2F->3F Stairwell South Wall (also Bedroom North Wall for x in [-8.0, -5.0]): collider caps at 7.55 for snag-free climb exit!
-  addWall(
-    'w_2f_stair_south',
-    -8.0,
-    -5.0,
-    4.0,
-    7.8,
-    1.0 - WALL_HALF,
-    1.0 + WALL_HALF,
-    'wallpaper',
-    7.55
-  );
-  // Bedroom North Wall east stub (x in [-5.0, -4.0])
-  addWall('w_2f_bedroom_north_east', -5.0, -4.0, 4.0, 7.8, 1.0 - WALL_HALF, 1.0 + WALL_HALF, 'wallpaper');
-
-  // 2F->3F Stairwell Side Walls: West (x = -8.0) & East (x = -5.0), z in [-7.0, +1.0]; North (z=-7.0) OPEN!
-  addWall('w_2f_stair_west', -8.0 - WALL_HALF, -8.0 + WALL_HALF, 4.0, 7.8, -7.0, 1.12, 'wallpaper', 8.0);
-  addWall('w_2f_stair_east', -5.0 - WALL_HALF, -5.0 + WALL_HALF, 4.0, 7.8, -7.0, 1.12, 'wallpaper', 8.0);
-
-  // 2F Master Bedroom East Wall (x = -4.0, z in [+1.0, +9.85]), door at z = +5.5
-  addWallAlongZWithDoor(
-    'w_2f_bedroom_east',
-    -4.0,
-    1.0,
-    9.85,
-    4.0,
-    7.8,
-    5.5,
-    DOOR_W,
-    DOOR_H,
-    'wallpaper'
-  );
-
-  // 2F Study West Wall (x = +4.0, z in [+2.0, +9.85]), door at z = +6.0
-  addWallAlongZWithDoor(
-    'w_2f_study_west',
-    4.0,
-    2.0,
-    9.85,
-    4.0,
-    7.8,
-    6.0,
-    DOOR_W,
-    DOOR_H,
-    'wallpaper'
-  );
-
-  // 2F Study / Bathroom Divider Wall (z = +2.0, x in [+4.0, +11.85]), door at x = +10.0
-  addWallAlongXWithDoor(
-    'w_2f_study_north',
-    2.0,
-    4.0,
-    11.85,
-    4.0,
-    7.8,
+  // Backyard East Tool Shed partition at x = +10.0 (door_1f_shed_yard at z = -14.2)
+  addWallAlongZWithOpenings(
+    'w_1f_yard_shed',
     10.0,
-    DOOR_W,
-    DOOR_H,
+    -18.0,
+    -10.0,
+    0.0,
+    3.6,
+    [{ center: -14.2, width: DOOR_W, height: DOOR_H }],
+    'darkOak'
+  );
+
+  // 1F West Wing Divider x = -10.0 (z in [-10..+14]):
+  //   door_1f_dining_foyer at z=-5.5, door_1f_kitchen_foyer at z=6.5, Crawl #3 at z=11.0
+  addWallAlongZWithOpenings(
+    'w_1f_west_div',
+    -10.0,
+    -10.0,
+    14.0,
+    0.0,
+    4.0,
+    [
+      { center: -5.5, width: DOOR_W, height: DOOR_H },
+      { center: 6.5, width: DOOR_W, height: DOOR_H },
+      { center: 11.0, width: 1.36, height: CRAWL_H, isCrawl: true },
+    ],
     'wallpaper'
   );
 
-  // 2F Bathroom West Wall (x = +8.0, z in [-5.0, +2.0]) - uses bathroom tile
-  addWall('w_2f_bath_west', 8.0 - WALL_HALF, 8.0 + WALL_HALF, 4.0, 7.8, -5.12, 2.0, 'bathroomWall');
+  // 1F West Cold Pantry / West B1 Stairwall at x = -14.6 (z in [-10..+2]):
+  //   1F Dining Fireplace Secret Door opening at z = -0.4 (width 1.72m)!
+  addWallAlongZWithOpenings(
+    'w_1f_pantry_div',
+    -14.6,
+    -10.0,
+    2.0,
+    0.0,
+    4.0,
+    [{ center: -0.4, width: DOOR_W, height: DOOR_H }],
+    'stoneBrick'
+  );
 
-  // 2F Bathroom North Wall (z = -5.0, x in [+8.0, +11.85]), door at x = +10.0
-  addWallAlongXWithDoor(
-    'w_2f_bath_north',
-    -5.0,
+  // 1F Dining <-> Kitchen Divider at z = +2.0 (x in [-18..-10]): door at x=-12.4
+  addWallAlongXWithOpenings(
+    'w_1f_kitchen_dining',
+    2.0,
+    -18.0,
+    -10.0,
+    0.0,
+    4.0,
+    [{ center: -12.4, width: DOOR_W, height: DOOR_H }],
+    'kitchenWall'
+  );
+
+  // 1F East Wing Divider x = +10.0 (z in [-10..+14]):
+  //   door_1f_chapel_foyer at z=-5.0, door_1f_garage_foyer at z=7.2
+  addWallAlongZWithOpenings(
+    'w_1f_east_div',
+    10.0,
+    -10.0,
+    14.0,
+    0.0,
+    4.0,
+    [
+      { center: -5.0, width: DOOR_W, height: DOOR_H },
+      { center: 7.2, width: DOOR_W, height: DOOR_H },
+    ],
+    'wallpaper'
+  );
+
+  // 1F Chapel <-> Garage Divider at z = +2.0 (x in [+10..+18]): door at x=12.2
+  addWallAlongXWithOpenings(
+    'w_1f_garage_chapel',
+    2.0,
+    10.0,
+    18.0,
+    0.0,
+    4.0,
+    [{ center: 12.2, width: DOOR_W, height: DOOR_H }],
+    'stoneBrick'
+  );
+
+  // 1F Stairwell Guardrails around ALL 3 B1 openings
+  //   West Pantry B1 stair (x [-17.4..-14.8], z [-8.0..-2.0]): west rail & north rail (south z=-2.0 open for entry)
+  addRailing('rail_1f_b1_west_w', -17.52, -17.36, 0.0, -8.05, -2.0);
+  addRailing('rail_1f_b1_west_n', -17.45, -14.75, 0.0, -8.12, -7.95);
+  //   East B1 stair (x [14.6..17.4], z [3.6..9.6]): west, east & south rails (north z=3.6 open for entry)
+  addRailing('rail_1f_b1_east_w', 14.48, 14.64, 0.0, 3.6, 9.65);
+  addRailing('rail_1f_b1_east_e', 17.36, 17.52, 0.0, 3.6, 9.65);
+  addRailing('rail_1f_b1_east_s', 14.55, 17.45, 0.0, 9.55, 9.72);
+  //   Backyard Shed B1 stair (x [12.0..14.8], z [-16.2..-10.4]): west/east/south rails
+  addRailing('rail_1f_shed_w', 11.88, 12.04, 0.0, -16.2, -10.35);
+  addRailing('rail_1f_shed_e', 14.76, 14.92, 0.0, -16.2, -10.35);
+  addRailing('rail_1f_shed_s', 11.95, 14.85, 0.0, -10.48, -10.32);
+
+  // =========================================================================
+  // 4. 2F INTERIOR WALLS & SERVANT WALL CAVITY (y = 4.0..8.0)
+  // =========================================================================
+  // 2F South Servant Wall Cavity Front Wall at z = +11.2 (x in [-10..+10], completely solid from Gallery!)
+  addWall('w_2f_cavity_north', -10.0, 10.0, 4.0, 8.0, 11.2 - WALL_HALF, 11.2 + WALL_HALF, 'wallpaper');
+
+  // 2F West Wing Divider x = -10.0 (z in [-10..+14]):
+  //   Crawl #4 (Nursery <-> North Hall) at z=-8.2
+  //   door_2f_master_gallery at z=6.0
+  //   Secret Door #2 (Double-Backed Wardrobe -> Servant Wall Cavity) at z=12.6
+  addWallAlongZWithOpenings(
+    'w_2f_west_div',
+    -10.0,
+    -10.0,
+    14.0,
+    4.0,
     8.0,
-    11.85,
+    [
+      { center: -8.2, width: 1.36, height: CRAWL_H, isCrawl: true },
+      { center: 6.0, width: DOOR_W, height: DOOR_H },
+      { center: 12.6, width: DOOR_W, height: DOOR_H },
+    ],
+    'wallpaper'
+  );
+
+  // 2F Nursery <-> Master Bedroom Divider at z = +2.0 (x in [-18..-10]): door at x=-13.6
+  addWallAlongXWithOpenings(
+    'w_2f_nursery_master',
+    2.0,
+    -18.0,
+    -10.0,
     4.0,
-    7.8,
+    8.0,
+    [{ center: -13.6, width: DOOR_W, height: DOOR_H }],
+    'wallpaper'
+  );
+
+  // 2F East Wing Divider x = +10.0 (z in [-10..+14]):
+  //   door_2f_trophy_north at z=-8.4
+  //   door_2f_study_gallery at z=6.5
+  //   Open hidden alcove from Servant Wall Cavity into Study South at z=12.6 (width 1.8m)
+  addWallAlongZWithOpenings(
+    'w_2f_east_div',
     10.0,
-    DOOR_W,
-    DOOR_H,
+    -10.0,
+    14.0,
+    4.0,
+    8.0,
+    [
+      { center: -8.4, width: DOOR_W, height: DOOR_H },
+      { center: 6.5, width: DOOR_W, height: DOOR_H },
+      { center: 12.6, width: 1.8, height: 2.5 },
+    ],
+    'wallpaper'
+  );
+
+  // 2F Trophy/Bathroom <-> Study Divider at z = +2.0 (x in [+10..+18]):
+  //   door_2f_trophy_study at x=12.0, Crawl #5 (Secret Room <-> Trophy) at x=15.8
+  addWallAlongXWithOpenings(
+    'w_2f_trophy_study',
+    2.0,
+    10.0,
+    18.0,
+    4.0,
+    8.0,
+    [
+      { center: 12.0, width: DOOR_W, height: DOOR_H },
+      { center: 15.8, width: 1.36, height: CRAWL_H, isCrawl: true },
+    ],
     'bathroomWall'
   );
 
-  // 2F Stairwell Opening Waist-High Railings around 1F->2F opening (x in [5, 8], z in [-7.0, +1.5]), North (z=-7.0) OPEN!
-  addRailing('rail_2f_west', 4.9, 5.1, 4.0, 5.2, -7.0, 1.6);
-  addRailing('rail_2f_east_north', 7.9, 8.1, 4.0, 5.2, -7.0, -5.0);
-  addRailing('rail_2f_south', 4.9, 8.1, 4.0, 5.2, 1.4, 1.6);
+  // 2F Study Secret Bookcase Partition at x = +14.0 (z in [+2..+10]) + closing south wall z=+10 (x in [14..18]):
+  //   Secret Door #1 (Rotating Bookcase) at z=6.5
+  addWallAlongZWithOpenings(
+    'w_2f_study_secret_div',
+    14.0,
+    2.0,
+    10.0,
+    4.0,
+    8.0,
+    [{ center: 6.5, width: DOOR_W, height: DOOR_H }],
+    'bookshelf'
+  );
+  addWall('w_2f_study_secret_south', 14.0, 18.0, 4.0, 8.0, 10.0 - WALL_HALF, 10.0 + WALL_HALF, 'bookshelf');
+
+  // 2F Guardrails around 1F->2F West & East Stairwells (open on north z=-6.5 where players exit at 2F)
+  //   West Stair (x [-9.6..-6.8], z [-6.5..1.5]): west, east & south rails
+  addRailing('rail_2f_wstair_w', -9.72, -9.56, 4.0, -6.5, 1.55);
+  addRailing('rail_2f_wstair_e', -6.88, -6.72, 4.0, -6.5, 1.55);
+  addRailing('rail_2f_wstair_s', -9.65, -6.75, 4.0, 1.45, 1.62);
+  //   East Stair (x [6.2..9.2], z [-6.5..1.5]): west, east & south rails
+  addRailing('rail_2f_estair_w', 6.12, 6.28, 4.0, -6.5, 1.55);
+  addRailing('rail_2f_estair_e', 9.16, 9.32, 4.0, -6.5, 1.55);
+  addRailing('rail_2f_estair_s', 6.15, 9.25, 4.0, 1.45, 1.62);
 
   // =========================================================================
-  // 5. 3F INTERIOR WALLS & RAILINGS (y = 8.0 .. 11.6)
+  // 5. 3F INTERIOR WALLS & COLLAPSED CHASM (y = 8.0..11.8)
   // =========================================================================
-  // 3F Electrical Room West Wall (x = +3.0, z in [-9.85, +1.0]), door at z = -4.5
-  addWallAlongZWithDoor(
-    'w_3f_elec_west',
-    3.0,
-    -9.85,
-    1.0,
+  // 3F West Wing Partition x = -3.0 (z in [-10..+14]):
+  //   Open north arch at z=-8.4 (clear of west stair!), door_3f_west_bridge at z=2.4; solid along chasm & vault!
+  addWallAlongZWithOpenings(
+    'w_3f_west_div',
+    -3.0,
+    -10.0,
+    14.0,
     8.0,
-    11.6,
-    -4.5,
-    DOOR_W,
-    DOOR_H,
+    11.8,
+    [
+      { center: -8.4, width: 2.2, height: 2.8 },
+      { center: 2.4, width: DOOR_W, height: DOOR_H },
+    ],
     'atticWall'
   );
 
-  // 3F Electrical Room South Wall (z = +1.0, x in [+3.0, +11.85]), door at x = +7.5
-  addWallAlongXWithDoor(
-    'w_3f_elec_south',
-    1.0,
-    3.0,
-    11.85,
+  // 3F East Wing Partition x = +5.0 (z in [-10..+14]):
+  //   Crawl #6 (North Attic Vent) at z=-8.6, door_3f_elec_west at z=-2.0; solid along chasm & vault!
+  addWallAlongZWithOpenings(
+    'w_3f_east_div',
+    5.0,
+    -10.0,
+    14.0,
     8.0,
-    11.6,
-    7.5,
-    DOOR_W,
-    DOOR_H,
+    11.8,
+    [
+      { center: -8.6, width: 1.36, height: CRAWL_H, isCrawl: true },
+      { center: -2.0, width: DOOR_W, height: DOOR_H },
+    ],
     'atticWall'
   );
 
-  // 3F Attic Tool Area West Wall (x = +3.0, z in [+1.0, +9.85]), WIDE OPEN ARCHWAY at z = +5.5 (width 2.4m, height 2.7m)
-  addWallAlongZWithDoor(
-    'w_3f_attic_west',
-    3.0,
-    1.0,
-    9.85,
-    8.0,
-    11.6,
-    5.5,
-    2.4,
-    2.7,
-    'atticWall'
-  );
+  // 3F Stairwell Guardrails:
+  //   West Attic Stair (x [-5.8..-3.0], z [-7.2..0.8]) — exits south at z=+0.8!
+  addRailing('rail_3f_wstair_w', -5.92, -5.76, 8.0, -7.25, 0.8);
+  addRailing('rail_3f_wstair_n', -5.85, -3.0, 8.0, -7.32, -7.15);
+  //   East Attic Stair (x [10.6..13.2], z [-7.2..-1.2]) — exits north at z=-7.2!
+  addRailing('rail_3f_estair_w', 10.48, 10.64, 8.0, -7.2, -1.15);
+  addRailing('rail_3f_estair_e', 13.16, 13.32, 8.0, -7.2, -1.15);
+  addRailing('rail_3f_estair_s', 10.55, 13.25, 8.0, -1.28, -1.12);
 
-  // 3F Stairwell Opening Waist-High Railings around 2F->3F opening (x in [-8, -5], z in [-7.5, +1.0]), South (z=+1.0) OPEN!
-  addRailing('rail_3f_west', -8.1, -7.9, 8.0, 9.2, -7.6, 1.0);
-  addRailing('rail_3f_east', -5.1, -4.9, 8.0, 9.2, -7.6, 1.0);
-  addRailing('rail_3f_north', -8.1, -4.9, 8.0, 9.2, -7.6, -7.4);
+  // 3F Collapsed Chasm Rim Railings (x [-3.0..5.0], z [4.8..9.4]):
+  //   Leave bridge crossing gap at x in [-0.8, 2.0] on North (z=4.8) & South (z=9.4) rims!
+  addRailing('rail_3f_chasm_n_w', -2.95, -0.8, 8.0, 4.7, 4.86);
+  addRailing('rail_3f_chasm_n_e', 2.0, 4.95, 8.0, 4.7, 4.86);
+  addRailing('rail_3f_chasm_s_w', -2.95, -0.8, 8.0, 9.34, 9.5);
+  addRailing('rail_3f_chasm_s_e', 2.0, 4.95, 8.0, 9.34, 9.5);
+  // Invisible safety gate across bridge crossing UNTIL wooden plank is placed (prevents accidental pit fall!)
+  staticColliders.push({
+    id: 'col_3f_chasm_bridge_gate',
+    minX: -0.9,
+    maxX: 2.1,
+    minY: 8.0,
+    maxY: 10.2,
+    minZ: 4.75,
+    maxZ: 9.45,
+    blocksVision: false,
+    enabled: true,
+    tag: 'chasm_gate',
+    shortcutId: 'plank_bridge_3f',
+  });
 
   // =========================================================================
-  // 6. DOOR COLLIDERS (initial state = closed, toggled dynamically by setDoorOpen/update)
+  // 6. INTER-FLOOR SLAB LOS COLLIDERS (with automatic 0.55m stairhead trim)
   // =========================================================================
-  for (const d of doors) {
-    const halfW = d.width / 2;
-    const halfT = 0.08;
-    const minX = d.axis === 'x' ? d.centerPos.x - halfW : d.centerPos.x - halfT;
-    const maxX = d.axis === 'x' ? d.centerPos.x + halfW : d.centerPos.x + halfT;
-    const minZ = d.axis === 'z' ? d.centerPos.z - halfW : d.centerPos.z - halfT;
-    const maxZ = d.axis === 'z' ? d.centerPos.z + halfW : d.centerPos.z + halfT;
-
+  for (const slab of floorSlabs) {
+    if (slab.floor === 0) continue;
+    let minZ = slab.minZ;
+    let maxZ = slab.maxZ;
+    // Trim any slab edge directly abutting the TOP (endCoord) of a staircase rising to this floor
+    for (const sl of slopes) {
+      if (sl.toFloor !== slab.floor) continue;
+      const xOverlap = Math.min(slab.maxX, sl.maxX) - Math.max(slab.minX, sl.minX);
+      if (xOverlap <= 0.1) continue;
+      if (Math.abs(slab.maxZ - sl.endCoord) < 0.08) {
+        maxZ = Math.min(maxZ, sl.endCoord - 0.8);
+      }
+      if (Math.abs(slab.minZ - sl.endCoord) < 0.08) {
+        minZ = Math.max(minZ, sl.endCoord + 0.8);
+      }
+    }
+    if (maxZ <= minZ + 0.05) continue;
     staticColliders.push({
-      id: d.colliderId,
-      minX,
-      maxX,
-      minY: d.hingePos.y,
-      maxY: d.hingePos.y + d.height,
+      id: `col_vis_${slab.id}`,
+      minX: slab.minX,
+      maxX: slab.maxX,
+      minY: slab.y - 0.18,
+      maxY: slab.y - 0.02,
       minZ,
       maxZ,
+      blocksVision: true,
+      enabled: true,
+      tag: 'wall',
+    });
+  }
+
+  // =========================================================================
+  // 7. DOOR, DRAWER, HIDE-SPOT, SECRET-DOOR & BOARDED-SHORTCUT COLLIDERS
+  // =========================================================================
+  for (const d of doors) {
+    const half = d.width * 0.5;
+    const pad = 0.08;
+    const floorY = (d.floor - 1) * 4.0;
+    staticColliders.push({
+      id: d.colliderId,
+      minX: d.axis === 'x' ? d.centerPos.x - half : d.centerPos.x - pad,
+      maxX: d.axis === 'x' ? d.centerPos.x + half : d.centerPos.x + pad,
+      minY: floorY,
+      maxY: floorY + d.height,
+      minZ: d.axis === 'z' ? d.centerPos.z - half : d.centerPos.z - pad,
+      maxZ: d.axis === 'z' ? d.centerPos.z + half : d.centerPos.z + pad,
       blocksVision: true,
       enabled: true,
       tag: 'door',
@@ -2024,342 +806,539 @@ export function buildManorLayoutData(): ManorLayoutData {
     });
   }
 
-  // =========================================================================
-  // 7. WARDROBE & UNDER-FURNITURE HIDING SPOT COLLIDERS
-  // =========================================================================
-  for (const h of hideSpots) {
-    if (h.type === 'wardrobe' && h.wardrobeCenter) {
-      const c = h.wardrobeCenter;
-      const facingZ = Math.abs(Math.cos(h.wardrobeRotY ?? 0)) > 0.5;
-      const halfX = facingZ ? 0.65 : 0.54;
-      const halfZ = facingZ ? 0.54 : 0.65;
-      staticColliders.push({
-        id: `col_${h.id}`,
-        minX: c.x - halfX,
-        maxX: c.x + halfX,
-        minY: c.y,
-        maxY: c.y + 2.32,
-        minZ: c.z - halfZ,
-        maxZ: c.z + halfZ,
-        blocksVision: true,
-        enabled: true,
-        tag: 'wardrobe',
-      });
-    } else if (h.type === 'bed' && h.furnitureBox) {
-      const b = h.furnitureBox;
-      const floorY = Math.floor(h.insidePos.y / 4.0) * 4.0;
-      staticColliders.push({
-        id: `col_${h.id}_body`,
-        minX: b.minX,
-        maxX: b.maxX,
-        minY: floorY,
-        maxY: b.maxY + 0.32,
-        minZ: b.minZ,
-        maxZ: b.maxZ,
-        blocksVision: true,
-        enabled: true,
-        tag: 'furniture',
-      });
-    } else if (h.type === 'under_furniture' && h.furnitureBox) {
-      const b = h.furnitureBox;
-      const floorY = h.insidePos.y;
-      // Solid elevated tabletop/mattress blocks standing movement & downward LOS while leaving crouch crawlspace underneath
-      staticColliders.push({
-        id: `col_${h.id}_top`,
-        minX: b.minX,
-        maxX: b.maxX,
-        minY: b.minY,
-        maxY: b.maxY,
-        minZ: b.minZ,
-        maxZ: b.maxZ,
-        blocksVision: true,
-        enabled: true,
-        tag: 'furniture',
-      });
-      // Four thin corner legs so crouch passages remain wide open on all sides
-      const leg = 0.11;
-      const legCoords = [
-        { lx: b.minX + leg * 0.6, lz: b.minZ + leg * 0.6 },
-        { lx: b.maxX - leg * 0.6, lz: b.minZ + leg * 0.6 },
-        { lx: b.minX + leg * 0.6, lz: b.maxZ - leg * 0.6 },
-        { lx: b.maxX - leg * 0.6, lz: b.maxZ - leg * 0.6 },
-      ];
-      legCoords.forEach((pt, idx) => {
-        staticColliders.push({
-          id: `col_${h.id}_leg_${idx}`,
-          minX: pt.lx - leg / 2,
-          maxX: pt.lx + leg / 2,
-          minY: floorY,
-          maxY: b.minY,
-          minZ: pt.lz - leg / 2,
-          maxZ: pt.lz + leg / 2,
-          blocksVision: false,
-          enabled: true,
-          tag: 'furniture',
-        });
-      });
-    }
-  }
-
-  // =========================================================================
-  // 8. DRAWER CABINET COLLIDERS (Visuals built in ManorWorld with animated sliding drawer)
-  // =========================================================================
   for (const dr of drawers) {
-    const b = dr.cabinetBox;
     staticColliders.push({
-      id: `col_${dr.id}_cabinet`,
-      minX: b.minX,
-      maxX: b.maxX,
-      minY: b.minY,
-      maxY: b.maxY,
-      minZ: b.minZ,
-      maxZ: b.maxZ,
+      id: `col_${dr.id}`,
+      ...dr.cabinetBox,
       blocksVision: false,
       enabled: true,
       tag: 'furniture',
     });
   }
 
-  // =========================================================================
-  // 9. SEALED CRATE & MAIN EXIT COLLIDERS
-  // =========================================================================
-  staticColliders.push(
+  for (const hs of hideSpots) {
+    if (hs.type === 'wardrobe' && hs.wardrobeCenter) {
+      const floorY = (hs.floor - 1) * 4.0;
+      const rot = hs.wardrobeRotY ?? 0;
+      const alongX = Math.abs(Math.sin(rot)) < 0.5;
+      const hw = alongX ? 0.65 : 0.44;
+      const hd = alongX ? 0.44 : 0.65;
+      staticColliders.push({
+        id: `col_${hs.id}`,
+        minX: hs.wardrobeCenter.x - hw,
+        maxX: hs.wardrobeCenter.x + hw,
+        minY: floorY,
+        maxY: floorY + 2.35,
+        minZ: hs.wardrobeCenter.z - hd,
+        maxZ: hs.wardrobeCenter.z + hd,
+        blocksVision: true,
+        enabled: true,
+        tag: 'wardrobe',
+      });
+    } else if (hs.furnitureBox) {
+      staticColliders.push({
+        id: `col_${hs.id}`,
+        ...hs.furnitureBox,
+        blocksVision: hs.type === 'bed',
+        enabled: true,
+        tag: 'furniture',
+      });
+    }
+  }
+
+  // --- 3 Secret Doors ---
+  const secretDoors: SecretBookcaseDef[] = [
     {
-      id: 'col_sealed_crate',
-      minX: 8.9,
-      maxX: 10.1,
-      minY: 4.0,
-      maxY: 4.95,
-      minZ: 7.25,
-      maxZ: 8.35,
-      blocksVision: false,
-      enabled: true,
-      tag: 'crate',
+      id: 'secret_bookcase_2f',
+      name: '2F 书房旋转书柜',
+      floor: 2,
+      hingePos: { x: 14.0, y: 4.0, z: 6.5 - DOOR_W * 0.5 },
+      centerPos: { x: 14.0, y: 5.25, z: 6.5 },
+      width: DOOR_W,
+      height: DOOR_H,
+      depth: 0.34,
+      colliderId: 'col_secret_bookcase_2f',
+      axis: 'z',
+      style: 'bookcase',
+      openYawDelta: 1.52,
     },
     {
-      id: 'col_exit_door',
-      minX: -1.1,
-      maxX: 1.1,
-      minY: 0.0,
-      maxY: 2.85,
-      minZ: 9.6,
-      maxZ: 9.95,
+      id: 'secret_fireplace_1f',
+      name: '1F 餐厅壁炉暗门',
+      floor: 1,
+      hingePos: { x: -14.6, y: 0.0, z: -0.4 - DOOR_W * 0.5 },
+      centerPos: { x: -14.6, y: 1.25, z: -0.4 },
+      width: DOOR_W,
+      height: DOOR_H,
+      depth: 0.32,
+      colliderId: 'col_secret_fireplace_1f',
+      axis: 'z',
+      style: 'fireplace',
+      openYawDelta: -1.52,
+    },
+    {
+      id: 'secret_wardrobe_cavity_2f',
+      name: '2F 主卧双面衣柜暗门',
+      floor: 2,
+      hingePos: { x: -10.0, y: 4.0, z: 12.6 - DOOR_W * 0.5 },
+      centerPos: { x: -10.0, y: 5.25, z: 12.6 },
+      width: DOOR_W,
+      height: DOOR_H,
+      depth: 0.34,
+      colliderId: 'col_secret_wardrobe_cavity_2f',
+      axis: 'z',
+      style: 'wardrobe_panel',
+      openYawDelta: 1.52,
+    },
+  ];
+  for (const sd of secretDoors) {
+    const half = sd.width * 0.5;
+    const floorY = (sd.floor - 1) * 4.0;
+    staticColliders.push({
+      id: sd.colliderId,
+      minX: sd.centerPos.x - 0.18,
+      maxX: sd.centerPos.x + 0.18,
+      minY: floorY,
+      maxY: floorY + sd.height,
+      minZ: sd.centerPos.z - half,
+      maxZ: sd.centerPos.z + half,
       blocksVision: true,
       enabled: true,
-      tag: 'exit',
-    }
+      tag: 'secret_door',
+      shortcutId: sd.id,
+    });
+  }
+
+  // --- 3 Boarded Shortcuts ---
+  const boardedShortcuts: BoardedShortcutDef[] = [
+    {
+      id: 'boarded_backyard_door',
+      name: '1F 后院木板封门',
+      floor: 1,
+      room: '1F 挑空中央大厅',
+      centerPos: { x: 0.0, y: 1.25, z: -10.0 },
+      width: 2.0,
+      height: DOOR_H,
+      axis: 'x',
+      colliderId: 'col_boarded_backyard_door',
+    },
+    {
+      id: 'boarded_shed_cellar',
+      name: '1F 工具棚地阶封板',
+      floor: 1,
+      room: '1F 后院工具棚',
+      centerPos: { x: 13.4, y: 1.25, z: -16.15 },
+      width: 2.6,
+      height: 2.4,
+      axis: 'x',
+      colliderId: 'col_boarded_shed_cellar',
+    },
+    {
+      id: 'boarded_east_attic',
+      name: '2F 东阁楼窄梯封板',
+      floor: 2,
+      room: '2F 浴室与藏品室',
+      centerPos: { x: 11.9, y: 5.25, z: -1.15 },
+      width: 2.4,
+      height: 2.4,
+      axis: 'x',
+      colliderId: 'col_boarded_east_attic',
+    },
+  ];
+  for (const bs of boardedShortcuts) {
+    const hw = bs.axis === 'x' ? bs.width * 0.5 : 0.14;
+    const hd = bs.axis === 'z' ? bs.width * 0.5 : 0.14;
+    const floorY = (bs.floor - 1) * 4.0;
+    staticColliders.push({
+      id: bs.colliderId,
+      minX: bs.centerPos.x - hw,
+      maxX: bs.centerPos.x + hw,
+      minY: floorY,
+      maxY: floorY + bs.height,
+      minZ: bs.centerPos.z - hd,
+      maxZ: bs.centerPos.z + hd,
+      blocksVision: true,
+      enabled: true,
+      tag: 'boarded',
+      shortcutId: bs.id,
+    });
+  }
+
+  // --- Vertical Escape Chute Shaft & Rim Colliders (aligns physics with visual openings) ---
+  //   1) 3F -> 1F NE Chute (x [15.8, 17.4], z [-9.4, -7.8]): solid shaft on 2F, waist rim on 3F
+  staticColliders.push(
+    {
+      id: 'col_chute_ne_shaft_2f',
+      minX: 15.8,
+      maxX: 17.4,
+      minY: 4.0,
+      maxY: 8.0,
+      minZ: -9.4,
+      maxZ: -7.8,
+      blocksVision: true,
+      enabled: true,
+      tag: 'wall',
+    },
+    {
+      id: 'col_chute_ne_rim_3f',
+      minX: 15.8,
+      maxX: 17.4,
+      minY: 8.0,
+      maxY: 9.1,
+      minZ: -9.4,
+      maxZ: -7.8,
+      blocksVision: false,
+      enabled: true,
+      tag: 'railing',
+    },
+    // 2) 2F -> B1 SW Laundry Chute (x [-17.4, -15.8], z [11.8, 13.4]): solid shaft on 1F, waist rim on 2F
+    {
+      id: 'col_chute_sw_shaft_1f',
+      minX: -17.4,
+      maxX: -15.8,
+      minY: 0.0,
+      maxY: 4.0,
+      minZ: 11.8,
+      maxZ: 13.4,
+      blocksVision: true,
+      enabled: true,
+      tag: 'wall',
+    },
+    {
+      id: 'col_chute_sw_rim_2f',
+      minX: -17.4,
+      maxX: -15.8,
+      minY: 4.0,
+      maxY: 5.1,
+      minZ: 11.8,
+      maxZ: 13.4,
+      blocksVision: false,
+      enabled: true,
+      tag: 'railing',
+    },
   );
 
+  // --- Interactive Puzzle Rig Colliders (Crate, Safe, Well, Display Case) ---
+  const sealedCratePos: Vec3Like = { x: 12.2, y: 4.0, z: 9.2 };
+  const sealedCrateKeyAnchor: Vec3Like = { x: 12.2, y: 4.56, z: 9.2 };
+  staticColliders.push({
+    id: 'col_sealed_crate_2f',
+    minX: 11.65,
+    maxX: 12.75,
+    minY: 4.0,
+    maxY: 4.95,
+    minZ: 8.65,
+    maxZ: 9.75,
+    blocksVision: false,
+    enabled: true,
+    tag: 'crate',
+  });
+
+  const safePos: Vec3Like = { x: -2.0, y: -4.0, z: -9.15 };
+  staticColliders.push({
+    id: 'col_b1_cast_safe',
+    minX: -2.55,
+    maxX: -1.45,
+    minY: -4.0,
+    maxY: -2.75,
+    minZ: -9.7,
+    maxZ: -8.6,
+    blocksVision: true,
+    enabled: true,
+    tag: 'safe',
+  });
+
+  const wellPos: Vec3Like = { x: -4.5, y: 0.0, z: -14.2 };
+  staticColliders.push({
+    id: 'col_1f_backyard_well',
+    minX: -5.45,
+    maxX: -3.55,
+    minY: 0.0,
+    maxY: 1.25,
+    minZ: -15.15,
+    maxZ: -13.25,
+    blocksVision: false,
+    enabled: true,
+    tag: 'furniture',
+  });
+
+  const displayCasePos: Vec3Like = { x: 16.6, y: 4.0, z: -3.8 };
+  staticColliders.push({
+    id: 'col_2f_display_case',
+    minX: 16.05,
+    maxX: 17.15,
+    minY: 4.0,
+    maxY: 5.9,
+    minZ: -4.35,
+    maxZ: -3.25,
+    blocksVision: false,
+    enabled: true,
+    tag: 'display_case',
+  });
+
   // =========================================================================
-  // 10. STATIC ATMOSPHERIC FURNITURE & ITEM SUPPORT SURFACES
+  // 8. STATIC FURNITURE & PROPS (100% physical support for ALL open item spawns!)
   // =========================================================================
-  // 1F Kitchen West Counter (supports crowbar spawn 1 at -10.8, 0.95, +7.2)
-  addProp({
-    id: 'prop_1f_kitchen_counter',
-    minX: -11.82,
-    maxX: -10.52,
-    minY: 0.0,
-    maxY: 0.9,
-    minZ: 5.5,
-    maxZ: 9.2,
-    material: 'darkOak',
-    collider: true,
-    blocksVision: false,
-  });
+  const addTable = (
+    id: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    w: number,
+    h: number,
+    d: number,
+    material: PropBoxDef['material'] = 'darkOak'
+  ) => {
+    addProp({
+      id,
+      minX: cx - w * 0.5,
+      maxX: cx + w * 0.5,
+      minY: floorY,
+      maxY: floorY + h,
+      minZ: cz - d * 0.5,
+      maxZ: cz + d * 0.5,
+      material,
+      collider: true,
+      blocksVision: false,
+    });
+  };
 
-  // 1F Kitchen SE Corner Shelf (supports crowbar spawn 2 at -5.2, 0.95, +8.2)
+  // --- B1 Props (10 item supports + Boiler Furnace) ---
+  addTable('prop_b1_dungeon_bench', -12.6, -4.0, -8.9, 1.5, 0.78, 0.9, 'stoneBrick');
+  addTable('prop_b1_dungeon_crate', -9.4, -4.0, -1.8, 0.95, 0.8, 0.95, 'crateWood');
+  addTable('prop_b1_laundry_table', -13.0, -4.0, 12.9, 1.8, 0.95, 0.95, 'darkOak');
+  addTable('prop_b1_wine_rack', -10.5, -4.0, 7.5, 1.2, 0.88, 1.4, 'darkOak');
+  addTable('prop_b1_crypt_altar', 2.2, -4.0, 2.6, 1.2, 0.85, 0.9, 'stoneBrick');
+  addTable('prop_b1_vault_side_table', 2.2, -4.0, -8.9, 1.3, 0.9, 0.9, 'rustedIron');
+  addTable('prop_b1_boiler_bench', 8.2, -4.0, -8.9, 1.6, 0.92, 0.9, 'rustedIron');
+  addTable('prop_b1_boiler_rack', 11.4, -4.0, -2.0, 1.3, 0.9, 0.9, 'rustedIron');
+  addTable('prop_b1_coal_table', 9.2, -4.0, 12.9, 1.6, 0.92, 0.95, 'crateWood');
+  addTable('prop_b1_garage_pit_bench', 11.8, -4.0, 6.0, 1.4, 0.88, 0.95, 'rustedIron');
+  // B1 Boiler Main Furnace Body against east wall
   addProp({
-    id: 'prop_1f_kitchen_shelf',
-    minX: -5.85,
-    maxX: -4.55,
-    minY: 0.0,
-    maxY: 0.9,
-    minZ: 7.8,
-    maxZ: 9.65,
-    material: 'darkOak',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 1F Storage Crate (supports crowbar spawn 3 at -10.5, 0.95, -8.5)
-  addProp({
-    id: 'prop_1f_storage_crate',
-    minX: -11.15,
-    maxX: -9.85,
-    minY: 0.0,
-    maxY: 0.9,
-    minZ: -9.15,
-    maxZ: -7.85,
-    material: 'crateWood',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 1F Storage North Rack
-  addProp({
-    id: 'prop_1f_storage_rack',
-    minX: -7.8,
-    maxX: -5.2,
-    minY: 0.0,
-    maxY: 2.05,
-    minZ: -9.8,
-    maxZ: -8.9,
-    material: 'crateWood',
-    collider: true,
-    blocksVision: true,
-  });
-
-  // 1F North Corridor Grandfather Clock (flush against north wall)
-  addProp({
-    id: 'prop_1f_grandfather_clock',
-    minX: -0.4,
-    maxX: 0.4,
-    minY: 0.0,
-    maxY: 2.55,
-    minZ: -9.82,
-    maxZ: -9.22,
-    material: 'darkOak',
-    collider: true,
-    blocksVision: true,
-  });
-
-  // 1F East Wing Console Table (flush against east wall)
-  addProp({
-    id: 'prop_1f_east_console',
-    minX: 11.0,
-    maxX: 11.82,
-    minY: 0.0,
-    maxY: 0.92,
-    minZ: -3.2,
-    maxZ: -0.8,
-    material: 'darkOak',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 2F Bathroom Vanity Shelf (supports fuse spawn 3 at +11.2, 4.95, -1.5)
-  addProp({
-    id: 'prop_2f_bath_vanity',
-    minX: 10.85,
-    maxX: 11.82,
-    minY: 4.0,
-    maxY: 4.9,
-    minZ: -2.5,
-    maxZ: -0.5,
-    material: 'porcelain',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 2F Bathroom Rusty Bathtub (flush against west bathroom wall)
-  addProp({
-    id: 'prop_2f_bath_tub',
-    minX: 8.15,
-    maxX: 8.98,
-    minY: 4.0,
-    maxY: 4.68,
-    minZ: -3.2,
-    maxZ: -1.0,
-    material: 'porcelain',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 2F Study East Bookshelf (flush against east wall)
-  addProp({
-    id: 'prop_2f_study_bookshelf',
-    minX: 11.15,
-    maxX: 11.82,
-    minY: 4.0,
-    maxY: 6.45,
-    minZ: 3.4,
-    maxZ: 6.4,
-    material: 'darkOak',
-    collider: true,
-    blocksVision: true,
-  });
-
-  // 3F Electrical Room Transformer Cabinet (SE corner of Elec room)
-  addProp({
-    id: 'prop_3f_elec_transformer',
-    minX: 10.75,
-    maxX: 11.82,
-    minY: 8.0,
-    maxY: 10.1,
-    minZ: -8.2,
-    maxZ: -5.4,
+    id: 'prop_b1_boiler_furnace',
+    minX: 16.2,
+    maxX: 17.8,
+    minY: -4.0,
+    maxY: -1.1,
+    minZ: -5.4,
+    maxZ: -2.8,
     material: 'rustedIron',
     collider: true,
     blocksVision: true,
   });
 
-  // 3F Attic Tool Workbench 1 (supports bolt_cutters spawn 1 at +10.8, 8.95, +4.0)
+  // --- 1F Main House Props (12 item supports + Vintage Dusty Car + Grandfather Clock) ---
+  addTable('prop_1f_kitchen_counter_w', -17.1, 0.0, 6.2, 1.1, 0.96, 2.8, 'darkOak');
+  addTable('prop_1f_kitchen_counter_s', -11.4, 0.0, 12.9, 1.5, 0.96, 0.95, 'darkOak');
+  addTable('prop_1f_dining_sideboard', -11.0, 0.0, -8.9, 1.15, 0.92, 0.9, 'darkOak');
+  addTable('prop_1f_dining_sideboard_s', -11.0, 0.0, -1.4, 1.15, 0.92, 0.9, 'darkOak');
+  addTable('prop_1f_foyer_west_table', -8.8, 0.0, 4.2, 1.0, 0.92, 1.4, 'darkOak');
+  addTable('prop_1f_foyer_east_table', 8.8, 0.0, 4.2, 1.0, 0.92, 1.4, 'darkOak');
+  addTable('prop_1f_foyer_north_table', 3.4, 0.0, -9.1, 1.5, 0.92, 0.85, 'darkOak');
+  addTable('prop_1f_chapel_altar', 17.1, 0.0, -2.4, 1.1, 0.98, 2.4, 'darkOak');
+  addTable('prop_1f_chapel_pew', 13.6, 0.0, -5.0, 0.9, 0.56, 2.6, 'darkOak');
+  // 1F Garage Vintage Dusty Car (hood + cabin + trunk top at y=0.94!)
   addProp({
-    id: 'prop_3f_workbench_1',
-    minX: 10.3,
-    maxX: 11.82,
-    minY: 8.0,
-    maxY: 8.9,
-    minZ: 2.8,
-    maxZ: 5.2,
-    material: 'crateWood',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 3F Attic Tool Workbench 2 (supports bolt_cutters spawn 2 at +10.8, 8.95, +8.2)
-  addProp({
-    id: 'prop_3f_workbench_2',
-    minX: 10.3,
-    maxX: 11.82,
-    minY: 8.0,
-    maxY: 8.9,
-    minZ: 7.0,
-    maxZ: 9.4,
-    material: 'crateWood',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 3F Attic Tool Shelf (supports bolt_cutters spawn 3 at +5.5, 8.95, +8.5)
-  addProp({
-    id: 'prop_3f_tool_shelf',
-    minX: 4.7,
-    maxX: 6.3,
-    minY: 8.0,
-    maxY: 8.9,
-    minZ: 8.0,
-    maxZ: 9.6,
-    material: 'darkOak',
-    collider: true,
-    blocksVision: false,
-  });
-
-  // 3F Attic Junk Crates (tucked in SW corner, well clear of walkways)
-  addProp({
-    id: 'prop_3f_junk_crate_sw_1',
-    minX: -11.8,
-    maxX: -10.2,
-    minY: 8.0,
-    maxY: 9.15,
-    minZ: 7.8,
-    maxZ: 9.65,
-    material: 'crateWood',
+    id: 'prop_1f_garage_car_trunk',
+    minX: 11.2,
+    maxX: 13.2,
+    minY: 0.0,
+    maxY: 0.94,
+    minZ: 9.2,
+    maxZ: 12.9,
+    material: 'rustedIron',
     collider: true,
     blocksVision: false,
   });
   addProp({
-    id: 'prop_3f_junk_crate_sw_2',
-    minX: -11.6,
-    maxX: -10.5,
-    minY: 9.15,
-    maxY: 10.05,
-    minZ: 8.2,
-    maxZ: 9.3,
-    material: 'crateWood',
+    id: 'prop_1f_garage_car_cabin',
+    minX: 11.35,
+    maxX: 13.05,
+    minY: 0.94,
+    maxY: 1.72,
+    minZ: 10.0,
+    maxZ: 11.75,
+    material: 'rustedIron',
     collider: true,
     blocksVision: true,
   });
+  addTable('prop_1f_garage_workbench', 11.2, 0.0, 4.4, 1.2, 0.96, 1.5, 'crateWood');
+  addTable('prop_1f_garage_rack', 15.8, 0.0, 12.9, 1.5, 0.92, 0.9, 'rustedIron');
+  // 1F Grandfather Clock in North Foyer (clear of Backyard door at x=0!)
+  addProp({
+    id: 'prop_1f_grandfather_clock',
+    minX: -3.45,
+    maxX: -2.65,
+    minY: 0.0,
+    maxY: 2.55,
+    minZ: -9.8,
+    maxZ: -9.2,
+    material: 'darkOak',
+    collider: true,
+    blocksVision: true,
+  });
+
+  // --- 1F Backyard Props (6 item supports) ---
+  addTable('prop_1f_greenhouse_bench_w', -17.0, 0.0, -14.2, 1.1, 0.92, 2.4, 'crateWood');
+  addTable('prop_1f_greenhouse_bench_n', -14.2, 0.0, -17.1, 2.0, 0.92, 1.0, 'crateWood');
+  addTable('prop_1f_yard_stone_bench_w', -8.6, 0.0, -16.8, 1.8, 0.56, 0.9, 'stoneBrick');
+  addTable('prop_1f_yard_stone_bench_e', 6.4, 0.0, -16.8, 1.8, 0.56, 0.9, 'stoneBrick');
+  addTable('prop_1f_shed_bench', 17.0, 0.0, -12.4, 1.1, 0.94, 2.0, 'crateWood');
+  addTable('prop_1f_shed_crate', 16.8, 0.0, -17.0, 1.0, 0.78, 1.0, 'crateWood');
+
+  // --- 2F Props (11 item supports + Bathtub + Crib) ---
+  addTable('prop_2f_master_nightstand', -17.1, 4.0, 7.4, 0.95, 0.86, 0.95, 'darkOak');
+  addTable('prop_2f_master_vanity', -11.3, 4.0, 3.2, 1.1, 0.92, 1.1, 'darkOak');
+  addTable('prop_2f_nursery_table', -14.2, 4.0, -4.2, 1.3, 0.82, 1.1, 'darkOak');
+  addTable('prop_2f_nursery_shelf', -11.2, 4.0, -1.6, 1.1, 0.88, 1.1, 'crateWood');
+  addTable('prop_2f_gallery_table_n', 2.2, 4.0, -9.1, 1.6, 0.92, 0.9, 'darkOak');
+  addTable('prop_2f_gallery_table_s', -4.6, 4.0, 10.2, 1.5, 0.92, 0.9, 'darkOak');
+  addTable('prop_2f_cavity_crate', 0.0, 4.0, 13.0, 1.1, 0.78, 0.95, 'crateWood');
+  addTable('prop_2f_study_table', 11.4, 4.0, 4.2, 1.2, 0.92, 1.2, 'darkOak');
+  addTable('prop_2f_secret_room_pedestal', 16.9, 4.0, 6.4, 1.0, 0.92, 1.1, 'darkOak');
+  addTable('prop_2f_bath_vanity', 16.9, 4.0, -1.4, 1.0, 0.92, 1.6, 'porcelain');
+  addTable('prop_2f_trophy_table', 14.5, 4.0, -0.6, 1.2, 0.92, 1.0, 'darkOak');
+  // 2F Porcelain Bathtub along east wall north
+  addProp({
+    id: 'prop_2f_bathtub',
+    minX: 16.5,
+    maxX: 17.7,
+    minY: 4.0,
+    maxY: 4.82,
+    minZ: -6.8,
+    maxZ: -5.2,
+    material: 'porcelain',
+    collider: true,
+    blocksVision: false,
+  });
+
+  // --- 3F Props (8 open item supports + 3F Secret Vault Pedestal + Clockwork Frame) ---
+  addTable('prop_3f_west_clock_table', -16.8, 8.0, -6.2, 1.2, 0.92, 1.6, 'crateWood');
+  addTable('prop_3f_west_crate_n', -12.2, 8.0, -8.9, 1.2, 0.78, 1.0, 'crateWood');
+  addTable('prop_3f_west_table_s', -9.5, 8.0, 9.2, 1.6, 0.92, 1.1, 'darkOak');
+  addTable('prop_3f_north_bridge_crate', 1.4, 8.0, -6.2, 1.1, 0.78, 1.0, 'crateWood');
+  addTable('prop_3f_east_tool_bench', 8.2, 8.0, 9.4, 1.6, 0.94, 1.1, 'crateWood');
+  addTable('prop_3f_east_elec_table', 16.8, 8.0, 6.2, 1.1, 0.92, 1.4, 'rustedIron');
+  addTable('prop_3f_east_crate_s', 11.4, 8.0, 12.9, 1.2, 0.78, 1.0, 'crateWood');
+  addTable('prop_3f_east_shelf_n', 8.2, 8.0, -8.9, 1.5, 0.92, 0.95, 'rustedIron');
+  // 3F South Secret Vault Treasure Pedestal (supports spawn_3f_plank_vault at (0.6, 8.95, 13.0))
+  addTable('prop_3f_vault_pedestal', 0.6, 8.0, 13.0, 1.4, 0.95, 1.1, 'darkOak');
+
+  // =========================================================================
+  // 9. VERTICAL CHUTES (2) & CRAWL TUNNELS (8)
+  // =========================================================================
+  const escapeChutes: EscapeChuteDef[] = [
+    {
+      id: 'chute_3f_to_1f',
+      name: '3F 东北角逃生滑道',
+      fromFloor: 3,
+      toFloor: 1,
+      entryPos: { x: 16.5, y: 8.0, z: -8.6 },
+      landingPos: { x: 16.5, y: 0.0, z: -6.8 },
+    },
+    {
+      id: 'chute_2f_to_b1',
+      name: '2F 主卧脏衣速降滑槽',
+      fromFloor: 2,
+      toFloor: 0,
+      entryPos: { x: -16.5, y: 4.0, z: 12.6 },
+      landingPos: { x: -16.5, y: -4.0, z: 10.8 },
+    },
+  ];
+
+  const crawlTunnels: CrawlTunnelDef[] = [
+    {
+      id: 'crawl_1f_greenhouse_pantry',
+      name: '1F 花房 ↔ 餐厅爬行暗道',
+      floor: 1,
+      entryPos: { x: -12.4, y: 0.0, z: -11.4 },
+      testPos: { x: -12.4, y: 0.0, z: -10.0 },
+      exitPos: { x: -12.4, y: 0.0, z: -8.6 },
+      destinationHint: '直通 1F 花房 / 餐厅',
+      clearanceHeight: CRAWL_H,
+    },
+    {
+      id: 'crawl_1f_chapel_shed',
+      name: '1F 礼拜堂 ↔ 后院工具棚暗道',
+      floor: 1,
+      entryPos: { x: 11.0, y: 0.0, z: -8.6 },
+      testPos: { x: 11.0, y: 0.0, z: -10.0 },
+      exitPos: { x: 11.0, y: 0.0, z: -11.4 },
+      destinationHint: '直通 1F 礼拜堂 / 工具棚',
+      clearanceHeight: CRAWL_H,
+    },
+    {
+      id: 'crawl_1f_kitchen_foyer',
+      name: '1F 厨房灶底 ↔ 前厅暗道',
+      floor: 1,
+      entryPos: { x: -11.4, y: 0.0, z: 11.0 },
+      testPos: { x: -10.0, y: 0.0, z: 11.0 },
+      exitPos: { x: -8.6, y: 0.0, z: 11.0 },
+      destinationHint: '直通 1F 厨房 / 前厅',
+      clearanceHeight: CRAWL_H,
+    },
+    {
+      id: 'crawl_2f_nursery_hall',
+      name: '2F 育儿室 ↔ 北回廊暗道',
+      floor: 2,
+      entryPos: { x: -11.4, y: 4.0, z: -8.2 },
+      testPos: { x: -10.0, y: 4.0, z: -8.2 },
+      exitPos: { x: -8.6, y: 4.0, z: -8.2 },
+      destinationHint: '直通 2F 育儿室 / 北回廊',
+      clearanceHeight: CRAWL_H,
+    },
+    {
+      id: 'crawl_2f_secret_trophy',
+      name: '2F 书柜暗室 ↔ 藏品浴室暗道',
+      floor: 2,
+      entryPos: { x: 15.8, y: 4.0, z: 3.4 },
+      testPos: { x: 15.8, y: 4.0, z: 2.0 },
+      exitPos: { x: 15.8, y: 4.0, z: 0.6 },
+      destinationHint: '直通 2F 暗室 / 藏品浴室',
+      clearanceHeight: CRAWL_H,
+    },
+    {
+      id: 'crawl_3f_north_vent',
+      name: '3F 北连廊 ↔ 配电室夹缝暗道',
+      floor: 3,
+      entryPos: { x: 3.6, y: 8.0, z: -8.6 },
+      testPos: { x: 5.0, y: 8.0, z: -8.6 },
+      exitPos: { x: 6.4, y: 8.0, z: -8.6 },
+      destinationHint: '静音绕过碎玻璃直达 3F 配电室',
+      clearanceHeight: CRAWL_H,
+    },
+    {
+      id: 'crawl_b1_dungeon_vault',
+      name: 'B1 旧地牢 ↔ 保险箱秘室暗道',
+      floor: 0,
+      entryPos: { x: -9.4, y: -4.0, z: -6.2 },
+      testPos: { x: -8.0, y: -4.0, z: -6.2 },
+      exitPos: { x: -6.6, y: -4.0, z: -6.2 },
+      destinationHint: '直通 B1 地牢 / 保险箱秘室',
+      clearanceHeight: CRAWL_H,
+    },
+    {
+      id: 'crawl_b1_vault_boiler',
+      name: 'B1 保险箱秘室 ↔ 锅炉房暗道',
+      floor: 0,
+      entryPos: { x: 2.6, y: -4.0, z: -6.2 },
+      testPos: { x: 4.0, y: -4.0, z: -6.2 },
+      exitPos: { x: 5.4, y: -4.0, z: -6.2 },
+      destinationHint: '直通 B1 保险箱秘室 / 锅炉房',
+      clearanceHeight: CRAWL_H,
+    },
+  ];
+
+  const plankBridgeSlab: FloorSlab = {
+    id: 'slab_3f_plank_bridge',
+    floor: 3,
+    minX: -0.8,
+    maxX: 2.0,
+    minZ: 4.6,
+    maxZ: 9.6,
+    y: 8.0,
+  };
 
   return {
     floorSlabs,
@@ -2373,20 +1352,28 @@ export function buildManorLayoutData(): ManorLayoutData {
     wallMeshes,
     railingMeshes,
     propBoxes,
-    exitDoorPos: { x: 0.0, y: 0.0, z: 9.82 },
-    breakerBoxPos: { x: 8.0, y: 9.45, z: -9.62 },
-    sealedCratePos: { x: 9.5, y: 4.0, z: 7.8 },
-    sealedCrateKeyAnchor: { x: 9.5, y: 4.55, z: 7.8 },
+    exitDoorPos: { x: 0.0, y: 0.0, z: 13.85 },
+    breakerBoxPos: { x: 17.78, y: 9.55, z: 1.5 },
+    sealedCratePos,
+    sealedCrateKeyAnchor,
+    secretBookcase: secretDoors[0],
+    secretDoors,
+    boardedShortcuts,
+    escapeChute: escapeChutes[0],
+    escapeChutes,
+    steamValvePos: { x: 16.0, y: -2.65, z: -4.1 },
+    steamBarrierPos: { x: 0.0, y: -4.0, z: 7.4 },
+    sewerGatePos: { x: 0.0, y: -4.0, z: 10.2 },
+    sewerExitPos: { x: 0.0, y: -4.0, z: 13.78 },
+    wellPos,
+    safePos,
+    plankBridgePos: { x: 0.6, y: 8.0, z: 7.1 },
+    plankBridgeSlab,
+    displayCasePos,
+    courtyardExitPos: { x: 0.0, y: 0.0, z: -17.85 },
+    glassHazards,
+    crawlTunnels,
   };
 }
 
 export const MANOR_LAYOUT: ManorLayoutData = buildManorLayoutData();
-
-export const FLOOR_SLABS: FloorSlab[] = MANOR_LAYOUT.floorSlabs;
-export const SLOPES: SlopeZone[] = MANOR_LAYOUT.slopes;
-export const STATIC_COLLIDERS: ColliderBox[] = MANOR_LAYOUT.staticColliders;
-export const DOOR_DEFS: DoorDef[] = MANOR_LAYOUT.doors;
-export const DRAWER_DEFS: DrawerDef[] = MANOR_LAYOUT.drawers;
-export const HIDE_SPOT_DEFS: HideSpotDef[] = MANOR_LAYOUT.hideSpots;
-export const ITEM_SPAWNS: ItemSpawnSpot[] = MANOR_LAYOUT.itemSpawns;
-export const WAYPOINTS: WaypointNode[] = MANOR_LAYOUT.waypoints;

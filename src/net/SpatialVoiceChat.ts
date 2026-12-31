@@ -1,15 +1,11 @@
-import { clamp, lerp } from '../core/math.ts';
+import { clamp, dist3D, lerp } from '../core/math.ts';
 import type { FloorNumber, Vec3Like } from '../core/types.ts';
+import { SHARED_ICE_SERVERS } from './iceServers.ts';
 import type {
   RtcSignalPayload,
   VoiceMode,
   VoiceStateSnapshot,
 } from './protocol.ts';
-
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-];
 
 export interface SpatialVoiceCallbacks {
   sendSignal: (signal: RtcSignalPayload) => void;
@@ -19,11 +15,31 @@ export interface SpatialVoiceCallbacks {
 }
 
 /**
+ * WebKit / iOS Safari (and iPadOS) have a long-standing bug where Web Audio
+ * MediaStreamAudioSourceNode reads all-zero samples from remote RTCPeerConnection
+ * audio streams. Route remote playback directly through an unmuted <audio playsinline>
+ * element with 3D distance/floor volume attenuation on WebKit/iOS devices, and also
+ * auto-fallback on any browser if inbound RTP audio arrives while Web Audio reads silence.
+ */
+function detectWebKitDirectAudioRequired(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIOS =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isSafari = /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Android/i.test(ua);
+  return isIOS || isSafari;
+}
+
+/**
  * WebRTC + Web Audio 3D Proximity Spatial Voice Chat engine.
  * - Routes remote peer MediaStream through Web Audio BiquadFilter (floor occlusion)
- *   + 3D PannerNode (HRTF/equalpower distance & azimuth) with one-tap Walkie-Talkie mode toggle.
+ *   + 3D PannerNode (HRTF distance & azimuth), with automatic direct <audio> playback
+ *   fallback (3D distance/floor volume curve) for iOS Safari / mobile WebKit.
+ * - Always forces audio transceiver direction='sendrecv' on mic enable + queues
+ *   renegotiation when signalingState isn't stable so PC <-> Mobile bi-directional
+ *   voice works reliably regardless of who clicks "开麦" first.
  * - Never routes local microphone to speakers (zero self-echo).
- * - Measures smoothed local mic RMS level for HUD feedback and optional "Scream Attracts Stalker".
  */
 export class SpatialVoiceChat {
   private readonly callbacks: SpatialVoiceCallbacks;
@@ -32,8 +48,10 @@ export class SpatialVoiceChat {
   private isPolite = true;
   private makingOffer = false;
   private ignoreOffer = false;
+  private pendingNegotiation = false;
   private peerPresent = false;
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  private lastIceRestartAt = 0;
 
   // Local mic capture & analyser
   private localStream: MediaStream | null = null;
@@ -42,9 +60,9 @@ export class SpatialVoiceChat {
   private localTimeDomain: Uint8Array<ArrayBuffer> | null = null;
   private localAudioSender: RTCRtpSender | null = null;
 
-  // Remote audio spatial pipeline
+  // Remote audio playback & spatial pipeline
   private remoteStream: MediaStream | null = null;
-  private hiddenAudioEl: HTMLAudioElement | null = null;
+  private remoteAudioEl: HTMLAudioElement | null = null;
   private remoteSource: MediaStreamAudioSourceNode | null = null;
   private remoteFilter: BiquadFilterNode | null = null;
   private remotePanner: PannerNode | null = null;
@@ -52,6 +70,13 @@ export class SpatialVoiceChat {
   private remoteAnalyser: AnalyserNode | null = null;
   private remoteTimeDomain: Uint8Array<ArrayBuffer> | null = null;
   private remoteSpatialBuilt = false;
+  private useDirectAudioPlayback = detectWebKitDirectAudioRequired();
+
+  // Inbound RTP health monitor (detects Web Audio silence & feeds remoteLevel on iOS)
+  private statsPollTimer = 0;
+  private silentWebAudioStrikes = 0;
+  private lastInboundAudioEnergy = 0;
+  private inboundRtpLevel = 0;
 
   // State
   private micEnabled = false;
@@ -90,6 +115,7 @@ export class SpatialVoiceChat {
 
   public toggleVoiceMode(): VoiceMode {
     this.voiceMode = this.voiceMode === 'spatial' ? 'radio' : 'spatial';
+    this.unlockPlayback();
     return this.voiceMode;
   }
 
@@ -109,21 +135,52 @@ export class SpatialVoiceChat {
   }
 
   /**
-   * Call when a second peer is present in the same co-op room.
-   * Host acts as impolite offerer, guest acts as polite answerer (perfect negotiation).
+   * Call on any user click/tap gesture so mobile browsers unlock remote <audio> playback
+   * and resume an interrupted/suspended AudioContext.
+   */
+  public unlockPlayback(): void {
+    if (this.disposed) return;
+    const ctx = this.callbacks.getAudioContext();
+    if (ctx && ctx.state !== 'running') {
+      try {
+        void ctx.resume().catch(() => {
+          // Ignore autoplay restriction
+        });
+      } catch {
+        // Ignore
+      }
+    }
+    if (this.remoteAudioEl && this.remoteStream) {
+      if (this.remoteAudioEl.srcObject !== this.remoteStream) {
+        this.remoteAudioEl.srcObject = this.remoteStream;
+      }
+      void this.remoteAudioEl.play().catch(() => {
+        // Will retry on next user gesture
+      });
+    }
+  }
+
+  /**
+   * Call when a second peer is present in the same multiplayer room.
+   * Host acts as impolite offerer, guest acts as polite answerer (Perfect Negotiation).
    */
   public startPeerSession(role: 'host' | 'guest'): void {
     if (this.disposed || !this.isSupported()) return;
-    this.isPolite = role === 'guest';
+    const nextPolite = role === 'guest';
+
+    // Guard against duplicate startPeerSession calls for the same active session
+    if (this.peerPresent && this.pc && this.isPolite === nextPolite) {
+      return;
+    }
+
+    this.isPolite = nextPolite;
     this.peerPresent = true;
     this.ensurePeerConnection();
 
-    // Ensure transceiver exists so even receive-only peer can receive teammate's mic immediately
-    if (this.pc && !this.localAudioSender) {
-      const hasAudioTransceiver = this.pc
-        .getTransceivers()
-        .some((tr) => tr.receiver.track?.kind === 'audio' || tr.sender.track?.kind === 'audio');
-      if (!hasAudioTransceiver) {
+    // Ensure a sendrecv audio transceiver exists upfront so either side can hear immediately
+    if (this.pc) {
+      const audioTr = this.getAudioTransceiver();
+      if (!audioTr) {
         try {
           this.pc.addTransceiver('audio', { direction: 'sendrecv' });
         } catch {
@@ -137,7 +194,7 @@ export class SpatialVoiceChat {
     }
 
     if (role === 'host') {
-      void this.negotiateOffer();
+      this.requestNegotiation();
     } else {
       this.callbacks.sendSignal({ signalType: 'voice_hello' });
     }
@@ -148,6 +205,9 @@ export class SpatialVoiceChat {
     this.peerConnected = false;
     this.remoteHasAudio = false;
     this.remoteLevel = 0;
+    this.inboundRtpLevel = 0;
+    this.silentWebAudioStrikes = 0;
+    this.pendingNegotiation = false;
     this.pendingIceCandidates = [];
     this.teardownRemoteAudio();
 
@@ -156,6 +216,8 @@ export class SpatialVoiceChat {
         this.pc.onicecandidate = null;
         this.pc.ontrack = null;
         this.pc.onconnectionstatechange = null;
+        this.pc.oniceconnectionstatechange = null;
+        this.pc.onsignalingstatechange = null;
         this.pc.onnegotiationneeded = null;
         this.pc.close();
       } catch {
@@ -166,13 +228,43 @@ export class SpatialVoiceChat {
     }
   }
 
+  /**
+   * Injects a custom local MediaStream (used both by enableMic and automated verification).
+   */
+  public async attachExternalLocalStream(stream: MediaStream): Promise<boolean> {
+    if (this.disposed) {
+      for (const t of stream.getTracks()) t.stop();
+      return false;
+    }
+
+    this.localStream = stream;
+    this.micEnabled = true;
+    this.micMuted = false;
+    this.lastError = null;
+    this.setupLocalAnalyser();
+    this.unlockPlayback();
+
+    if (this.peerPresent) {
+      this.ensurePeerConnection();
+      this.attachLocalTracksToPeer();
+      this.requestNegotiation();
+    }
+    return true;
+  }
+
   public async enableMic(): Promise<boolean> {
     if (this.disposed) return false;
     if (!this.isSupported()) {
-      this.lastError = '当前浏览器不支持麦克风语音（需 HTTPS 环境）';
+      const insecureHttp =
+        typeof window !== 'undefined' && window.isSecureContext === false;
+      this.lastError = insecureHttp
+        ? '当前为非加密局域网链接（HTTP），浏览器已限制麦克风；改用 HTTPS 线上链接访问即可开麦'
+        : '当前浏览器环境暂不支持麦克风语音，建议改用系统浏览器打开';
       this.callbacks.onToast?.(this.lastError, 'warn');
       return false;
     }
+
+    this.unlockPlayback();
 
     if (this.localStream && this.micEnabled) {
       this.setMicMuted(false);
@@ -189,33 +281,19 @@ export class SpatialVoiceChat {
         video: false,
       });
 
-      if (this.disposed) {
-        for (const t of stream.getTracks()) t.stop();
-        return false;
+      const ok = await this.attachExternalLocalStream(stream);
+      if (ok) {
+        this.callbacks.onToast?.('麦克风已开启（按 V 静音，按 B 切 3D近距/对讲）', 'success');
       }
-
-      this.localStream = stream;
-      this.micEnabled = true;
-      this.micMuted = false;
-      this.lastError = null;
-      this.setupLocalAnalyser();
-
-      if (this.peerPresent) {
-        this.ensurePeerConnection();
-        this.attachLocalTracksToPeer();
-        void this.negotiateOffer();
-      }
-
-      this.callbacks.onToast?.('麦克风已开启（按 V 静音，按 B 切换 3D近距/对讲）', 'success');
-      return true;
+      return ok;
     } catch (err) {
       const name = err instanceof DOMException ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        this.lastError = '麦克风权限被拒绝，可在浏览器地址栏重新允许';
+        this.lastError = '麦克风权限被拒绝，请在浏览器地址栏或系统设置中允许麦克风';
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
         this.lastError = '未检测到可用麦克风设备';
       } else {
-        this.lastError = '无法开启麦克风，请检查系统音频权限';
+        this.lastError = '无法开启麦克风，请检查 HTTPS 地址与系统麦克风权限';
       }
       this.callbacks.onToast?.(this.lastError, 'warn');
       return false;
@@ -269,6 +347,7 @@ export class SpatialVoiceChat {
   }
 
   public async toggleMic(): Promise<void> {
+    this.unlockPlayback();
     if (!this.micEnabled) {
       await this.enableMic();
       return;
@@ -283,7 +362,10 @@ export class SpatialVoiceChat {
     if (signal.signalType === 'voice_hello') {
       if (this.peerPresent && !this.isPolite) {
         this.ensurePeerConnection();
-        void this.negotiateOffer();
+        if (this.localStream) {
+          this.attachLocalTracksToPeer();
+        }
+        this.requestNegotiation();
       }
       return;
     }
@@ -302,12 +384,26 @@ export class SpatialVoiceChat {
           return;
         }
 
+        if (offerCollision && this.isPolite) {
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch {
+            // Continue setting remote description directly
+          }
+        }
+
         await pc.setRemoteDescription(desc);
         await this.flushPendingIce();
 
         if (desc.type === 'offer') {
           if (this.localStream) {
             this.attachLocalTracksToPeer();
+          } else {
+            // Ensure receive side is open even before local mic is turned on
+            const tr = this.getAudioTransceiver();
+            if (tr && tr.direction === 'inactive') {
+              tr.direction = 'recvonly';
+            }
           }
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
@@ -317,6 +413,12 @@ export class SpatialVoiceChat {
               sdp: pc.localDescription.toJSON(),
             });
           }
+        }
+
+        // Flush any queued renegotiation (e.g. mic was enabled mid-handshake)
+        if (this.pendingNegotiation && pc.signalingState === 'stable') {
+          this.pendingNegotiation = false;
+          void this.negotiateOffer();
         }
       } else if (signal.signalType === 'ice') {
         if (!pc.remoteDescription) {
@@ -332,15 +434,15 @@ export class SpatialVoiceChat {
         }
       }
     } catch {
-      // Recover gracefully from transient WebRTC glare
+      // Recover gracefully from transient glare
     }
   }
 
   /**
    * Per-frame update:
    * 1. Measures local mic RMS level (and optionally alerts Stalker on loud voice/scream)
-   * 2. Updates Web Audio 3D listener orientation & remote teammate PannerNode + floor lowpass filter
-   * 3. Measures remote teammate speaking RMS level for HUD/nameplate glow
+   * 2. Updates Web Audio 3D listener + PannerNode OR direct <audio> 3D distance/floor volume
+   * 3. Polls WebRTC inbound-rtp stats to verify audio packets and auto-fallback if Web Audio is silent
    */
   public update(
     dt: number,
@@ -360,8 +462,19 @@ export class SpatialVoiceChat {
     if (this.localStream && !this.localAnalyser) {
       this.setupLocalAnalyser();
     }
-    if (this.remoteStream && !this.remoteSpatialBuilt) {
-      this.setupRemoteSpatialGraph();
+    if (this.remoteStream && !this.remoteSpatialBuilt && !this.useDirectAudioPlayback) {
+      this.setupRemoteAudioOutput();
+    }
+
+    // Periodically poll inbound WebRTC RTP audio stats for real-device health & fallback detection
+    if (this.pc && this.peerConnected) {
+      this.statsPollTimer += safeDt;
+      if (this.statsPollTimer >= 1.0) {
+        this.statsPollTimer = 0;
+        void this.pollInboundAudioHealth();
+      }
+    } else {
+      this.inboundRtpLevel = 0;
     }
 
     // 1. Local mic RMS + scream-attracts-stalker detection
@@ -386,18 +499,53 @@ export class SpatialVoiceChat {
       this.shoutSustainTimer = 0;
     }
 
-    // 2. Remote voice RMS
-    if (this.remoteAnalyser && this.remoteTimeDomain && this.remoteHasAudio) {
-      const rms = this.measureRms(this.remoteAnalyser, this.remoteTimeDomain);
-      const scaled = clamp(rms * 3.6, 0, 1);
-      this.remoteLevel = lerp(this.remoteLevel, scaled, Math.min(1, safeDt * 18));
-    } else {
-      this.remoteLevel = lerp(this.remoteLevel, 0, Math.min(1, safeDt * 12));
+    // 2. Remote voice RMS (from Web Audio analyser or WebRTC inbound-rtp stats in direct mode)
+    let measuredRemote = 0;
+    if (!this.useDirectAudioPlayback && this.remoteAnalyser && this.remoteTimeDomain && this.remoteHasAudio) {
+      measuredRemote = clamp(this.measureRms(this.remoteAnalyser, this.remoteTimeDomain) * 3.6, 0, 1);
+    }
+    const combinedRemote = Math.max(measuredRemote, this.inboundRtpLevel);
+    this.remoteLevel = lerp(this.remoteLevel, combinedRemote, Math.min(1, safeDt * 16));
+
+    // 3. Direct <audio> playback path (iOS Safari / mobile WebKit / auto-fallback)
+    const useSpatial = inPlayingMatch && this.voiceMode === 'spatial' && remotePos !== null;
+    if (this.useDirectAudioPlayback) {
+      if (this.remoteAudioEl) {
+        this.remoteAudioEl.muted = masterMuted;
+        if (!masterMuted) {
+          if (useSpatial && remotePos) {
+            const d = dist3D(listenerPos, {
+              x: remotePos.x,
+              y: remotePos.y + 1.55,
+              z: remotePos.z,
+            });
+            const floorDiff = Math.abs(remoteFloor - listenerFloor);
+            const floorScale = floorDiff === 0 ? 1.0 : floorDiff === 1 ? 0.65 : 0.42;
+            const distScale = clamp(2.4 / Math.max(2.4, d), 0.12, 1.0);
+            this.remoteAudioEl.volume = clamp(distScale * floorScale, 0.08, 1.0);
+          } else {
+            this.remoteAudioEl.volume = 1.0;
+          }
+        }
+      }
+      return;
     }
 
-    // 3. 3D spatialization + floor occlusion filter
+    // 4. Web Audio 3D HRTF Spatialization + Floor Occlusion Filter
     const ctx = this.callbacks.getAudioContext();
-    if (!ctx || ctx.state !== 'running') return;
+    if (!ctx || ctx.state !== 'running') {
+      // If AudioContext isn't running yet, let direct <audio> pass audio cleanly until unlocked
+      if (this.remoteAudioEl && this.remoteHasAudio) {
+        this.remoteAudioEl.muted = masterMuted;
+        this.remoteAudioEl.volume = masterMuted ? 0 : 0.95;
+      }
+      return;
+    }
+
+    // AudioContext is running and spatial graph is built -> mute hidden <audio> to avoid double audio
+    if (this.remoteAudioEl && this.remoteSpatialBuilt) {
+      this.remoteAudioEl.muted = true;
+    }
 
     const now = ctx.currentTime;
     const listener = ctx.listener;
@@ -434,8 +582,6 @@ export class SpatialVoiceChat {
       return;
     }
 
-    // In lobby or radio mode: clear full-map walkie-talkie voice right at listener
-    const useSpatial = inPlayingMatch && this.voiceMode === 'spatial' && remotePos !== null;
     if (useSpatial && remotePos) {
       const floorDiff = Math.abs(remoteFloor - listenerFloor);
       const targetCutoff = floorDiff === 0 ? 16500 : floorDiff === 1 ? 1280 : 680;
@@ -462,7 +608,7 @@ export class SpatialVoiceChat {
       this.remoteFilter.type = 'lowpass';
       this.remoteFilter.frequency.setTargetAtTime(inPlayingMatch ? 4600 : 18000, now, 0.08);
       this.remoteFilter.Q.setTargetAtTime(inPlayingMatch ? 1.2 : 0.7, now, 0.08);
-      this.remoteGain.gain.setTargetAtTime(0.95, now, 0.06);
+      this.remoteGain.gain.setTargetAtTime(0.98, now, 0.06);
 
       try {
         if (this.remotePanner.positionX) {
@@ -484,10 +630,22 @@ export class SpatialVoiceChat {
     this.endPeerSession();
   }
 
+  private getAudioTransceiver(): RTCRtpTransceiver | null {
+    if (!this.pc) return null;
+    return (
+      this.pc
+        .getTransceivers()
+        .find(
+          (tr) =>
+            tr.receiver.track?.kind === 'audio' || tr.sender.track?.kind === 'audio',
+        ) ?? null
+    );
+  }
+
   private ensurePeerConnection(): void {
     if (this.pc || !this.isSupported()) return;
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers: SHARED_ICE_SERVERS });
     this.pc = pc;
 
     pc.onicecandidate = (event) => {
@@ -499,21 +657,44 @@ export class SpatialVoiceChat {
       }
     };
 
-    pc.onconnectionstatechange = () => {
+    const handleConnChange = (): void => {
       const st = pc.connectionState;
-      this.peerConnected = st === 'connected';
-      if (st === 'failed') {
-        this.lastError = '语音 P2P 连接受限（游戏同步不受影响）';
-      } else if (st === 'connected') {
+      const ice = pc.iceConnectionState;
+      this.peerConnected = st === 'connected' || ice === 'connected' || ice === 'completed';
+
+      if (this.peerConnected) {
         this.lastError = null;
+        this.unlockPlayback();
+      } else if (st === 'failed' || ice === 'failed') {
+        const now = Date.now();
+        if (now - this.lastIceRestartAt > 8000) {
+          this.lastIceRestartAt = now;
+          if (!this.isPolite) {
+            void this.negotiateOffer(true);
+          } else {
+            this.callbacks.sendSignal({ signalType: 'voice_hello' });
+          }
+        }
+        this.lastError = '语音点对点穿透受限（若跨网/开代理，可关闭代理或切同一网络重试）';
+      }
+    };
+
+    pc.onconnectionstatechange = handleConnChange;
+    pc.oniceconnectionstatechange = handleConnChange;
+
+    pc.onsignalingstatechange = () => {
+      if (pc.signalingState === 'stable' && this.pendingNegotiation) {
+        this.pendingNegotiation = false;
+        void this.negotiateOffer();
       }
     };
 
     pc.ontrack = (event) => {
+      if (event.track.kind !== 'audio') return;
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       this.remoteStream = stream;
       this.remoteHasAudio = true;
-      this.setupRemoteSpatialGraph();
+      this.setupRemoteAudioOutput();
     };
   }
 
@@ -524,9 +705,17 @@ export class SpatialVoiceChat {
 
     audioTrack.enabled = !this.micMuted;
 
-    if (this.localAudioSender) {
-      void this.localAudioSender.replaceTrack(audioTrack).catch(() => {
-        // Ignore
+    // CRITICAL FIX: Always force the audio transceiver direction to 'sendrecv' so a
+    // session that initially negotiated without a mic ('recvonly'/'inactive') actually
+    // transmits RTP audio packets once the user enables their microphone!
+    const audioTr = this.getAudioTransceiver();
+    if (audioTr) {
+      if (audioTr.direction !== 'sendrecv') {
+        audioTr.direction = 'sendrecv';
+      }
+      this.localAudioSender = audioTr.sender;
+      void audioTr.sender.replaceTrack(audioTrack).catch(() => {
+        // Fallback: addTrack if replaceTrack fails
       });
       return;
     }
@@ -540,16 +729,40 @@ export class SpatialVoiceChat {
         // Ignore
       });
     } else {
-      this.localAudioSender = this.pc.addTrack(audioTrack, this.localStream);
+      const tr = this.pc.addTransceiver(audioTrack, {
+        direction: 'sendrecv',
+        streams: [this.localStream],
+      });
+      this.localAudioSender = tr.sender;
     }
   }
 
-  private async negotiateOffer(): Promise<void> {
-    if (!this.pc || !this.peerPresent || this.makingOffer) return;
+  private requestNegotiation(): void {
+    if (!this.pc || !this.peerPresent) return;
+    if (this.makingOffer || this.pc.signalingState !== 'stable') {
+      this.pendingNegotiation = true;
+      return;
+    }
+    void this.negotiateOffer();
+  }
+
+  private async negotiateOffer(iceRestart = false): Promise<void> {
+    if (!this.pc || !this.peerPresent) return;
+    if (this.makingOffer || this.pc.signalingState !== 'stable') {
+      this.pendingNegotiation = true;
+      return;
+    }
+
     try {
       this.makingOffer = true;
-      const offer = await this.pc.createOffer();
-      if (this.pc.signalingState !== 'stable') return;
+      if (this.localStream) {
+        this.attachLocalTracksToPeer();
+      }
+      const offer = await this.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+      if (this.pc.signalingState !== 'stable') {
+        this.pendingNegotiation = true;
+        return;
+      }
       await this.pc.setLocalDescription(offer);
       if (this.pc.localDescription) {
         this.callbacks.sendSignal({
@@ -561,6 +774,10 @@ export class SpatialVoiceChat {
       // Non-fatal negotiation race
     } finally {
       this.makingOffer = false;
+      if (this.pendingNegotiation && this.pc?.signalingState === 'stable') {
+        this.pendingNegotiation = false;
+        void this.negotiateOffer();
+      }
     }
   }
 
@@ -573,6 +790,90 @@ export class SpatialVoiceChat {
       } catch {
         // Ignore stale candidate
       }
+    }
+  }
+
+  private async pollInboundAudioHealth(): Promise<void> {
+    if (!this.pc || this.disposed) return;
+    try {
+      const stats = await this.pc.getStats();
+      let level = 0;
+      let energyDelta = 0;
+
+      stats.forEach((report) => {
+        if (report.type === 'inbound-rtp' && report.kind === 'audio') {
+          const r = report as unknown as {
+            audioLevel?: number;
+            totalAudioEnergy?: number;
+            packetsReceived?: number;
+          };
+          if (typeof r.packetsReceived === 'number' && r.packetsReceived > 0) {
+            this.remoteHasAudio = true;
+          }
+          if (typeof r.audioLevel === 'number') {
+            level = Math.max(level, clamp(r.audioLevel * 2.4, 0, 1));
+          }
+          if (typeof r.totalAudioEnergy === 'number') {
+            energyDelta = Math.max(0, r.totalAudioEnergy - this.lastInboundAudioEnergy);
+            this.lastInboundAudioEnergy = r.totalAudioEnergy;
+          }
+        }
+      });
+
+      this.inboundRtpLevel = level;
+
+      // Auto-fallback: if RTP audio is actively arriving but Web Audio analyser reads 0.000
+      // (known browser quirk on some mobile/WebKit engines), switch to unmuted <audio> output!
+      if (!this.useDirectAudioPlayback && this.remoteSpatialBuilt && (level > 0.04 || energyDelta > 0.0002)) {
+        const waRms =
+          this.remoteAnalyser && this.remoteTimeDomain
+            ? this.measureRms(this.remoteAnalyser, this.remoteTimeDomain)
+            : 0;
+        if (waRms < 0.001) {
+          this.silentWebAudioStrikes += 1;
+          if (this.silentWebAudioStrikes >= 2) {
+            this.switchToDirectAudioFallback();
+          }
+        } else {
+          this.silentWebAudioStrikes = 0;
+        }
+      }
+    } catch {
+      // Ignore stats failure on closing peer connection
+    }
+  }
+
+  private switchToDirectAudioFallback(): void {
+    this.useDirectAudioPlayback = true;
+    for (const node of [
+      this.remoteSource,
+      this.remoteFilter,
+      this.remotePanner,
+      this.remoteGain,
+      this.remoteAnalyser,
+    ]) {
+      if (node) {
+        try {
+          node.disconnect();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    this.remoteSource = null;
+    this.remoteFilter = null;
+    this.remotePanner = null;
+    this.remoteGain = null;
+    this.remoteAnalyser = null;
+    this.remoteTimeDomain = null;
+    this.remoteSpatialBuilt = false;
+
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.muted = false;
+      this.remoteAudioEl.volume = 1.0;
+      void this.remoteAudioEl.play().catch(() => {
+        // Retry on next user gesture
+      });
     }
   }
 
@@ -596,25 +897,31 @@ export class SpatialVoiceChat {
     }
   }
 
-  private setupRemoteSpatialGraph(): void {
+  private setupRemoteAudioOutput(): void {
     if (!this.remoteStream) return;
 
-    // Chromium workaround: keep a muted hidden <audio> bound to remote MediaStream
-    // so Web Audio MediaStreamAudioSourceNode actually pulls decoded WebRTC audio frames.
-    if (!this.hiddenAudioEl && typeof document !== 'undefined') {
+    if (!this.remoteAudioEl && typeof document !== 'undefined') {
       const el = document.createElement('audio');
       el.autoplay = true;
-      el.muted = true;
       el.setAttribute('playsinline', 'true');
+      el.setAttribute('webkit-playsinline', 'true');
       el.style.display = 'none';
       document.body.appendChild(el);
-      this.hiddenAudioEl = el;
+      this.remoteAudioEl = el;
     }
-    if (this.hiddenAudioEl) {
-      this.hiddenAudioEl.srcObject = this.remoteStream;
-      void this.hiddenAudioEl.play().catch(() => {
-        // Autoplay unlocks on user gesture
+
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.srcObject = this.remoteStream;
+      // On WebKit/iOS or before Web Audio graph is built, play unmuted directly so audio is never lost
+      this.remoteAudioEl.muted = !this.useDirectAudioPlayback && this.remoteSpatialBuilt;
+      this.remoteAudioEl.volume = 1.0;
+      void this.remoteAudioEl.play().catch(() => {
+        // Will retry cleanly via unlockPlayback() on next click/tap
       });
+    }
+
+    if (this.useDirectAudioPlayback) {
+      return;
     }
 
     const ctx = this.callbacks.getAudioContext();
@@ -653,10 +960,14 @@ export class SpatialVoiceChat {
       this.remoteAnalyser = analyser;
       this.remoteTimeDomain = new Uint8Array(new ArrayBuffer(analyser.fftSize));
       this.remoteSpatialBuilt = true;
+
+      if (this.remoteAudioEl && ctx.state === 'running') {
+        this.remoteAudioEl.muted = true;
+      }
     } catch {
-      // Fallback: unmute hidden audio element if spatial graph fails
-      if (this.hiddenAudioEl) {
-        this.hiddenAudioEl.muted = false;
+      this.useDirectAudioPlayback = true;
+      if (this.remoteAudioEl) {
+        this.remoteAudioEl.muted = false;
       }
     }
   }
@@ -686,10 +997,10 @@ export class SpatialVoiceChat {
     this.remoteSpatialBuilt = false;
     this.remoteStream = null;
 
-    if (this.hiddenAudioEl) {
-      this.hiddenAudioEl.srcObject = null;
-      this.hiddenAudioEl.remove();
-      this.hiddenAudioEl = null;
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.srcObject = null;
+      this.remoteAudioEl.remove();
+      this.remoteAudioEl = null;
     }
   }
 

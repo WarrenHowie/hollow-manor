@@ -28,8 +28,21 @@ export interface ManorTextureSet {
   carpetBump: THREE.CanvasTexture;
   mattress: THREE.CanvasTexture;
   mattressBump: THREE.CanvasTexture;
+  stoneBrick: THREE.CanvasTexture;
+  stoneBrickBump: THREE.CanvasTexture;
+  stoneBrickRoughness: THREE.CanvasTexture;
+  stoneFloor: THREE.CanvasTexture;
+  stoneFloorBump: THREE.CanvasTexture;
+  stoneFloorRoughness: THREE.CanvasTexture;
+  bookshelf: THREE.CanvasTexture;
+  bookshelfBump: THREE.CanvasTexture;
+  kitchenTile: THREE.CanvasTexture;
+  kitchenTileBump: THREE.CanvasTexture;
   portrait: THREE.CanvasTexture;
   mirrorGlass: THREE.CanvasTexture;
+  courtyardGround: THREE.CanvasTexture;
+  courtyardGroundBump: THREE.CanvasTexture;
+  brokenGlass: THREE.CanvasTexture;
   softHalo: THREE.CanvasTexture;
   dustMote: THREE.CanvasTexture;
   dispose(): void;
@@ -39,10 +52,16 @@ export interface ManorMaterialSet {
   woodFloor: THREE.MeshStandardMaterial;
   atticFloor: THREE.MeshStandardMaterial;
   bathroomFloor: THREE.MeshStandardMaterial;
+  stoneFloor: THREE.MeshStandardMaterial;
+  courtyardGround: THREE.MeshStandardMaterial;
+  brokenGlass: THREE.MeshStandardMaterial;
   wallpaper: THREE.MeshStandardMaterial;
   wainscot: THREE.MeshStandardMaterial;
   atticWall: THREE.MeshStandardMaterial;
   bathroomWall: THREE.MeshStandardMaterial;
+  stoneBrick: THREE.MeshStandardMaterial;
+  kitchenWall: THREE.MeshStandardMaterial;
+  bookshelf: THREE.MeshStandardMaterial;
   plasterCeiling: THREE.MeshStandardMaterial;
   darkOak: THREE.MeshStandardMaterial;
   rustedIron: THREE.MeshStandardMaterial;
@@ -89,7 +108,7 @@ function finalizeTexture(
   tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -1152,167 +1171,642 @@ function createMattressSet(): {
 }
 
 // ============================================================================
-// 12. HAUNTED VICTORIAN OIL PORTRAIT (512x512 Canvas Painting)
+// 11B. B1 DAMP CELLAR STONE BRICK WALL (512x512 Albedo + Bump + Roughness)
 // ============================================================================
-function createPortraitTexture(): THREE.CanvasTexture {
+function createStoneBrickSet(): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+} {
   const size = 512;
-  const [canvas, ctx] = makeCanvas(size, size);
-  const rng = createRng(666131);
+  const [cCol, ctx] = makeCanvas(size, size);
+  const [cBmp, bCtx] = makeCanvas(size, size);
+  const [cRgh, rCtx] = makeCanvas(size, size);
+  const rng = createRng(882101);
 
-  // Deep baroque burnt-umber & charcoal oil background
-  const bg = ctx.createRadialGradient(size * 0.5, size * 0.34, 24, size * 0.5, size * 0.5, size * 0.74);
-  bg.addColorStop(0, '#3d3024');
-  bg.addColorStop(0.45, '#1f1914');
-  bg.addColorStop(1, '#090807');
-  ctx.fillStyle = bg;
+  ctx.fillStyle = '#1f2326';
   ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#202020';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#ececec';
+  rCtx.fillRect(0, 0, size, size);
 
-  // Textured oil brushstrokes in background
-  for (let i = 0; i < 72; i++) {
-    const x = rng() * size;
-    const y = rng() * size * 0.75;
-    const rx = 20 + rng() * 64;
-    const ry = 8 + rng() * 20;
-    ctx.fillStyle =
-      rng() > 0.45
-        ? `rgba(68, 54, 40, ${(0.05 + rng() * 0.08).toFixed(3)})`
-        : `rgba(14, 11, 9, ${(0.08 + rng() * 0.1).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
-    ctx.fill();
+  const rows = 8;
+  const rowH = size / rows;
+  const cols = 4;
+  const colW = size / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * rowH;
+    const offset = (r % 2) * (colW * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const x0 = c * colW + offset;
+      const tone = Math.floor(rng() * 26) - 13;
+      const cool = Math.floor(rng() * 10);
+      const R = clampByte(66 + tone);
+      const G = clampByte(72 + tone + Math.floor(cool * 0.4));
+      const B = clampByte(76 + tone + cool);
+
+      const g = ctx.createLinearGradient(x0, y0, x0, y0 + rowH);
+      g.addColorStop(0, `rgb(${clampByte(R + 12)},${clampByte(G + 12)},${clampByte(B + 12)})`);
+      g.addColorStop(0.5, `rgb(${R},${G},${B})`);
+      g.addColorStop(1, `rgb(${clampByte(R - 16)},${clampByte(G - 16)},${clampByte(B - 14)})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(x0 + 3, y0 + 3, colW - 6, rowH - 6);
+
+      const bVal = 152 + Math.floor(rng() * 44);
+      bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      bCtx.fillRect(x0 + 4, y0 + 4, colW - 8, rowH - 8);
+
+      // Damp sheen variation per stone block
+      const rVal = 135 + Math.floor(rng() * 85);
+      rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+      rCtx.fillRect(x0 + 3, y0 + 3, colW - 6, rowH - 6);
+
+      // Chiseled stone grain lines
+      for (let k = 0; k < 10; k++) {
+        const lx = x0 + 6 + rng() * (colW - 12);
+        const ly = y0 + 6 + rng() * (rowH - 12);
+        ctx.fillStyle = rng() > 0.5 ? 'rgba(18, 22, 24, 0.25)' : 'rgba(142, 152, 158, 0.14)';
+        ctx.fillRect(lx, ly, 8 + rng() * 20, 1.5);
+      }
+    }
   }
 
-  // Tall Victorian velvet coat silhouette with high upturned lapels
-  ctx.fillStyle = '#0e0c0d';
-  ctx.beginPath();
-  ctx.moveTo(size * 0.12, size);
-  ctx.bezierCurveTo(size * 0.17, size * 0.67, size * 0.31, size * 0.56, size * 0.41, size * 0.52);
-  ctx.lineTo(size * 0.59, size * 0.52);
-  ctx.bezierCurveTo(size * 0.69, size * 0.56, size * 0.83, size * 0.67, size * 0.88, size);
-  ctx.closePath();
-  ctx.fill();
+  // Mossy seepage & damp glossy water streaks (dark in roughness = wet shine!)
+  addSeamlessBlotches(ctx, size, size, rng, 18, '24, 46, 32', 0.34, 20, 72);
+  addSeamlessBlotches(ctx, size, size, rng, 16, '14, 18, 22', 0.36, 22, 76);
+  addSeamlessBlotches(rCtx, size, size, rng, 20, '58, 58, 58', 0.65, 24, 84);
+  addMicroNoise(ctx, size, rng, 2400, 0.14, 0.08);
+  addMicroNoise(bCtx, size, rng, 2200, 0.18, 0.18);
 
-  // Subtle folded coat shoulder sheen
-  ctx.strokeStyle = 'rgba(72, 60, 50, 0.35)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.24, size * 0.94);
-  ctx.quadraticCurveTo(size * 0.36, size * 0.66, size * 0.43, size * 0.54);
-  ctx.moveTo(size * 0.76, size * 0.94);
-  ctx.quadraticCurveTo(size * 0.64, size * 0.66, size * 0.57, size * 0.54);
-  ctx.stroke();
+  return {
+    albedo: finalizeTexture(cCol, true),
+    bump: finalizeTexture(cBmp, false),
+    roughness: finalizeTexture(cRgh, false),
+  };
+}
 
-  // Aged ivory silk cravat / Victorian jabot with subtle shadow pleats
-  const cravatGrad = ctx.createLinearGradient(size * 0.45, size * 0.54, size * 0.55, size * 0.74);
-  cravatGrad.addColorStop(0, 'rgba(154, 140, 118, 0.72)');
-  cravatGrad.addColorStop(1, 'rgba(54, 46, 38, 0.25)');
-  ctx.fillStyle = cravatGrad;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.445, size * 0.54);
-  ctx.lineTo(size * 0.555, size * 0.54);
-  ctx.lineTo(size * 0.53, size * 0.73);
-  ctx.lineTo(size * 0.5, size * 0.68);
-  ctx.lineTo(size * 0.47, size * 0.73);
-  ctx.closePath();
-  ctx.fill();
+function clampByte(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(v)));
+}
 
-  // Shadowed neck
-  ctx.fillStyle = '#3c3128';
-  ctx.fillRect(size * 0.46, size * 0.48, size * 0.08, size * 0.08);
+// ============================================================================
+// 11C. B1 WET FLAGSTONE & DRAINAGE FLOOR (512x512 Albedo + Bump + Roughness)
+// ============================================================================
+function createStoneFloorSet(): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const [cCol, ctx] = makeCanvas(size, size);
+  const [cBmp, bCtx] = makeCanvas(size, size);
+  const [cRgh, rCtx] = makeCanvas(size, size);
+  const rng = createRng(882209);
 
-  // Sculpted gaunt Victorian face (chiaroscuro directional oil lighting from upper-left)
-  const faceGrad = ctx.createRadialGradient(
-    size * 0.46,
-    size * 0.34,
-    6,
-    size * 0.51,
-    size * 0.4,
-    78
-  );
-  faceGrad.addColorStop(0, '#b5a288');
-  faceGrad.addColorStop(0.55, '#7c6a56');
-  faceGrad.addColorStop(0.86, '#3b3026');
-  faceGrad.addColorStop(1, '#1a1511');
-  ctx.fillStyle = faceGrad;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5, size * 0.24);
-  ctx.bezierCurveTo(size * 0.61, size * 0.25, size * 0.615, size * 0.41, size * 0.57, size * 0.48);
-  ctx.bezierCurveTo(size * 0.54, size * 0.525, size * 0.46, size * 0.525, size * 0.43, size * 0.48);
-  ctx.bezierCurveTo(size * 0.385, size * 0.41, size * 0.39, size * 0.25, size * 0.5, size * 0.24);
-  ctx.closePath();
-  ctx.fill();
-
-  // Swept dark Victorian hair framing temples & forehead
-  ctx.fillStyle = '#13100f';
-  ctx.beginPath();
-  ctx.moveTo(size * 0.39, size * 0.38);
-  ctx.bezierCurveTo(size * 0.36, size * 0.26, size * 0.42, size * 0.19, size * 0.5, size * 0.195);
-  ctx.bezierCurveTo(size * 0.59, size * 0.19, size * 0.64, size * 0.26, size * 0.61, size * 0.39);
-  ctx.bezierCurveTo(size * 0.59, size * 0.31, size * 0.555, size * 0.265, size * 0.5, size * 0.27);
-  ctx.bezierCurveTo(size * 0.445, size * 0.265, size * 0.41, size * 0.31, size * 0.39, size * 0.38);
-  ctx.closePath();
-  ctx.fill();
-
-  // Gaunt sunken cheekbone & brow ridge shadows
-  ctx.fillStyle = 'rgba(20, 15, 12, 0.45)';
-  ctx.beginPath();
-  ctx.ellipse(size * 0.435, size * 0.425, 14, 22, 0.25, 0, Math.PI * 2);
-  ctx.ellipse(size * 0.565, size * 0.425, 16, 24, -0.25, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Deep-set shadowed eye hollows & haunting pale pinprick gaze
-  ctx.fillStyle = 'rgba(11, 8, 8, 0.88)';
-  ctx.beginPath();
-  ctx.ellipse(size * 0.455, size * 0.365, 14, 8, -0.05, 0, Math.PI * 2);
-  ctx.ellipse(size * 0.548, size * 0.365, 14, 8, 0.05, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(206, 184, 150, 0.72)';
-  ctx.beginPath();
-  ctx.arc(size * 0.457, size * 0.364, 2.2, 0, Math.PI * 2);
-  ctx.arc(size * 0.546, size * 0.364, 2.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Subtle nose bridge highlight & gaunt grim lips
-  ctx.strokeStyle = 'rgba(176, 158, 132, 0.38)';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.496, size * 0.355);
-  ctx.lineTo(size * 0.492, size * 0.42);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(24, 16, 14, 0.76)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.468, size * 0.462);
-  ctx.quadraticCurveTo(size * 0.5, size * 0.452, size * 0.532, size * 0.464);
-  ctx.stroke();
-
-  // Aged amber oil varnish glaze & fine craquelure cracks
-  ctx.fillStyle = 'rgba(42, 30, 16, 0.24)';
+  ctx.fillStyle = '#181c1f';
   ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#242424';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dcdcdc';
+  rCtx.fillRect(0, 0, size, size);
 
-  ctx.strokeStyle = 'rgba(14, 11, 8, 0.44)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 30; i++) {
-    let cx = rng() * size;
-    let cy = rng() * size;
+  const grid = 4;
+  const cell = size / grid;
+  for (let gy = 0; gy < grid; gy++) {
+    for (let gx = 0; gx < grid; gx++) {
+      const x0 = gx * cell;
+      const y0 = gy * cell;
+      const delta = Math.floor(rng() * 22) - 11;
+      ctx.fillStyle = `rgb(${54 + delta},${58 + delta},${62 + delta})`;
+      ctx.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
+      bCtx.fillStyle = `rgb(${156 + delta},${156 + delta},${156 + delta})`;
+      bCtx.fillRect(x0 + 5, y0 + 5, cell - 10, cell - 10);
+      const rVal = 110 + Math.floor(rng() * 75);
+      rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+      rCtx.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
+    }
+  }
+
+  // Wet standing puddle gloss patches (very low roughness = specular flashlight shimmer!)
+  addSeamlessBlotches(ctx, size, size, rng, 14, '18, 28, 30', 0.34, 30, 96);
+  addSeamlessBlotches(rCtx, size, size, rng, 18, '36, 36, 36', 0.78, 28, 92);
+  addMicroNoise(ctx, size, rng, 2000, 0.14, 0.08);
+
+  return {
+    albedo: finalizeTexture(cCol, true),
+    bump: finalizeTexture(cBmp, false),
+    roughness: finalizeTexture(cRgh, false),
+  };
+}
+
+// ============================================================================
+// 11D. 2F STUDY ANTIQUE BOOKSHELF SPINES (512x512 Albedo + Bump)
+// ============================================================================
+function createBookshelfSet(): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const [cCol, ctx] = makeCanvas(size, size);
+  const [cBmp, bCtx] = makeCanvas(size, size);
+  const rng = createRng(914021);
+
+  // Dark recessed oak back panel
+  ctx.fillStyle = '#1b110b';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#282828';
+  bCtx.fillRect(0, 0, size, size);
+
+  const spineColors = [
+    '#5e1d20', '#233b2e', '#1e2c44', '#6b4d26',
+    '#432a1d', '#3a2238', '#4f3b26', '#2e3338',
+  ];
+
+  const shelves = 4;
+  const shelfH = size / shelves;
+  for (let s = 0; s < shelves; s++) {
+    const sy = s * shelfH;
+    // Books sitting on shelf
+    let bx = 10;
+    while (bx < size - 16) {
+      if (rng() < 0.08) {
+        bx += 14 + rng() * 14; // Occasional eerie empty gap
+        continue;
+      }
+      const bw = 11 + Math.floor(rng() * 14);
+      const bh = shelfH * (0.58 + rng() * 0.28);
+      const by = sy + shelfH - 14 - bh;
+      const col = spineColors[Math.floor(rng() * spineColors.length)];
+
+      ctx.fillStyle = col;
+      ctx.fillRect(bx, by, bw - 1, bh);
+      // Spine shadow & highlight bevel
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      ctx.fillRect(bx + bw - 3, by, 2, bh);
+      ctx.fillStyle = 'rgba(255, 238, 200, 0.14)';
+      ctx.fillRect(bx + 1, by, 2, bh);
+
+      // Tarnished gold foil title bands
+      ctx.fillStyle = 'rgba(202, 168, 92, 0.55)';
+      ctx.fillRect(bx + 2, by + 10, bw - 5, 2.5);
+      ctx.fillRect(bx + 2, by + bh - 14, bw - 5, 2.5);
+      if (rng() > 0.45) {
+        ctx.fillRect(bx + 2, by + 16, bw - 5, 1.5);
+      }
+
+      const bVal = 155 + Math.floor(rng() * 55);
+      bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      bCtx.fillRect(bx + 1, by, bw - 2, bh);
+
+      bx += bw + 1;
+    }
+
+    // Thick dark oak horizontal shelf plank
+    ctx.fillStyle = '#3f2617';
+    ctx.fillRect(0, sy + shelfH - 14, size, 14);
+    ctx.fillStyle = 'rgba(130, 86, 52, 0.35)';
+    ctx.fillRect(0, sy + shelfH - 14, size, 2.5);
+    ctx.fillStyle = 'rgba(12, 7, 4, 0.72)';
+    ctx.fillRect(0, sy + shelfH - 3, size, 3);
+    bCtx.fillStyle = '#e0e0e0';
+    bCtx.fillRect(0, sy + shelfH - 14, size, 14);
+  }
+
+  // Side vertical frame stiles
+  ctx.fillStyle = '#341f13';
+  ctx.fillRect(0, 0, 10, size);
+  ctx.fillRect(size - 10, 0, 10, size);
+  bCtx.fillStyle = '#ebebeb';
+  bCtx.fillRect(0, 0, 10, size);
+  bCtx.fillRect(size - 10, 0, 10, size);
+
+  addSeamlessBlotches(ctx, size, size, rng, 10, '12, 9, 7', 0.28, 22, 68);
+
+  return {
+    albedo: finalizeTexture(cCol, true),
+    bump: finalizeTexture(cBmp, false),
+  };
+}
+
+// ============================================================================
+// 11E. 1F KITCHEN AGED SOOTY CERAMIC TILE WALL (256x256 Albedo + Bump)
+// ============================================================================
+function createKitchenTileSet(): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const [cCol, ctx] = makeCanvas(size, size);
+  const [cBmp, bCtx] = makeCanvas(size, size);
+  const rng = createRng(771451);
+
+  ctx.fillStyle = '#2d2922';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#343434';
+  bCtx.fillRect(0, 0, size, size);
+
+  const step = 32;
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      const tone = Math.floor(rng() * 18) - 9;
+      ctx.fillStyle = `rgb(${112 + tone},${102 + tone},${84 + tone})`;
+      ctx.fillRect(x + 1.5, y + 1.5, step - 3, step - 3);
+      bCtx.fillStyle = '#c8c8c8';
+      bCtx.fillRect(x + 2, y + 2, step - 4, step - 4);
+    }
+  }
+  addSeamlessBlotches(ctx, size, size, rng, 14, '34, 24, 16', 0.34, 14, 52);
+  addMicroNoise(ctx, size, rng, 900, 0.1, 0.06);
+
+  return {
+    albedo: finalizeTexture(cCol, true),
+    bump: finalizeTexture(cBmp, false),
+  };
+}
+
+// ============================================================================
+// 12. 6-PAINTING GOTHIC OIL ATLAS (768x512 = 3 cols x 2 rows, 1 Draw Call!)
+// ============================================================================
+function drawPortraitCellBorder(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  s: number,
+  rng: () => number
+): void {
+  // Aged oil varnish + fine craquelure + vignette per cell
+  ctx.fillStyle = 'rgba(40, 28, 15, 0.18)';
+  ctx.fillRect(ox, oy, s, s);
+
+  ctx.strokeStyle = 'rgba(14, 11, 8, 0.38)';
+  ctx.lineWidth = 0.85;
+  for (let i = 0; i < 16; i++) {
+    let cx = ox + rng() * s;
+    let cy = oy + rng() * s;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    for (let s = 0; s < 4; s++) {
-      cx += (rng() - 0.5) * 44;
-      cy += (rng() - 0.5) * 44;
+    for (let k = 0; k < 3; k++) {
+      cx = Math.max(ox, Math.min(ox + s, cx + (rng() - 0.5) * 28));
+      cy = Math.max(oy, Math.min(oy + s, cy + (rng() - 0.5) * 28));
       ctx.lineTo(cx, cy);
     }
     ctx.stroke();
   }
 
-  // Deep tarnished inner frame vignette
-  const vig = ctx.createRadialGradient(size * 0.5, size * 0.48, size * 0.24, size * 0.5, size * 0.5, size * 0.66);
+  const vig = ctx.createRadialGradient(ox + s * 0.5, oy + s * 0.48, s * 0.24, ox + s * 0.5, oy + s * 0.5, s * 0.68);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
   vig.addColorStop(1, 'rgba(6,5,4,0.78)');
   ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(ox, oy, s, s);
+}
+
+function createPortraitTexture(): THREE.CanvasTexture {
+  const cell = 256;
+  const width = cell * 3; // 768
+  const height = cell * 2; // 512
+  const [canvas, ctx] = makeCanvas(width, height);
+  const rng = createRng(666131);
+
+  const drawCell = (col: number, row: number, fn: (ox: number, oy: number, s: number) => void): void => {
+    const ox = col * cell;
+    const oy = row * cell;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, cell, cell);
+    ctx.clip();
+    fn(ox, oy, cell);
+    drawPortraitCellBorder(ctx, ox, oy, cell, rng);
+    ctx.restore();
+  };
+
+  // --- Cell 0 (0, 0): Gaunt Manor Master Portrait ---
+  drawCell(0, 0, (ox, oy, s) => {
+    const bg = ctx.createRadialGradient(ox + s * 0.5, oy + s * 0.34, 12, ox + s * 0.5, oy + s * 0.5, s * 0.72);
+    bg.addColorStop(0, '#3d3024');
+    bg.addColorStop(0.5, '#1e1813');
+    bg.addColorStop(1, '#090807');
+    ctx.fillStyle = bg;
+    ctx.fillRect(ox, oy, s, s);
+
+    ctx.fillStyle = '#0e0c0d';
+    ctx.beginPath();
+    ctx.moveTo(ox + s * 0.12, oy + s);
+    ctx.bezierCurveTo(ox + s * 0.18, oy + s * 0.66, ox + s * 0.32, oy + s * 0.55, ox + s * 0.42, oy + s * 0.52);
+    ctx.lineTo(ox + s * 0.58, oy + s * 0.52);
+    ctx.bezierCurveTo(ox + s * 0.68, oy + s * 0.55, ox + s * 0.82, oy + s * 0.66, ox + s * 0.88, oy + s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ivory cravat
+    ctx.fillStyle = 'rgba(156, 142, 118, 0.74)';
+    ctx.beginPath();
+    ctx.moveTo(ox + s * 0.45, oy + s * 0.54);
+    ctx.lineTo(ox + s * 0.55, oy + s * 0.54);
+    ctx.lineTo(ox + s * 0.5, oy + s * 0.72);
+    ctx.closePath();
+    ctx.fill();
+
+    // Chiaroscuro gaunt face
+    const fg = ctx.createRadialGradient(ox + s * 0.46, oy + s * 0.34, 4, ox + s * 0.5, oy + s * 0.4, s * 0.17);
+    fg.addColorStop(0, '#b5a288');
+    fg.addColorStop(0.58, '#776552');
+    fg.addColorStop(1, '#1e1813');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.ellipse(ox + s * 0.5, oy + s * 0.38, s * 0.105, s * 0.145, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#120f0e';
+    ctx.beginPath();
+    ctx.ellipse(ox + s * 0.5, oy + s * 0.27, s * 0.115, s * 0.08, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Sunken eyes & pinprick pupils
+    ctx.fillStyle = 'rgba(10, 7, 7, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(ox + s * 0.455, oy + s * 0.365, 7, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(ox + s * 0.545, oy + s * 0.365, 7, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(214, 192, 154, 0.8)';
+    ctx.beginPath();
+    ctx.arc(ox + s * 0.456, oy + s * 0.365, 1.5, 0, Math.PI * 2);
+    ctx.arc(ox + s * 0.544, oy + s * 0.365, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // --- Cell 1 (1, 0): Veiled Lady with Clawed-Out Eyes ---
+  drawCell(1, 0, (ox, oy, s) => {
+    const bg = ctx.createRadialGradient(ox + s * 0.52, oy + s * 0.36, 10, ox + s * 0.5, oy + s * 0.5, s * 0.72);
+    bg.addColorStop(0, '#30232b');
+    bg.addColorStop(0.55, '#191318');
+    bg.addColorStop(1, '#080608');
+    ctx.fillStyle = bg;
+    ctx.fillRect(ox, oy, s, s);
+
+    // Dark mourning gown & wide lace collar
+    ctx.fillStyle = '#100c11';
+    ctx.beginPath();
+    ctx.moveTo(ox + s * 0.14, oy + s);
+    ctx.quadraticCurveTo(ox + s * 0.28, oy + s * 0.58, ox + s * 0.5, oy + s * 0.54);
+    ctx.quadraticCurveTo(ox + s * 0.72, oy + s * 0.58, ox + s * 0.86, oy + s);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(182, 168, 152, 0.46)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(ox + s * 0.5, oy + s * 0.54, s * 0.11, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    // Pale portrait face & black mourning veil
+    const face = ctx.createRadialGradient(ox + s * 0.5, oy + s * 0.36, 4, ox + s * 0.5, oy + s * 0.39, s * 0.15);
+    face.addColorStop(0, '#c6bdb2');
+    face.addColorStop(0.7, '#7c736b');
+    face.addColorStop(1, '#262022');
+    ctx.fillStyle = face;
+    ctx.beginPath();
+    ctx.ellipse(ox + s * 0.5, oy + s * 0.38, s * 0.095, s * 0.13, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Flowing dark veil draping sides of head
+    ctx.fillStyle = 'rgba(14, 10, 14, 0.86)';
+    ctx.beginPath();
+    ctx.moveTo(ox + s * 0.3, oy + s * 0.65);
+    ctx.quadraticCurveTo(ox + s * 0.32, oy + s * 0.18, ox + s * 0.5, oy + s * 0.17);
+    ctx.quadraticCurveTo(ox + s * 0.68, oy + s * 0.18, ox + s * 0.7, oy + s * 0.65);
+    ctx.lineTo(ox + s * 0.61, oy + s * 0.55);
+    ctx.quadraticCurveTo(ox + s * 0.61, oy + s * 0.25, ox + s * 0.5, oy + s * 0.25);
+    ctx.quadraticCurveTo(ox + s * 0.39, oy + s * 0.25, ox + s * 0.39, oy + s * 0.55);
+    ctx.closePath();
+    ctx.fill();
+
+    // Three violent scratched crimson-rust claw slashes across eyes
+    for (let k = -1; k <= 1; k++) {
+      ctx.strokeStyle = 'rgba(110, 22, 18, 0.82)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(ox + s * 0.34, oy + s * (0.31 + k * 0.032));
+      ctx.lineTo(ox + s * 0.67, oy + s * (0.42 + k * 0.032));
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(18, 12, 10, 0.9)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(ox + s * 0.35, oy + s * (0.315 + k * 0.032));
+      ctx.lineTo(ox + s * 0.66, oy + s * (0.425 + k * 0.032));
+      ctx.stroke();
+    }
+  });
+
+  // --- Cell 2 (2, 0): Stormy Hollow Manor Exterior Under Pale Moon ---
+  drawCell(2, 0, (ox, oy, s) => {
+    const sky = ctx.createLinearGradient(ox, oy, ox, oy + s);
+    sky.addColorStop(0, '#0d1422');
+    sky.addColorStop(0.55, '#1c2635');
+    sky.addColorStop(1, '#090a0c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(ox, oy, s, s);
+
+    // Pale moon + mist halo
+    const moon = ctx.createRadialGradient(ox + s * 0.72, oy + s * 0.24, 6, ox + s * 0.72, oy + s * 0.24, 54);
+    moon.addColorStop(0, '#ebe3cc');
+    moon.addColorStop(0.24, 'rgba(205, 198, 178, 0.45)');
+    moon.addColorStop(1, 'rgba(30, 42, 62, 0)');
+    ctx.fillStyle = moon;
+    ctx.fillRect(ox, oy, s, s);
+
+    // Jagged hill & gothic manor silhouette
+    ctx.fillStyle = '#0c0d10';
+    ctx.beginPath();
+    ctx.moveTo(ox, oy + s);
+    ctx.lineTo(ox, oy + s * 0.72);
+    ctx.quadraticCurveTo(ox + s * 0.5, oy + s * 0.58, ox + s, oy + s * 0.74);
+    ctx.lineTo(ox + s, oy + s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Manor walls & gabled attic roof
+    ctx.fillStyle = '#14161a';
+    ctx.fillRect(ox + s * 0.26, oy + s * 0.46, s * 0.48, s * 0.24);
+    ctx.beginPath();
+    ctx.moveTo(ox + s * 0.22, oy + s * 0.46);
+    ctx.lineTo(ox + s * 0.5, oy + s * 0.28);
+    ctx.lineTo(ox + s * 0.78, oy + s * 0.46);
+    ctx.closePath();
+    ctx.fill();
+    // Chimneys & bare dead tree
+    ctx.fillRect(ox + s * 0.34, oy + s * 0.28, s * 0.05, s * 0.14);
+    ctx.fillRect(ox + s * 0.62, oy + s * 0.30, s * 0.05, s * 0.12);
+
+    // Single eerie glowing amber attic window!
+    ctx.fillStyle = '#e8a23e';
+    ctx.fillRect(ox + s * 0.475, oy + s * 0.365, s * 0.05, s * 0.065);
+    ctx.fillStyle = 'rgba(232, 162, 62, 0.22)';
+    ctx.beginPath();
+    ctx.arc(ox + s * 0.5, oy + s * 0.395, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dead twisted tree branches on left
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(ox + s * 0.14, oy + s * 0.78);
+    ctx.quadraticCurveTo(ox + s * 0.16, oy + s * 0.54, ox + s * 0.22, oy + s * 0.4);
+    ctx.moveTo(ox + s * 0.16, oy + s * 0.56);
+    ctx.lineTo(ox + s * 0.07, oy + s * 0.42);
+    ctx.stroke();
+  });
+
+  // --- Cell 3 (0, 1): Gothic Vanitas Still Life (Skull, Candle & Key) ---
+  drawCell(0, 1, (ox, oy, s) => {
+    const bg = ctx.createRadialGradient(ox + s * 0.44, oy + s * 0.42, 10, ox + s * 0.5, oy + s * 0.5, s * 0.72);
+    bg.addColorStop(0, '#3a2a1c');
+    bg.addColorStop(0.55, '#1a130e');
+    bg.addColorStop(1, '#080605');
+    ctx.fillStyle = bg;
+    ctx.fillRect(ox, oy, s, s);
+
+    // Heavy wooden table ledge
+    ctx.fillStyle = '#251710';
+    ctx.fillRect(ox, oy + s * 0.7, s, s * 0.3);
+
+    // Aged ivory skull on left
+    ctx.fillStyle = '#afa188';
+    ctx.beginPath();
+    ctx.arc(ox + s * 0.36, oy + s * 0.56, s * 0.115, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(ox + s * 0.31, oy + s * 0.63, s * 0.1, s * 0.07);
+    ctx.fillStyle = '#15100c';
+    ctx.beginPath();
+    ctx.arc(ox + s * 0.325, oy + s * 0.565, 9, 0, Math.PI * 2);
+    ctx.arc(ox + s * 0.395, oy + s * 0.565, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass candlestick & dying ember flame on right
+    ctx.fillStyle = '#8b6a32';
+    ctx.fillRect(ox + s * 0.64, oy + s * 0.54, s * 0.045, s * 0.17);
+    ctx.fillRect(ox + s * 0.59, oy + s * 0.69, s * 0.145, s * 0.03);
+    ctx.fillStyle = '#cbbca0';
+    ctx.fillRect(ox + s * 0.645, oy + s * 0.38, s * 0.035, s * 0.16);
+    const fl = ctx.createRadialGradient(ox + s * 0.662, oy + s * 0.35, 2, ox + s * 0.662, oy + s * 0.35, 26);
+    fl.addColorStop(0, '#ffd478');
+    fl.addColorStop(0.35, 'rgba(232, 134, 42, 0.55)');
+    fl.addColorStop(1, 'rgba(232, 134, 42, 0)');
+    ctx.fillStyle = fl;
+    ctx.beginPath();
+    ctx.arc(ox + s * 0.662, oy + s * 0.35, 26, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tarnished key resting in foreground
+    ctx.strokeStyle = '#c8a556';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(ox + s * 0.48, oy + s * 0.79, 9, 0, Math.PI * 2);
+    ctx.moveTo(ox + s * 0.52, oy + s * 0.79);
+    ctx.lineTo(ox + s * 0.69, oy + s * 0.79);
+    ctx.moveTo(ox + s * 0.64, oy + s * 0.79);
+    ctx.lineTo(ox + s * 0.64, oy + s * 0.84);
+    ctx.moveTo(ox + s * 0.68, oy + s * 0.79);
+    ctx.lineTo(ox + s * 0.68, oy + s * 0.83);
+    ctx.stroke();
+  });
+
+  // --- Cell 4 (1, 1): Charred & Slashed Ruined Canvas ---
+  drawCell(1, 1, (ox, oy, s) => {
+    ctx.fillStyle = '#1b1613';
+    ctx.fillRect(ox, oy, s, s);
+    // Faint ghost of ruined red drapery
+    const dr = ctx.createLinearGradient(ox, oy, ox + s, oy + s);
+    dr.addColorStop(0, '#3a1c1c');
+    dr.addColorStop(0.6, '#1c1212');
+    dr.addColorStop(1, '#0b0908');
+    ctx.fillStyle = dr;
+    ctx.fillRect(ox + 12, oy + 12, s - 24, s - 24);
+
+    // Charred soot burn patch
+    const burn = ctx.createRadialGradient(ox + s * 0.55, oy + s * 0.55, 8, ox + s * 0.55, oy + s * 0.55, s * 0.42);
+    burn.addColorStop(0, 'rgba(7, 6, 6, 0.94)');
+    burn.addColorStop(0.7, 'rgba(18, 14, 12, 0.65)');
+    burn.addColorStop(1, 'rgba(18, 14, 12, 0)');
+    ctx.fillStyle = burn;
+    ctx.fillRect(ox, oy, s, s);
+
+    // Deep diagonal blade tears exposing dark canvas backing
+    for (const offset of [-18, 4, 24]) {
+      ctx.strokeStyle = '#050404';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(ox + s * 0.2 + offset, oy + s * 0.18);
+      ctx.lineTo(ox + s * 0.72 + offset, oy + s * 0.82);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(168, 146, 118, 0.35)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(ox + s * 0.2 + offset + 3.5, oy + s * 0.18);
+      ctx.lineTo(ox + s * 0.72 + offset + 3.5, oy + s * 0.82);
+      ctx.stroke();
+    }
+  });
+
+  // --- Cell 5 (2, 1): Sepia Architect's Secret Blueprint Clue (Bookcase + B1 Valve/Sewer!) ---
+  drawCell(2, 1, (ox, oy, s) => {
+    const parch = ctx.createRadialGradient(ox + s * 0.5, oy + s * 0.5, 16, ox + s * 0.5, oy + s * 0.5, s * 0.72);
+    parch.addColorStop(0, '#7d6c52');
+    parch.addColorStop(0.65, '#4b3f2f');
+    parch.addColorStop(1, '#201a14');
+    ctx.fillStyle = parch;
+    ctx.fillRect(ox, oy, s, s);
+
+    // Architectural double border
+    ctx.strokeStyle = 'rgba(26, 19, 13, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ox + 16, oy + 16, s - 32, s - 32);
+
+    // Top half sketch: 2F Pivoting Bookcase + Duct arrow
+    ctx.strokeStyle = 'rgba(24, 18, 12, 0.82)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ox + 34, oy + 36, 78, 56);
+    ctx.beginPath();
+    ctx.moveTo(ox + 34, oy + 54); ctx.lineTo(ox + 112, oy + 54);
+    ctx.moveTo(ox + 34, oy + 72); ctx.lineTo(ox + 112, oy + 72);
+    ctx.stroke();
+    // Curved swing arrow indicating rotating bookcase
+    ctx.strokeStyle = 'rgba(138, 34, 24, 0.86)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(ox + 112, oy + 92, 34, -Math.PI * 0.5, 0);
+    ctx.stroke();
+
+    // Bottom half sketch: B1 Valve Wheel -> Sewer Grate
+    ctx.strokeStyle = 'rgba(22, 16, 11, 0.84)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(ox + 68, oy + 178, 24, 0, Math.PI * 2);
+    ctx.moveTo(ox + 44, oy + 178); ctx.lineTo(ox + 92, oy + 178);
+    ctx.moveTo(ox + 68, oy + 154); ctx.lineTo(ox + 68, oy + 202);
+    ctx.stroke();
+
+    // Dotted secret tunnel line to sewer bars
+    ctx.strokeStyle = 'rgba(138, 34, 24, 0.85)';
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(ox + 98, oy + 178);
+    ctx.lineTo(ox + 160, oy + 178);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Sewer exit grate icon on bottom-right
+    ctx.strokeStyle = 'rgba(22, 16, 11, 0.85)';
+    ctx.strokeRect(ox + 166, oy + 148, 52, 60);
+    for (let gx = 178; gx <= 206; gx += 12) {
+      ctx.beginPath();
+      ctx.moveTo(ox + gx, oy + 148);
+      ctx.lineTo(ox + gx, oy + 208);
+      ctx.stroke();
+    }
+  });
 
   return finalizeTexture(canvas, true, false);
 }
@@ -1391,6 +1885,86 @@ function createDustMoteTexture(): THREE.CanvasTexture {
   return finalizeTexture(canvas, true, false);
 }
 
+function createCourtyardGroundSet(): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const [cCol, ctx] = makeCanvas(size, size);
+  const [cBmp, bCtx] = makeCanvas(size, size);
+  const rng = createRng(884211);
+
+  ctx.fillStyle = '#242d33';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#484848';
+  bCtx.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const cols = 8;
+  const cw = size / cols;
+  const ch = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const offset = (r % 2) * (cw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const x = c * cw + offset;
+      const y = r * ch;
+      const shade = 52 + Math.floor(rng() * 24);
+      ctx.fillStyle = `rgb(${shade},${shade + 5},${shade + 11})`;
+      ctx.beginPath();
+      ctx.roundRect(x + 3, y + 3, cw - 6, ch - 6, 8);
+      ctx.fill();
+
+      const bv = 155 + Math.floor(rng() * 45);
+      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.beginPath();
+      bCtx.roundRect(x + 4, y + 4, cw - 8, ch - 8, 7);
+      bCtx.fill();
+    }
+  }
+  addSeamlessBlotches(ctx, size, size, rng, 18, '36, 52, 48', 0.42, 18, 68);
+  addSeamlessBlotches(ctx, size, size, rng, 14, '16, 22, 28', 0.35, 22, 76);
+  addMicroNoise(ctx, size, rng, 1800, 0.16, 0.08);
+  return {
+    albedo: finalizeTexture(cCol, true, true),
+    bump: finalizeTexture(cBmp, false, true),
+  };
+}
+
+function createBrokenGlassTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  const rng = createRng(619044);
+  ctx.clearRect(0, 0, size, size);
+
+  for (let i = 0; i < 64; i++) {
+    const cx = 18 + rng() * (size - 36);
+    const cy = 18 + rng() * (size - 36);
+    const rad = 6 + rng() * 16;
+    const sides = 3 + Math.floor(rng() * 2);
+    const baseAng = rng() * Math.PI * 2;
+    ctx.beginPath();
+    for (let s = 0; s < sides; s++) {
+      const a = baseAng + (s * Math.PI * 2) / sides + (rng() - 0.5) * 0.65;
+      const rr = rad * (0.55 + rng() * 0.55);
+      const px = cx + Math.cos(a) * rr;
+      const py = cy + Math.sin(a) * rr;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    const alpha = 0.42 + rng() * 0.44;
+    ctx.fillStyle =
+      rng() > 0.45
+        ? `rgba(210, 236, 250, ${alpha.toFixed(2)})`
+        : `rgba(155, 198, 222, ${alpha.toFixed(2)})`;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240, 250, 255, 0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  return finalizeTexture(c, true, true);
+}
+
 export function createManorTextures(): ManorTextureSet {
   const wood = createWoodFloorSet();
   const wall = createWallpaperSet();
@@ -1403,8 +1977,14 @@ export function createManorTextures(): ManorTextureSet {
   const crate = createCrateWoodSet();
   const carp = createCarpetSet();
   const matt = createMattressSet();
+  const stoneBrick = createStoneBrickSet();
+  const stoneFloor = createStoneFloorSet();
+  const bookshelf = createBookshelfSet();
+  const kitchenTile = createKitchenTileSet();
   const portrait = createPortraitTexture();
   const mirrorGlass = createMirrorGlassTexture();
+  const courtyard = createCourtyardGroundSet();
+  const brokenGlass = createBrokenGlassTexture();
   const softHalo = createSoftHaloTexture();
   const dustMote = createDustMoteTexture();
 
@@ -1436,8 +2016,21 @@ export function createManorTextures(): ManorTextureSet {
     carp.bump,
     matt.albedo,
     matt.bump,
+    stoneBrick.albedo,
+    stoneBrick.bump,
+    stoneBrick.roughness,
+    stoneFloor.albedo,
+    stoneFloor.bump,
+    stoneFloor.roughness,
+    bookshelf.albedo,
+    bookshelf.bump,
+    kitchenTile.albedo,
+    kitchenTile.bump,
     portrait,
     mirrorGlass,
+    courtyard.albedo,
+    courtyard.bump,
+    brokenGlass,
     softHalo,
     dustMote,
   ];
@@ -1470,8 +2063,21 @@ export function createManorTextures(): ManorTextureSet {
     carpetBump: carp.bump,
     mattress: matt.albedo,
     mattressBump: matt.bump,
+    stoneBrick: stoneBrick.albedo,
+    stoneBrickBump: stoneBrick.bump,
+    stoneBrickRoughness: stoneBrick.roughness,
+    stoneFloor: stoneFloor.albedo,
+    stoneFloorBump: stoneFloor.bump,
+    stoneFloorRoughness: stoneFloor.roughness,
+    bookshelf: bookshelf.albedo,
+    bookshelfBump: bookshelf.bump,
+    kitchenTile: kitchenTile.albedo,
+    kitchenTileBump: kitchenTile.bump,
     portrait,
     mirrorGlass,
+    courtyardGround: courtyard.albedo,
+    courtyardGroundBump: courtyard.bump,
+    brokenGlass,
     softHalo,
     dustMote,
     dispose() {
@@ -1483,11 +2089,13 @@ export function createManorTextures(): ManorTextureSet {
 }
 
 export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSet {
+  // Granny cold-pale desaturated material tuning (zero shadow maps, crisp contrast!)
   const woodFloor = new THREE.MeshStandardMaterial({
     map: textures.woodFloor,
     bumpMap: textures.woodFloorBump,
     bumpScale: 0.032,
     roughnessMap: textures.woodFloorRoughness,
+    color: new THREE.Color(0xb6c2ce),
     roughness: 0.88,
     metalness: 0.06,
   });
@@ -1496,6 +2104,7 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     map: textures.atticPlanks,
     bumpMap: textures.atticPlanksBump,
     bumpScale: 0.036,
+    color: new THREE.Color(0xb2beca),
     roughness: 0.94,
     metalness: 0.02,
   });
@@ -1505,8 +2114,40 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     bumpMap: textures.bathroomTileBump,
     bumpScale: 0.028,
     roughnessMap: textures.bathroomTileRoughness,
-    roughness: 0.78,
+    color: new THREE.Color(0xc8d9e2),
+    roughness: 0.72,
     metalness: 0.08,
+  });
+
+  const stoneFloor = new THREE.MeshStandardMaterial({
+    map: textures.stoneFloor,
+    bumpMap: textures.stoneFloorBump,
+    bumpScale: 0.038,
+    roughnessMap: textures.stoneFloorRoughness,
+    color: new THREE.Color(0xbfcedb),
+    roughness: 0.74,
+    metalness: 0.08,
+  });
+
+  const courtyardGround = new THREE.MeshStandardMaterial({
+    map: textures.courtyardGround,
+    bumpMap: textures.courtyardGroundBump,
+    bumpScale: 0.044,
+    color: new THREE.Color(0xc6d8e8),
+    roughness: 0.88,
+    metalness: 0.05,
+  });
+
+  const brokenGlass = new THREE.MeshStandardMaterial({
+    map: textures.brokenGlass,
+    color: new THREE.Color(0xdcf0ff),
+    emissive: new THREE.Color(0x4b7796),
+    emissiveIntensity: 0.55,
+    roughness: 0.14,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
   });
 
   const wallpaper = new THREE.MeshStandardMaterial({
@@ -1514,7 +2155,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     bumpMap: textures.wallpaperBump,
     bumpScale: 0.024,
     roughnessMap: textures.wallpaperRoughness,
-    roughness: 0.94,
+    color: new THREE.Color(0xc0ccd8),
+    roughness: 0.92,
     metalness: 0.02,
   });
 
@@ -1522,7 +2164,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     map: textures.wainscot,
     bumpMap: textures.wainscotBump,
     bumpScale: 0.038,
-    roughness: 0.68,
+    color: new THREE.Color(0xaab8c4),
+    roughness: 0.72,
     metalness: 0.08,
   });
 
@@ -1542,6 +2185,31 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     roughnessMap: textures.bathroomTileRoughness,
     color: new THREE.Color(0xd2dcd8),
     roughness: 0.72,
+    metalness: 0.06,
+  });
+
+  const stoneBrick = new THREE.MeshStandardMaterial({
+    map: textures.stoneBrick,
+    bumpMap: textures.stoneBrickBump,
+    bumpScale: 0.042,
+    roughnessMap: textures.stoneBrickRoughness,
+    roughness: 0.84,
+    metalness: 0.06,
+  });
+
+  const kitchenWall = new THREE.MeshStandardMaterial({
+    map: textures.kitchenTile,
+    bumpMap: textures.kitchenTileBump,
+    bumpScale: 0.024,
+    roughness: 0.76,
+    metalness: 0.05,
+  });
+
+  const bookshelf = new THREE.MeshStandardMaterial({
+    map: textures.bookshelf,
+    bumpMap: textures.bookshelfBump,
+    bumpScale: 0.034,
+    roughness: 0.78,
     metalness: 0.06,
   });
 
@@ -1637,10 +2305,16 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     woodFloor,
     atticFloor,
     bathroomFloor,
+    stoneFloor,
+    courtyardGround,
+    brokenGlass,
     wallpaper,
     wainscot,
     atticWall,
     bathroomWall,
+    stoneBrick,
+    kitchenWall,
+    bookshelf,
     plasterCeiling,
     darkOak,
     rustedIron,
@@ -1659,10 +2333,16 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     woodFloor,
     atticFloor,
     bathroomFloor,
+    stoneFloor,
+    courtyardGround,
+    brokenGlass,
     wallpaper,
     wainscot,
     atticWall,
     bathroomWall,
+    stoneBrick,
+    kitchenWall,
+    bookshelf,
     plasterCeiling,
     darkOak,
     rustedIron,

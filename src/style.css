@@ -62,6 +62,15 @@ body {
   -webkit-touch-callout: none;
 }
 
+#game-root.is-forced-landscape {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+  overflow: hidden;
+}
+
 #game-canvas {
   position: absolute;
   inset: 0;
@@ -363,29 +372,31 @@ body {
   filter: blur(2px);
 }
 
-/* Top-Left Status & 3-Lock Checklist */
+/* Top-Left Status & 3-Lock Checklist (Slim, Translucent, Tap-to-Expand) */
 .hm-status-panel {
   position: absolute;
-  top: 20px;
-  left: 20px;
+  top: 14px;
+  left: 14px;
   z-index: 10;
-  min-width: 244px;
-  max-width: 288px;
-  padding: 13px 15px 14px;
-  background: var(--hm-panel);
-  border: 1px solid var(--hm-border);
+  min-width: 176px;
+  max-width: 212px;
+  padding: 7px 10px 8px;
+  background: rgba(9, 11, 16, 0.56);
+  border: 1px solid rgba(214, 196, 170, 0.14);
   border-left: 2px solid var(--hm-amber);
   border-radius: 6px;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .hm-location-row {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-bottom: 10px;
-  padding-bottom: 9px;
+  gap: 6px;
+  margin-bottom: 5px;
+  padding-bottom: 5px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -393,19 +404,19 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 2px 7px;
+  padding: 1px 5px;
   border-radius: 4px;
   background: rgba(217, 155, 56, 0.2);
   border: 1px solid rgba(217, 155, 56, 0.48);
   color: #f3c778;
   font-family: var(--hm-font-mono);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
 
 .hm-room-label {
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--hm-bone);
   letter-spacing: 0.03em;
@@ -807,6 +818,10 @@ body {
   color: #c2dff7;
 }
 
+.hm-flashlight-badge[hidden] {
+  display: none !important;
+}
+
 .hm-flashlight-badge::before {
   content: "";
   width: 6px;
@@ -964,8 +979,7 @@ body {
 .hm-overlay {
   position: absolute;
   inset: 0;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
   z-index: 40;
   display: none;
   align-items: center;
@@ -976,7 +990,7 @@ body {
     max(12px, env(safe-area-inset-bottom))
     max(12px, env(safe-area-inset-left));
   pointer-events: auto;
-  touch-action: pan-y;
+  touch-action: pan-x pan-y;
 }
 
 .hm-overlay.is-visible {
@@ -1625,6 +1639,28 @@ body {
   gap: 6px;
 }
 
+.hm-controls-touch,
+.hm-only-touch {
+  display: none !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-controls-desktop,
+.hm-ui-root.is-touch-mode .hm-only-desktop {
+  display: none !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-controls-touch {
+  display: flex !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-only-touch {
+  display: block !important;
+}
+
+.hm-ui-root.is-touch-mode .hm-inv-slot:not(.hm-inv-slot-weapon) .hm-slot-key {
+  display: none;
+}
+
 .hm-ctrl-row {
   display: flex;
   align-items: center;
@@ -2270,29 +2306,21 @@ body {
     0 6px 18px rgba(0, 0, 0, 0.56);
 }
 
-/* Flashlight Toggle Button (52px) */
+/* Hidden for Survivors (flashlight removed in Stage 4); shown ONLY as Slash in 1v1 Stalker mode! */
 .hm-touch-flashlight {
+  display: none;
   right: 7px;
   bottom: 78px;
   width: 52px;
   height: 52px;
 }
 
-.hm-touch-flashlight.is-active {
-  border-color: rgba(245, 200, 105, 0.78);
-  background: rgba(128, 92, 30, 0.74);
-  color: #fbe3ad;
-  box-shadow:
-    0 0 16px rgba(245, 200, 105, 0.36),
-    0 6px 18px rgba(0, 0, 0, 0.56);
-}
-
-/* Drop Item Button (48px visual circle, 52px touch hit pad) */
+/* Drop Item Button (shifted into clean ergonomic arc now that flashlight button is gone) */
 .hm-touch-drop {
-  right: 9px;
-  bottom: 140px;
-  width: 48px;
-  height: 48px;
+  right: 8px;
+  bottom: 82px;
+  width: 50px;
+  height: 50px;
 }
 
 .hm-touch-drop::after {
@@ -2919,11 +2947,6 @@ body {
     gap: 8px;
   }
 
-  .hm-pause-card .hm-modal-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-
   .hm-btn {
     padding: 9px 16px;
     font-size: 13.5px;
@@ -3531,10 +3554,11 @@ body {
 }
 
 .hm-ui-root.is-touch-mode .hm-coop-panel {
-  top: 56px;
+  top: 48px;
   right: 12px;
-  width: 248px;
-  padding: 8px 10px;
+  width: 244px;
+  padding: 6px 9px;
+  gap: 5px;
 }
 
 .hm-coop-hud-top {
@@ -3700,10 +3724,1276 @@ body {
 
 @media (max-width: 680px) {
   .hm-coop-split,
-  .hm-coop-members {
+  .hm-coop-members,
+  .hm-channel-switcher {
     grid-template-columns: 1fr;
   }
   .hm-coop-card {
     padding: 16px;
   }
+}
+
+/* ==========================================================================
+   Stage 2: Channel A/B Switcher, Option B P2P Handshake & 1v1 Versus Mode UI
+   ========================================================================== */
+.hm-capsule-tab-versus.is-selected {
+  background: linear-gradient(135deg, rgba(168, 28, 42, 0.94), rgba(108, 16, 26, 0.94));
+  color: #ffe8ea;
+  border-color: rgba(255, 134, 146, 0.65);
+  box-shadow: 0 4px 18px rgba(196, 36, 52, 0.42);
+}
+
+.hm-lobby-mode-chip.is-versus {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+  background: rgba(94, 16, 24, 0.68);
+}
+
+.hm-lobby-start-btn.is-versus-mode {
+  background: linear-gradient(180deg, #b82330 0%, #78121c 100%);
+  border-color: rgba(255, 152, 162, 0.55);
+  box-shadow: 0 8px 28px rgba(176, 26, 40, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.hm-mode-badge.is-stalker {
+  background: rgba(165, 24, 38, 0.4);
+  border-color: rgba(252, 129, 129, 0.6);
+  color: #ffd5d8;
+}
+
+.hm-channel-switcher {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.hm-channel-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(214, 196, 170, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--hm-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.hm-channel-tab strong {
+  font-size: 13px;
+  color: var(--hm-bone);
+}
+
+.hm-channel-tab span {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.hm-channel-tab.is-selected {
+  border-color: rgba(94, 234, 212, 0.58);
+  background: rgba(20, 74, 70, 0.34);
+  color: #ccfbf1;
+}
+
+.hm-channel-tab.is-selected strong {
+  color: #f0fdfa;
+}
+
+.hm-coop-fallback-banner {
+  display: none;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(217, 155, 56, 0.16);
+  border: 1px solid rgba(245, 196, 101, 0.45);
+  color: #fde6b0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.hm-coop-fallback-banner.is-visible {
+  display: block;
+}
+
+.hm-coop-setup-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 8px;
+}
+
+.hm-coop-setup-bar .hm-coop-name-row {
+  flex: 1;
+  min-width: 190px;
+  margin: 0;
+}
+
+.hm-pre-mode-row,
+.hm-lobby-match-pills {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.hm-mode-pill {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 196, 170, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--hm-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hm-mode-pill.is-selected {
+  border-color: rgba(94, 234, 212, 0.55);
+  background: rgba(24, 108, 98, 0.4);
+  color: #ccfbf1;
+}
+
+.hm-mode-pill-versus.is-selected {
+  border-color: rgba(248, 113, 113, 0.62);
+  background: rgba(154, 24, 38, 0.48);
+  color: #ffe4e6;
+}
+
+.hm-mode-pill:disabled {
+  opacity: 0.68;
+  cursor: default;
+}
+
+.hm-coop-pre-voice-opt {
+  margin-bottom: 10px;
+}
+
+.hm-channel-pane,
+.hm-p2p-stage {
+  display: none;
+}
+
+.hm-channel-pane.is-active,
+.hm-p2p-stage.is-active {
+  display: block;
+}
+
+.hm-coop-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 196, 170, 0.22);
+  background: rgba(7, 9, 13, 0.88);
+  color: var(--hm-bone);
+  font-family: var(--hm-font-mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  resize: vertical;
+  outline: none;
+  word-break: break-all;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.hm-coop-textarea:focus {
+  border-color: rgba(94, 234, 212, 0.65);
+}
+
+.hm-coop-token-out {
+  background: rgba(12, 28, 30, 0.82);
+  border-color: rgba(94, 234, 212, 0.35);
+  color: #a7f3d0;
+}
+
+.hm-p2p-step-box {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(214, 196, 170, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.hm-p2p-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f3e4ca;
+}
+
+.hm-p2p-btn-row {
+  display: flex;
+  gap: 8px;
+}
+
+.hm-p2p-btn-row .hm-btn {
+  padding: 9px 14px;
+  font-size: 13px;
+}
+
+.hm-p2p-wait-hint {
+  font-size: 12px;
+  color: #99f6e4;
+}
+
+.hm-coop-room-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hm-coop-channel-tag {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(214, 196, 170, 0.25);
+  color: #f3e4ca;
+}
+
+.hm-coop-channel-tag.is-p2p {
+  background: rgba(45, 212, 191, 0.18);
+  border-color: rgba(94, 234, 212, 0.45);
+  color: #99f6e4;
+}
+
+.hm-lobby-match-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.hm-swap-role-btn {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(154, 24, 38, 0.24);
+  color: #fecaca;
+}
+
+.hm-coop-role-tag.is-stalker {
+  background: rgba(185, 28, 42, 0.32);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+/* 1v1 Versus Stalker In-Game HUD & Headstart Banner */
+.hm-coop-panel.is-stalker-hud {
+  border-color: rgba(248, 113, 113, 0.36);
+  background: linear-gradient(160deg, rgba(28, 11, 14, 0.88), rgba(12, 10, 14, 0.88));
+}
+
+.hm-headstart-banner {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 19;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(124, 18, 28, 0.9);
+  border: 1px solid rgba(255, 134, 146, 0.6);
+  box-shadow: 0 8px 26px rgba(136, 16, 26, 0.5);
+  color: #ffe4e6;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  display: none;
+  pointer-events: none;
+}
+
+.hm-ui-root.is-touch-mode .hm-headstart-banner {
+  bottom: 92px;
+  font-size: 12px;
+  padding: 6px 14px;
+}
+
+.hm-headstart-banner.is-visible {
+  display: block;
+}
+
+.hm-inventory-wrap.is-hidden {
+  display: none;
+}
+
+.hm-stalker-action-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(22, 10, 13, 0.84);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.hm-stalker-action-bar.is-visible {
+  display: flex;
+}
+
+.hm-stalker-chip {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(214, 196, 170, 0.16);
+  color: #e6d7d7;
+  white-space: nowrap;
+}
+
+.hm-stalker-chip.is-ready {
+  background: rgba(168, 26, 38, 0.38);
+  border-color: rgba(255, 128, 138, 0.52);
+  color: #ffe4e6;
+}
+
+.hm-posture-badge[data-mode='stalker'] {
+  background: rgba(165, 24, 38, 0.35);
+  border-color: rgba(248, 113, 113, 0.52);
+  color: #fecaca;
+}
+
+/* Mobile Touch Adaptations for Stalker Role in 1v1 Versus */
+.hm-ui-root.is-touch-mode.is-versus-stalker .hm-touch-crouch,
+.hm-ui-root.is-touch-mode.is-versus-stalker .hm-stalker-action-bar {
+  display: none !important;
+}
+
+.hm-ui-root.is-touch-mode.is-versus-stalker .hm-touch-flashlight {
+  display: flex;
+  border-color: rgba(248, 113, 113, 0.72);
+  background: rgba(145, 22, 34, 0.78);
+  color: #ffe4e6;
+}
+
+.hm-ui-root.is-touch-mode.is-versus-stalker .hm-touch-drop {
+  bottom: 140px;
+}
+
+.hm-ui-root.is-touch-mode.is-versus-stalker .hm-touch-drop.is-ready {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(112, 20, 32, 0.72);
+  color: #fecaca;
+}
+
+/* ==========================================================================
+   Performance Polish, FPS Pill, Settings Modal & Dual Voice Meters
+   ========================================================================== */
+.hm-fps-pill {
+  position: fixed;
+  left: 50%;
+  top: max(8px, env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(8, 10, 14, 0.78);
+  border: 1px solid rgba(94, 234, 212, 0.35);
+  color: #a7f3d0;
+  font-family: var(--hm-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+.hm-fps-pill.is-visible {
+  display: block;
+}
+
+.hm-fps-pill.is-slow {
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.hm-settings-card {
+  width: min(460px, 100%);
+}
+
+.hm-setting-hint {
+  font-size: 11px;
+  color: var(--hm-muted);
+}
+
+.hm-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hm-quality-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hm-preset-chip {
+  padding: 6px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(214, 196, 170, 0.2);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--hm-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hm-preset-chip.is-selected {
+  border-color: rgba(245, 196, 101, 0.65);
+  background: rgba(217, 155, 56, 0.22);
+  color: #fbe5b5;
+}
+
+.hm-coop-voice-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hm-coop-voice-status {
+  font-size: 11.5px;
+  color: var(--hm-muted);
+}
+
+.hm-coop-voice-status.is-connected {
+  color: #6ee7b7;
+}
+
+.hm-voice-meters-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.hm-voice-meter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hm-voice-meter-item span {
+  font-size: 11px;
+  color: var(--hm-muted);
+}
+
+.hm-voice-meter-item .hm-mic-meter {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 7px;
+}
+
+.hm-mic-meter-remote {
+  background: linear-gradient(90deg, #38bdf8, #34d399 70%, #fbbf24);
+}
+
+/* Mobile / Low-Quality GPU Optimization: disable expensive live backdrop-filter blur over WebGL canvas */
+.hm-ui-root.is-touch-mode .hm-status-panel,
+.hm-ui-root.is-touch-mode .hm-vitals-panel,
+.hm-ui-root.is-touch-mode .hm-coop-panel,
+.hm-ui-root.is-touch-mode .hm-inventory-bar,
+.hm-ui-root.is-touch-mode .hm-touch-pause,
+.hm-ui-root.is-touch-mode .hm-touch-joystick,
+.hm-ui-root.is-touch-mode .hm-touch-btn,
+.hm-ui-root.is-touch-mode .hm-interact-prompt,
+.hm-ui-root.is-touch-mode .hm-toast,
+.hm-ui-root.is-low-quality .hm-status-panel,
+.hm-ui-root.is-low-quality .hm-vitals-panel,
+.hm-ui-root.is-low-quality .hm-coop-panel,
+.hm-ui-root.is-low-quality .hm-inventory-bar,
+.hm-ui-root.is-low-quality .hm-interact-prompt,
+.hm-ui-root.is-low-quality .hm-toast,
+.hm-ui-root.is-low-quality .hm-stalker-action-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.hm-pause-card {
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+
+.hm-setting-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.hm-setting-toggles .hm-btn-mode-switch {
+  grid-column: 1 / -1;
+}
+
+.hm-modal-actions-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.hm-modal-actions-row .hm-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  letter-spacing: 0.06em;
+}
+
+/* ==========================================================================
+   Slim Top-Left Status Chips & Forced/Native Mobile Landscape Stage
+   ========================================================================== */
+.hm-locks-count-inline {
+  margin-left: auto;
+  font-family: var(--hm-font-mono);
+  font-size: 10.5px;
+  color: #f3c778;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hm-lock-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hm-lock-chip {
+  flex: 1 1 0;
+  text-align: center;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(214, 196, 170, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--hm-muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.hm-lock-chip.is-progress {
+  border-color: rgba(245, 196, 101, 0.55);
+  background: rgba(217, 155, 56, 0.2);
+  color: #fbe5b5;
+}
+
+.hm-lock-chip.is-done {
+  border-color: rgba(92, 191, 132, 0.58);
+  background: rgba(58, 152, 98, 0.24);
+  color: #9bf0be;
+  text-decoration: line-through;
+}
+
+.hm-status-details {
+  display: none;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hm-status-panel.is-expanded .hm-status-details {
+  display: block;
+}
+
+.hm-status-panel.is-expanded .hm-lock-chips {
+  display: none;
+}
+
+.hm-status-details .hm-checklist-header {
+  margin-bottom: 4px;
+  font-size: 10px;
+}
+
+.hm-status-details .hm-lock-list {
+  gap: 3px;
+}
+
+.hm-status-details .hm-lock-item {
+  font-size: 10.5px;
+  gap: 5px;
+}
+
+.hm-status-details .hm-lock-note {
+  font-size: 9.5px;
+}
+
+/* Unified Mobile Landscape Stage (works identically in native Chrome landscape AND forced-landscape WeChat!) */
+.hm-ui-root.is-landscape-stage .hm-screen-menu {
+  height: 100%;
+  padding: 10px 16px 12px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-interact-prompt {
+  max-width: min(82%, 300px);
+}
+
+.hm-ui-root.is-landscape-stage .hm-wardrobe-frame-top,
+.hm-ui-root.is-landscape-stage .hm-wardrobe-frame-bottom {
+  height: 10%;
+}
+
+.hm-ui-root.is-landscape-stage .hm-wardrobe-slats {
+  width: 24%;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-pill {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-mode-chip {
+  display: inline-flex;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-icon-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-hero {
+  margin-top: 0;
+}
+
+.hm-ui-root.is-landscape-stage .hm-hero-crest {
+  width: 30px;
+  height: 30px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-hero-title {
+  font-size: 32px;
+  letter-spacing: 0.12em;
+  text-indent: 0.12em;
+}
+
+.hm-ui-root.is-landscape-stage .hm-hero-divider {
+  width: 210px;
+  margin: 4px 0 3px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-hero-subtitle {
+  font-size: 11.5px;
+  letter-spacing: 0.44em;
+  text-indent: 0.44em;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-dock {
+  gap: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-mode-capsule {
+  width: auto;
+  display: inline-flex;
+  grid-template-columns: none;
+}
+
+.hm-ui-root.is-landscape-stage .hm-capsule-tab {
+  padding: 5px 14px;
+  font-size: 11.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-info-pill {
+  padding: 3px 10px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-action-row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-start-btn {
+  height: auto;
+  padding: 9px 22px;
+  font-size: 14px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-lobby-side-btn {
+  height: auto;
+  padding: 8px 13px;
+  font-size: 12px;
+}
+
+/* Ultra-slim Top-Left HUD & Vitals in Landscape Stage (never blocks gameplay view!) */
+.hm-ui-root.is-landscape-stage .hm-status-panel,
+.hm-ui-root.is-landscape-stage.is-touch-mode .hm-status-panel {
+  top: 8px;
+  left: 12px;
+  width: 162px;
+  min-width: 0;
+  max-width: 168px;
+  padding: 5px 8px 6px;
+  background: rgba(9, 11, 16, 0.52);
+}
+
+.hm-ui-root.is-landscape-stage .hm-status-panel.is-expanded {
+  width: 186px;
+  max-width: 186px;
+  background: rgba(9, 11, 16, 0.82);
+}
+
+.hm-ui-root.is-landscape-stage .hm-location-row {
+  gap: 4px;
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-floor-badge {
+  padding: 1px 4px;
+  font-size: 10px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-room-label {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hm-ui-root.is-landscape-stage .hm-mode-badge {
+  display: none !important;
+}
+
+.hm-ui-root.is-landscape-stage .hm-status-panel.is-expanded .hm-mode-badge.is-visible {
+  display: inline-flex !important;
+}
+
+.hm-ui-root.is-landscape-stage .hm-vitals-panel,
+.hm-ui-root.is-landscape-stage.is-touch-mode .hm-vitals-panel {
+  top: 8px;
+  left: 180px;
+  bottom: auto;
+  width: 120px;
+  padding: 5px 7px;
+  gap: 3px;
+  background: rgba(9, 11, 16, 0.52);
+}
+
+.hm-ui-root.is-landscape-stage .hm-stamina-head {
+  margin-bottom: 2px;
+  font-size: 9.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-badge {
+  padding: 1px 6px;
+  font-size: 9.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-fps-pill {
+  left: auto;
+  right: 84px;
+  top: 11px;
+  transform: none;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-pause {
+  top: 8px;
+  right: 12px;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+/* Compact top-right Co-op & Voice HUD tucked cleanly below Pause button */
+.hm-ui-root.is-landscape-stage .hm-coop-panel,
+.hm-ui-root.is-landscape-stage.is-touch-mode .hm-coop-panel {
+  top: 42px;
+  right: 12px;
+  width: 198px;
+  padding: 5px 7px;
+  gap: 3px;
+  border-radius: 9px;
+  background: rgba(9, 11, 16, 0.6);
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-hud-name {
+  font-size: 11px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-hud-room {
+  font-size: 9.5px;
+  padding: 1px 4px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-hud-loc {
+  font-size: 9.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-mini-btn {
+  padding: 3px 5px;
+  font-size: 10px;
+  gap: 3px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-mini-btn svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* Toast sits cleanly above bottom inventory bar (uses % so forced-landscape never miscomputes vw!) */
+.hm-ui-root.is-landscape-stage .hm-top-center,
+.hm-ui-root.is-landscape-stage.is-touch-mode .hm-top-center {
+  top: auto;
+  bottom: 66px;
+  max-width: min(440px, calc(100% - 310px));
+}
+
+.hm-ui-root.is-landscape-stage .hm-toast {
+  padding: 5px 11px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.hm-ui-root.is-landscape-stage .hm-headstart-banner {
+  bottom: 102px;
+  padding: 5px 14px;
+  font-size: 12px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-downed-banner {
+  top: 8px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+}
+
+/* Bottom-center Inventory Bar (explicitly overrides @media max-width:560px portrait placement!) */
+.hm-ui-root.is-landscape-stage .hm-inventory-wrap,
+.hm-ui-root.is-landscape-stage.is-touch-mode .hm-inventory-wrap {
+  top: auto;
+  right: auto;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  align-items: center;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-inventory-bar {
+  gap: 5px;
+  padding: 4px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-inv-slot {
+  width: 50px;
+  height: 46px;
+  padding: 3px 2px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-slot-icon,
+.hm-ui-root.is-landscape-stage .hm-slot-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-slot-name {
+  font-size: 9.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-selected-hint {
+  max-width: none;
+  text-align: center;
+  font-size: 10px;
+  padding: 2px 8px;
+}
+
+/* Left Joystick & Ergonomic Right-Thumb Curved Arc */
+.hm-ui-root.is-landscape-stage .hm-touch-joystick {
+  left: 14px;
+  bottom: 10px;
+  width: 106px;
+  height: 106px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-joystick-knob {
+  width: 44px;
+  height: 44px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-actions {
+  right: 14px;
+  bottom: 10px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-interact {
+  width: 62px;
+  height: 62px;
+  right: 0;
+  bottom: 0;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-crouch {
+  width: 48px;
+  height: 48px;
+  right: 72px;
+  bottom: 4px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-sprint {
+  width: 48px;
+  height: 48px;
+  right: 72px;
+  bottom: 60px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-flashlight {
+  width: 48px;
+  height: 48px;
+  right: 6px;
+  bottom: 72px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-touch-drop {
+  width: 44px;
+  height: 44px;
+  right: 128px;
+  bottom: 6px;
+}
+
+.hm-ui-root.is-landscape-stage.is-versus-stalker .hm-touch-drop {
+  width: 48px;
+  height: 48px;
+  right: 72px;
+  bottom: 4px;
+}
+
+/* Compact Modals in Landscape Stage (use stage % / --hm-stage-h so forced-landscape never overflows!) */
+.hm-ui-root.is-landscape-stage .hm-modal-card {
+  width: min(500px, calc(100% - 24px));
+  max-height: calc(var(--hm-stage-h, 100dvh) * 0.92);
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+
+/* 2-Column Landscape Pause Card: Fits 100% in 360px+ height with ZERO scrolling! */
+.hm-ui-root.is-landscape-stage .hm-pause-card {
+  width: min(700px, calc(100% - 24px));
+  max-height: calc(var(--hm-stage-h, 100dvh) * 0.92);
+  padding: 10px 15px 11px;
+  text-align: left;
+  overflow-y: auto;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-header .hm-modal-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-header .hm-modal-sub {
+  margin: 0;
+  font-size: 11px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-body {
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-col-left,
+.hm-ui-root.is-landscape-stage .hm-pause-col-right {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-setting-group {
+  margin-bottom: 0;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-setting-row {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-preset-row {
+  margin-top: 6px;
+  gap: 5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-preset-chip {
+  padding: 5px 4px;
+  font-size: 10.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-setting-toggles {
+  gap: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-setting-toggles .hm-btn {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-modal-actions {
+  margin-top: 2px;
+  gap: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-btn-primary {
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-pause-card .hm-modal-actions-row .hm-btn {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-card {
+  width: min(760px, calc(100% - 24px));
+  max-height: calc(var(--hm-stage-h, 100dvh) * 0.93);
+  padding: 10px 15px 11px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-split,
+.hm-ui-root.is-landscape-stage .hm-coop-members,
+.hm-ui-root.is-landscape-stage .hm-channel-switcher {
+  grid-template-columns: 1fr 1fr;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-card .hm-guide-header,
+.hm-ui-root.is-landscape-stage .hm-settings-card .hm-guide-header,
+.hm-ui-root.is-landscape-stage .hm-guide-card .hm-guide-header {
+  margin-bottom: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-card .hm-guide-eyebrow,
+.hm-ui-root.is-landscape-stage .hm-settings-card .hm-guide-eyebrow,
+.hm-ui-root.is-landscape-stage .hm-guide-card .hm-guide-eyebrow {
+  display: none;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-card .hm-guide-title,
+.hm-ui-root.is-landscape-stage .hm-settings-card .hm-guide-title,
+.hm-ui-root.is-landscape-stage .hm-guide-card .hm-guide-title {
+  font-size: 17px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-card .hm-guide-close,
+.hm-ui-root.is-landscape-stage .hm-settings-card .hm-guide-close,
+.hm-ui-root.is-landscape-stage .hm-guide-card .hm-guide-close {
+  width: 30px;
+  height: 30px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-channel-switcher {
+  gap: 8px;
+  margin: 4px 0 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-channel-btn {
+  padding: 6px 10px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-name-row {
+  margin: 6px 0 6px;
+  gap: 8px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-input {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-code-input {
+  font-size: 14px;
+  letter-spacing: 0.16em;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-split {
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-box {
+  padding: 9px 11px;
+  gap: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-box h3 {
+  font-size: 13px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-box p {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-toggle-row {
+  font-size: 11px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-room-banner {
+  padding: 5px 11px;
+  margin-top: 4px;
+  gap: 8px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-room-banner .hm-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-room-code {
+  font-size: 18px;
+  letter-spacing: 0.16em;
+  line-height: 1.08;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-ping {
+  font-size: 10px;
+  margin-top: 0;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-match-mode-bar {
+  margin: 5px 0 4px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-match-mode-bar .hm-btn {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-members {
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-member-slot {
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-voice-box {
+  padding: 6px 9px;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-voice-status {
+  font-size: 10.5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-voice-meter-item {
+  gap: 2px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-voice-meter-item span {
+  font-size: 10px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-voice-meter-item .hm-mic-meter {
+  height: 5px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-voice-controls {
+  gap: 6px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-voice-controls .hm-btn,
+.hm-ui-root.is-landscape-stage .hm-coop-voice-controls .hm-coop-mini-btn {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-coop-footer .hm-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-settings-card {
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(var(--hm-stage-h, 100dvh) * 0.92);
+  overflow-y: auto;
+  padding: 11px 16px 12px;
+}
+
+.hm-ui-root.is-landscape-stage .hm-guide-card {
+  width: min(720px, calc(100% - 24px));
+  max-height: calc(var(--hm-stage-h, 100dvh) * 0.92);
+  padding: 12px 16px;
+}
+
+/* Stage 3: 1v1 Weapon Stun Blur Overlay, Dedicated Weapon Slot & Touch Fire State */
+.hm-stun-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(130, 32, 168, 0.14) 24%,
+    rgba(165, 22, 58, 0.52) 78%,
+    rgba(42, 6, 48, 0.84) 100%
+  );
+  backdrop-filter: blur(4px);
+  transition: opacity 0.18s ease;
+}
+
+.hm-stun-overlay.is-active {
+  opacity: 1;
+}
+
+.hm-inv-slot-weapon {
+  border-color: rgba(217, 134, 56, 0.34);
+}
+
+.hm-inv-slot-weapon.has-item {
+  border-color: rgba(236, 152, 62, 0.62);
+}
+
+.hm-touch-interact.is-weapon-ready {
+  border-color: rgba(242, 114, 62, 0.9);
+  background: radial-gradient(circle at 38% 32%, rgba(196, 56, 36, 0.9), rgba(92, 22, 16, 0.92));
+  color: #fff6ec;
+  box-shadow: 0 0 18px rgba(232, 82, 48, 0.45);
+}
+
+.hm-lock-item-sewer {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(94, 212, 168, 0.25);
 }

@@ -1,10 +1,18 @@
 import type {
+  CourtyardEscapeState,
+  EscapeEnding,
   ExitLocksState,
   FloorNumber,
   ItemId,
+  MultiplayerMatchMode,
+  P2PHandshakeStep,
+  SewerEscapeState,
   SoundEvent,
   StalkerState,
+  TransportChannel,
   Vec3Like,
+  VersusRole,
+  WeaponItemId,
 } from '../core/types.ts';
 
 export type RoomRole = 'host' | 'guest';
@@ -26,16 +34,27 @@ export interface RoomMember {
   role: RoomRole;
 }
 
+export interface RoomOptions {
+  voiceAttractsStalker: boolean;
+  matchMode: MultiplayerMatchMode;
+  stalkerSeat: RoomRole;
+}
+
 export interface CoopRoomState {
+  channel: TransportChannel;
   status: RoomConnectionStatus;
   peerId: string | null;
   roomCode: string | null;
   role: RoomRole | null;
   members: RoomMember[];
   voiceAttractsStalker: boolean;
+  matchMode: MultiplayerMatchMode;
+  stalkerSeat: RoomRole;
   inMatch: boolean;
   pingMs: number | null;
   errorMessage: string | null;
+  p2pStep: P2PHandshakeStep;
+  p2pSignalToken: string | null;
 }
 
 export interface PlayerPosePayload {
@@ -53,6 +72,10 @@ export interface PlayerPosePayload {
   bleedoutRemaining: number;
   heldItem: ItemId | null;
   speaking: boolean;
+  /** Used in 1v1 Versus mode */
+  versusRole?: VersusRole;
+  attackProgress?: number;
+  moveSpeed?: number;
 }
 
 export interface HostWorldTickPayload {
@@ -66,26 +89,59 @@ export interface HostWorldTickPayload {
     attackProgress: number;
   };
   locks: ExitLocksState;
+  sewerState?: SewerEscapeState;
+  courtyardState?: CourtyardEscapeState;
   fuseInstalled: boolean;
   crateOpened: boolean;
+  wellRaised?: boolean;
+  safeOpened?: boolean;
+  plankBridgePlaced?: boolean;
+  displayCaseBroken?: boolean;
   exitOpened: boolean;
+  sewerOpened?: boolean;
+  courtyardOpened?: boolean;
+  /** Compact bitmasks for doors, drawers, secret doors & boarded shortcuts reconciliation */
+  doorsMask?: number;
+  drawersMask?: number;
+  secretBookcaseOpen?: boolean;
+  secretDoorsMask?: number;
+  boardedBrokenMask?: number;
+  stalkerStunRemaining?: number;
   hostDowned: boolean;
   hostBleedout: number;
   guestDowned: boolean;
   guestBleedout: number;
+  /** Authoritative survivor HP in 1v1 Versus mode */
+  survivorHp?: number;
 }
 
 export type GameEventPayload =
   | { kind: 'door_set'; doorId: string; open: boolean }
   | { kind: 'drawer_set'; drawerId: string; open: boolean }
   | { kind: 'item_pickup'; uid: string; itemId: ItemId; actorName: string }
+  | { kind: 'item_pickup_denied'; uid: string; itemId: ItemId }
   | { kind: 'item_drop'; uid: string; itemId: ItemId; position: Vec3Like; floor: FloorNumber }
   | { kind: 'crate_open'; actorName: string }
   | { kind: 'breaker_fuse'; actorName: string }
   | { kind: 'breaker_power'; actorName: string }
   | { kind: 'exit_chain'; actorName: string }
   | { kind: 'exit_unlock'; actorName: string }
-  | { kind: 'exit_escape'; actorName: string }
+  | { kind: 'exit_escape'; actorName: string; ending?: EscapeEnding }
+  | { kind: 'bookcase_set'; open: boolean; actorName: string }
+  | { kind: 'secret_door_set'; doorId: string; open: boolean; actorName: string }
+  | { kind: 'boarded_break'; shortcutId: string; actorName: string; viaWeapon?: boolean }
+  | { kind: 'chute_use'; chuteId?: string; actorName: string }
+  | { kind: 'steam_valve_shut'; actorName: string }
+  | { kind: 'sewer_gate_unlock'; actorName: string }
+  | { kind: 'sewer_grate_break'; actorName: string }
+  | { kind: 'well_raise'; actorName: string }
+  | { kind: 'safe_open'; actorName: string }
+  | { kind: 'plank_bridge_place'; actorName: string }
+  | { kind: 'display_case_break'; actorName: string; viaWeapon?: boolean }
+  | { kind: 'courtyard_progress'; state: CourtyardEscapeState; actorName: string }
+  | { kind: 'alarm_deploy'; position: Vec3Like; floor: FloorNumber; actorName: string }
+  | { kind: 'weapon_fire'; weapon: WeaponItemId; position: Vec3Like; floor: FloorNumber }
+  | { kind: 'weapon_stun_stalker'; weapon: WeaponItemId; durationSec: number; headshot?: boolean; knockbackDir?: Vec3Like }
   | {
       kind: 'sound_event';
       event: Omit<SoundEvent, 'timestamp'>;
@@ -129,6 +185,33 @@ export type GameEventPayload =
       position: Vec3Like;
       floor: FloorNumber;
       radius: number;
+    }
+  // 1v1 Asymmetric Versus events
+  | {
+      kind: 'versus_slash';
+      position: Vec3Like;
+      floor: FloorNumber;
+    }
+  | {
+      kind: 'versus_hit';
+      remainingHp: number;
+      stalkerFacePos: Vec3Like;
+    }
+  | {
+      kind: 'versus_hide_check';
+      spotId: string;
+      spotName: string;
+      caught: boolean;
+      stalkerFacePos: Vec3Like;
+    }
+  | {
+      kind: 'versus_killed';
+      reason: 'slashed' | 'caught_hiding';
+      stalkerFacePos: Vec3Like;
+    }
+  | {
+      kind: 'versus_sense_pulse';
+      stalkerFloor: FloorNumber;
     };
 
 export type RtcSignalPayload =
@@ -154,7 +237,11 @@ export interface CoopTransportCallbacks {
   onStateChange: (state: CoopRoomState) => void;
   onPeerJoined: (member: RoomMember, members: RoomMember[]) => void;
   onPeerLeft: (peerId: string, reason: string, promotedToHost: boolean) => void;
-  onMatchStart: (seed: number, voiceAttractsStalker: boolean, members: RoomMember[]) => void;
+  onMatchStart: (
+    seed: number,
+    options: RoomOptions,
+    members: RoomMember[],
+  ) => void;
   onReturnedToLobby: () => void;
   onPlayerPose: (fromPeerId: string, pose: PlayerPosePayload) => void;
   onWorldTick: (fromPeerId: string, tick: HostWorldTickPayload) => void;
@@ -165,16 +252,18 @@ export interface CoopTransportCallbacks {
 
 /**
  * Abstract multiplayer room transport so Option A (Cloud Run WebSocket) and
- * future Option B (WebRTC P2P) share identical game & voice logic.
+ * Option B (Serverless WebRTC P2P DataChannel) share identical game & voice logic.
  */
 export interface CoopTransport {
+  readonly channel: TransportChannel;
   connect(): Promise<void>;
   disconnect(): void;
   getState(): CoopRoomState;
-  createRoom(playerName: string, voiceAttractsStalker: boolean): Promise<void>;
-  joinRoom(code: string, playerName: string): Promise<void>;
+  createRoom(playerName: string, options: RoomOptions): Promise<void>;
+  joinRoom(codeOrToken: string, playerName: string): Promise<void>;
+  acceptP2PAnswer?(answerToken: string): Promise<void>;
   leaveRoom(): void;
-  setRoomOptions(voiceAttractsStalker: boolean): void;
+  setRoomOptions(options: Partial<RoomOptions>): void;
   startMatch(seed?: number, allowSolo?: boolean): void;
   returnToLobby(): void;
   sendPlayerPose(pose: PlayerPosePayload): void;

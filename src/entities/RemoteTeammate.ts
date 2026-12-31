@@ -79,6 +79,9 @@ export class RemoteTeammate {
   private isDowned = false;
   private bleedoutRemaining = 45;
   private speaking = false;
+  private nameplateVisible = true;
+  private touchMode = false;
+  private injured = false;
   private crouchBlend = 0;
   private downedBlend = 0;
   private walkPhase = 0;
@@ -331,13 +334,11 @@ export class RemoteTeammate {
     coneGeo.rotateX(Math.PI * 0.5);
     this.flashlightBeam = new THREE.Mesh(coneGeo, coneMat);
     this.flashlightBeam.position.set(0, -0.36, -0.57);
-    this.rightArmPivot.add(this.flashlightBeam);
-
-    // Non-shadow-casting warm illumination ahead of teammate's flashlight (strictly castShadow = false!)
-    this.flashlightGlow = new THREE.PointLight(0xffe4b8, 1.85, 6.2, 1.7);
+    this.flashlightBeam.visible = false;
+    // Detached in Stage 4 no-flashlight cold-pale mode (saves extra PointLight & draw call!)
+    this.flashlightGlow = new THREE.PointLight(0xdce8f5, 0, 1, 1.5);
     this.flashlightGlow.castShadow = false;
-    this.flashlightGlow.position.set(0, -0.34, -1.55);
-    this.rightArmPivot.add(this.flashlightGlow);
+    this.flashlightGlow.visible = false;
 
     this.bodyPivot.add(this.rightArmPivot);
 
@@ -393,14 +394,33 @@ export class RemoteTeammate {
     if (!active) {
       this.hasReceivedPose = false;
       this.isDowned = false;
+      this.injured = false;
       this.speaking = false;
       this.hidingSpotId = null;
       this.hidingType = null;
       this.downedRing.visible = false;
+      this.flashlightGlow.visible = false;
       this.flashlightGlow.intensity = 0;
     } else {
+      this.nameplateSprite.visible = this.nameplateVisible;
       this.redrawNameplate();
     }
+  }
+
+  public setNameplateVisible(visible: boolean): void {
+    this.nameplateVisible = visible;
+    this.nameplateSprite.visible = visible;
+  }
+
+  public setTouchMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.touchMode === next) return;
+    this.touchMode = next;
+    this.redrawNameplate();
+  }
+
+  public setInjured(injured: boolean): void {
+    this.injured = injured;
   }
 
   public setSpawnPosition(pos: Vec3Like, yaw: number): void {
@@ -566,28 +586,36 @@ export class RemoteTeammate {
       : clamp(this.currentPitch * 0.85, -0.75, 0.75) + stride * 0.06;
     this.headGroup.rotation.x = clamp(this.currentPitch * 0.65, -0.5, 0.5);
 
-    // Flashlight visibility (off while hiding or downed)
-    const beamActive = this.flashlightOn && !this.isDowned && !insideConcealedHide;
-    this.flashlightBeam.visible = beamActive;
-    this.flashlightGlow.intensity = beamActive ? 1.85 : 0;
-    this.flashlightLensMat.emissiveIntensity = beamActive ? 2.1 : 0.05;
+    // Flashlight disabled in Stage 4 Granny cold-pale lighting mode
+    this.flashlightBeam.visible = false;
+    this.flashlightGlow.visible = false;
+    this.flashlightGlow.intensity = 0;
+    this.flashlightLensMat.emissiveIntensity = 0.05;
 
-    // Downed pulsing distress ring
-    this.downedRing.visible = this.isDowned;
+    // Downed or injured pulsing crimson floor indicator
+    this.downedRing.visible = this.isDowned || (this.injured && !insideConcealedHide);
     if (this.isDowned) {
       const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 5.2);
       const scale = 0.92 + pulse * 0.24;
       this.downedRing.scale.set(scale, scale, 1);
       this.downedRingMat.opacity = 0.48 + pulse * 0.44;
+    } else if (this.injured && !insideConcealedHide) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 3.8);
+      const scale = 0.72 + pulse * 0.14;
+      this.downedRing.scale.set(scale, scale, 1);
+      this.downedRingMat.opacity = 0.22 + pulse * 0.2;
     }
 
     // Floating nameplate height + throttled redraw
-    this.nameplateSprite.position.y = this.isDowned
-      ? 1.18
-      : insideConcealedHide
-        ? 1.5
-        : lerp(2.04, 1.52, this.crouchBlend);
-    this.redrawNameplate();
+    this.nameplateSprite.visible = this.nameplateVisible;
+    if (this.nameplateVisible) {
+      this.nameplateSprite.position.y = this.isDowned
+        ? 1.18
+        : insideConcealedHide
+          ? 1.5
+          : lerp(2.04, 1.52, this.crouchBlend);
+      this.redrawNameplate();
+    }
   }
 
   public dispose(): void {
@@ -598,7 +626,7 @@ export class RemoteTeammate {
 
   private redrawNameplate(): void {
     const secs = Math.max(0, Math.ceil(this.bleedoutRemaining));
-    const key = `${this.displayName}|${this.isDowned ? `D${secs}` : 'A'}|${this.speaking ? 'S' : 'Q'}|${this.hidingType ?? 'N'}`;
+    const key = `${this.displayName}|${this.isDowned ? `D${secs}` : 'A'}|${this.speaking ? 'S' : 'Q'}|${this.hidingType ?? 'N'}|${this.touchMode ? 'T' : 'K'}`;
     if (key === this.lastNameplateKey) return;
     this.lastNameplateKey = key;
 
@@ -635,7 +663,10 @@ export class RemoteTeammate {
     if (this.isDowned) {
       ctx.font = '700 22px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = '#ffe5e7';
-      ctx.fillText(`倒地呼救 ${secs}s · [E] 救援`, w * 0.5, h * 0.5);
+      const rescueText = this.touchMode
+        ? `倒地呼救 ${secs}s · 点击交互救援`
+        : `倒地呼救 ${secs}s · [E] 救援`;
+      ctx.fillText(rescueText, w * 0.5, h * 0.5);
     } else {
       const prefix = this.speaking ? '🎙 ' : this.hidingType ? '👁 躲藏 · ' : '';
       ctx.font = '600 24px system-ui, -apple-system, sans-serif';
