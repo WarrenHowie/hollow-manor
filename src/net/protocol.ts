@@ -1,4 +1,5 @@
 import type {
+  CourtyardEscapeState,
   EscapeEnding,
   ExitLocksState,
   FloorNumber,
@@ -89,14 +90,21 @@ export interface HostWorldTickPayload {
   };
   locks: ExitLocksState;
   sewerState?: SewerEscapeState;
+  courtyardState?: CourtyardEscapeState;
   fuseInstalled: boolean;
   crateOpened: boolean;
+  wellRaised?: boolean;
+  safeOpened?: boolean;
+  plankBridgePlaced?: boolean;
+  displayCaseBroken?: boolean;
   exitOpened: boolean;
   sewerOpened?: boolean;
-  /** Compact bitmasks for doors, drawers, boarded shortcuts & bookcase state reconciliation */
+  courtyardOpened?: boolean;
+  /** Compact bitmasks for doors, drawers, secret doors & boarded shortcuts reconciliation */
   doorsMask?: number;
   drawersMask?: number;
   secretBookcaseOpen?: boolean;
+  secretDoorsMask?: number;
   boardedBrokenMask?: number;
   stalkerStunRemaining?: number;
   hostDowned: boolean;
@@ -120,11 +128,18 @@ export type GameEventPayload =
   | { kind: 'exit_unlock'; actorName: string }
   | { kind: 'exit_escape'; actorName: string; ending?: EscapeEnding }
   | { kind: 'bookcase_set'; open: boolean; actorName: string }
+  | { kind: 'secret_door_set'; doorId: string; open: boolean; actorName: string }
   | { kind: 'boarded_break'; shortcutId: string; actorName: string; viaWeapon?: boolean }
-  | { kind: 'chute_use'; actorName: string }
+  | { kind: 'chute_use'; chuteId?: string; actorName: string }
   | { kind: 'steam_valve_shut'; actorName: string }
   | { kind: 'sewer_gate_unlock'; actorName: string }
   | { kind: 'sewer_grate_break'; actorName: string }
+  | { kind: 'well_raise'; actorName: string }
+  | { kind: 'safe_open'; actorName: string }
+  | { kind: 'plank_bridge_place'; actorName: string }
+  | { kind: 'display_case_break'; actorName: string; viaWeapon?: boolean }
+  | { kind: 'courtyard_progress'; state: CourtyardEscapeState; actorName: string }
+  | { kind: 'alarm_deploy'; position: Vec3Like; floor: FloorNumber; actorName: string }
   | { kind: 'weapon_fire'; weapon: WeaponItemId; position: Vec3Like; floor: FloorNumber }
   | { kind: 'weapon_stun_stalker'; weapon: WeaponItemId; durationSec: number; headshot?: boolean; knockbackDir?: Vec3Like }
   | {

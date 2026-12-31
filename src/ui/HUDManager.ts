@@ -98,7 +98,7 @@ export class HUDManager {
   private readonly selectedHintWrap: HTMLDivElement;
   private readonly selectedDesc: HTMLSpanElement;
   private readonly dropHint: HTMLSpanElement;
-  private readonly slots: [SlotRefs, SlotRefs, SlotRefs];
+  private readonly slots: [SlotRefs, SlotRefs, SlotRefs, SlotRefs];
   private readonly stalkerActionBar: HTMLDivElement;
   private readonly stalkerAttackChip: HTMLSpanElement;
   private readonly stalkerSenseChip: HTMLSpanElement;
@@ -266,6 +266,7 @@ export class HUDManager {
   private lastNoiseKey = '';
   private lastHudMicWidth = '';
   private lastHudPingVisible = true;
+  private lastSettingsKey = '';
   private cachedJoystickRect: DOMRect | null = null;
   private lastTouchCrouchPressed = '';
   private lastTouchFlashPressed = '';
@@ -350,7 +351,7 @@ export class HUDManager {
     const slotButtons = Array.from(
       this.root.querySelectorAll<HTMLButtonElement>('.hm-inv-slot'),
     );
-    const makeSlotRef = (idx: 0 | 1 | 2): SlotRefs => {
+    const makeSlotRef = (idx: 0 | 1 | 2 | 3): SlotRefs => {
       const button = slotButtons[idx];
       return {
         button,
@@ -359,7 +360,7 @@ export class HUDManager {
         renderedItem: undefined,
       };
     };
-    this.slots = [makeSlotRef(0), makeSlotRef(1), makeSlotRef(2)];
+    this.slots = [makeSlotRef(0), makeSlotRef(1), makeSlotRef(2), makeSlotRef(3)];
 
     this.btnModeStandard = this.mustQuery<HTMLButtonElement>('#btn-mode-standard');
     this.btnModeCoop = this.mustQuery<HTMLButtonElement>('#btn-mode-coop');
@@ -722,18 +723,50 @@ export class HUDManager {
         this.roomLabel.textContent = cleanRoom;
       }
 
-      // Dual-Ending Escape Checklist (auto-surfaces B1 Sewer progress when on B1!)
-      const countText = inBasement ? `暗渠 ${sewerStepsCleared}/3` : `${locksCleared} / ${totalMainLocks}`;
+      // Tri-Ending Escape Checklist (auto-surfaces B1 Sewer on B1, Backyard Gate in Courtyard, Main Exit inside!)
+      const courtyard = state.courtyardState;
+      const courtyardStepsCleared = courtyard
+        ? Number(courtyard.barBroken) + Number(courtyard.winchRaised) + Number(courtyard.gateUnlocked)
+        : 0;
+      const inBackyard =
+        state.floor === 1 &&
+        (state.roomName.includes('后院') ||
+          state.roomName.includes('花房') ||
+          state.roomName.includes('工具棚'));
+
+      const countText = inBasement
+        ? `暗渠 ${sewerStepsCleared}/3`
+        : inBackyard
+          ? `后院 ${courtyardStepsCleared}/3`
+          : `${locksCleared} / ${totalMainLocks}`;
       if (this.locksCount.textContent !== countText) {
         this.locksCount.textContent = countText;
       }
 
-      const chip1Done = inBasement ? Boolean(sewer?.steamCleared) : state.locks.shutterOpen;
-      const chip2Done = inBasement ? Boolean(sewer?.gateUnlocked) : state.locks.chainCut;
-      const chip3Done = inBasement ? Boolean(sewer?.grateBroken) : state.locks.mainUnlocked;
-      const chip1Txt = inBasement ? '蒸汽' : '电闸';
-      const chip2Txt = inBasement ? '铁栅' : '铁链';
-      const chip3Txt = inBasement ? '铁网' : coopBoltNeeded && !state.locks.coopBoltReleased ? '主锁·总栓' : '主锁';
+      const chip1Done = inBasement
+        ? Boolean(sewer?.steamCleared)
+        : inBackyard
+          ? Boolean(courtyard?.barBroken)
+          : state.locks.shutterOpen;
+      const chip2Done = inBasement
+        ? Boolean(sewer?.gateUnlocked)
+        : inBackyard
+          ? Boolean(courtyard?.winchRaised)
+          : state.locks.chainCut;
+      const chip3Done = inBasement
+        ? Boolean(sewer?.grateBroken)
+        : inBackyard
+          ? Boolean(courtyard?.gateUnlocked)
+          : state.locks.mainUnlocked;
+      const chip1Txt = inBasement ? '蒸汽' : inBackyard ? '横梁' : '电闸';
+      const chip2Txt = inBasement ? '铁栅' : inBackyard ? '绞盘' : '铁链';
+      const chip3Txt = inBasement
+        ? '铁网'
+        : inBackyard
+          ? '铁锁'
+          : coopBoltNeeded && !state.locks.coopBoltReleased
+            ? '主锁·总栓'
+            : '主锁';
 
       if (this.lockShutterChip.textContent !== chip1Txt) this.lockShutterChip.textContent = chip1Txt;
       if (this.lockChainChip.textContent !== chip2Txt) this.lockChainChip.textContent = chip2Txt;
@@ -843,15 +876,23 @@ export class HUDManager {
         !isStalkerRole && isWeaponItem(state.inventory.selectedItem)
           ? state.inventory.selectedItem
           : null;
+      const selectedAlarmItem = !isStalkerRole && state.inventory.selectedItem === 'alarm_clock';
       this.lastHasInteractTarget = target !== null;
-      this.lastSelectedWeapon = selectedWeaponItem !== null;
+      this.lastSelectedWeapon = selectedWeaponItem !== null || selectedAlarmItem;
       const touchInteractText =
-        !target && selectedWeaponItem ? '开火' : getTouchInteractLabel(target);
+        !target && selectedWeaponItem
+          ? '开火'
+          : !target && selectedAlarmItem
+            ? '放闹钟'
+            : getTouchInteractLabel(target);
       if (this.touchInteractLabel.textContent !== touchInteractText) {
         this.touchInteractLabel.textContent = touchInteractText;
       }
       this.btnTouchInteract.classList.toggle('is-ready', Boolean(target?.canAct));
-      this.btnTouchInteract.classList.toggle('is-weapon-ready', !target && Boolean(selectedWeaponItem));
+      this.btnTouchInteract.classList.toggle(
+        'is-weapon-ready',
+        !target && Boolean(selectedWeaponItem || selectedAlarmItem),
+      );
       this.btnTouchInteract.classList.toggle('is-blocked', Boolean(target && !target.canAct));
 
       this.btnTouchCrouch.classList.toggle('is-active', state.isCrouching);
@@ -861,15 +902,16 @@ export class HUDManager {
         this.btnTouchCrouch.setAttribute('aria-pressed', crouchPressedStr);
       }
 
-      const touchFlashText = isStalkerRole ? '斩击' : '手电';
+      // Flashlight removed in Stage 4 cold-pale lighting mode: button only appears as Slash in 1v1 Stalker mode!
+      const touchFlashText = '斩击';
       if (this.touchFlashlightLabel.textContent !== touchFlashText) {
         this.touchFlashlightLabel.textContent = touchFlashText;
       }
       this.btnTouchFlashlight.classList.toggle(
         'is-active',
-        isStalkerRole ? (state.coop?.stalkerAttackCooldown ?? 0) <= 0 : state.flashlightOn,
+        isStalkerRole && (state.coop?.stalkerAttackCooldown ?? 0) <= 0,
       );
-      const flashPressedStr = String(isStalkerRole ? false : state.flashlightOn);
+      const flashPressedStr = 'false';
       if (this.lastTouchFlashPressed !== flashPressedStr) {
         this.lastTouchFlashPressed = flashPressedStr;
         this.btnTouchFlashlight.setAttribute('aria-pressed', flashPressedStr);
@@ -921,16 +963,15 @@ export class HUDManager {
         this.postureBadge.dataset.mode = postureMode;
       }
 
-      // Flashlight indicator
-      const flashText = isStalkerRole
-        ? '血月暗视: 常开'
-        : state.flashlightOn
-          ? '[F] 手电: 开'
-          : '[F] 手电: 关';
-      if (this.flashlightBadge.textContent !== flashText) {
-        this.flashlightBadge.textContent = flashText;
+      // Flashlight badge removed in Stage 4 (only shown as predatory dark-vision in 1v1 Stalker mode)
+      this.flashlightBadge.hidden = !isStalkerRole;
+      if (isStalkerRole) {
+        const flashText = '冷雾暗视: 常开';
+        if (this.flashlightBadge.textContent !== flashText) {
+          this.flashlightBadge.textContent = flashText;
+        }
+        this.flashlightBadge.classList.add('is-on');
       }
-      this.flashlightBadge.classList.toggle('is-on', isStalkerRole || state.flashlightOn);
 
       // Stalker bottom action bar vs Survivor inventory bar
       this.inventoryWrap.classList.toggle('is-hidden', isStalkerRole);
@@ -972,9 +1013,9 @@ export class HUDManager {
         }
       }
 
-      // 3-Slot Inventory Bar (Slots 1-2 = Puzzle Tools, Slot 3 = Dedicated Weapon Slot)
+      // 4-Slot Inventory Bar (Slots 1-3 = Puzzle/Tactical Tools, Slot 4 = Dedicated Weapon Slot)
       const ammoMap = state.inventory.weaponAmmo;
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 4; i++) {
         const slotRef = this.slots[i];
         const itemId = state.inventory.slots[i];
         const isSelected = state.inventory.selectedIndex === i;
@@ -991,7 +1032,7 @@ export class HUDManager {
           } else {
             slotRef.icon.innerHTML = '';
             slotRef.icon.style.color = '';
-            slotRef.name.textContent = i === 2 ? '武器槽' : '空';
+            slotRef.name.textContent = i === 3 ? '武器槽' : '空';
           }
         }
         if (itemId && isWeaponItem(itemId) && ammoMap) {
@@ -1006,11 +1047,16 @@ export class HUDManager {
       const selectedItem = state.inventory.selectedItem;
       if (selectedItem) {
         const isWep = isWeaponItem(selectedItem);
+        const isAlarm = selectedItem === 'alarm_clock';
         const desc = isWep
           ? this.touchMode
             ? `${ITEM_METADATA[selectedItem].shortDesc} · 点击「开火」射击`
             : `${ITEM_METADATA[selectedItem].shortDesc} · [左键/空格] 开火`
-          : ITEM_METADATA[selectedItem].shortDesc;
+          : isAlarm
+            ? this.touchMode
+              ? '3秒后响铃 8 秒引开追猎者 · 点击「放闹钟」投放'
+              : '3秒后响铃 8 秒引开追猎者 · [左键/空格] 投放'
+            : ITEM_METADATA[selectedItem].shortDesc;
         if (this.selectedDesc.textContent !== desc) {
           this.selectedDesc.textContent = desc;
         }
@@ -1111,39 +1157,51 @@ export class HUDManager {
       }
     }
 
-    // Update Escape / Victory Screen stats (supports Dual Endings: Main Exit A & B1 Sewer Exit B!)
+    // Update Escape / Victory Screen stats (supports Tri-Endings: Main Exit A, B1 Sewer B, Backyard Gate C!)
     if (state.phase === 'escaped') {
       const isSewerEnding = state.escapeEnding === 'sewer_exit';
+      const isCourtyardEnding = state.escapeEnding === 'courtyard_exit';
+      const cyCleared = state.courtyardState
+        ? Number(state.courtyardState.barBroken) +
+          Number(state.courtyardState.winchRaised) +
+          Number(state.courtyardState.gateUnlocked)
+        : 0;
       const winEyebrow =
         isVersusMode && isStalkerRole
-          ? '血月终局 · 猎杀完胜'
-          : isSewerEnding
-            ? '第二结局 · 地下暗渠脱险'
-            : '第一结局 · 正门破雾生还';
+          ? '冷雾终局 · 猎杀完胜'
+          : isCourtyardEnding
+            ? '第三结局 · 后院大铁门突围'
+            : isSewerEnding
+              ? '第二结局 · 地下暗渠脱险'
+              : '第一结局 · 正门破雾生还';
       const winTitle =
         isVersusMode && isStalkerRole
           ? '猎杀成功！'
-          : isSewerEnding
-            ? '从地下暗渠成功逃生！'
-            : isVersusMode
-              ? '成功逃离猎杀！'
-              : isCoopMode
-                ? '双人合作逃出生天！'
-                : isFreeMode
-                  ? '自由探索通关！'
-                  : '成功逃离空宅！';
+          : isCourtyardEnding
+            ? '冲破后院大铁门逃生！'
+            : isSewerEnding
+              ? '从地下暗渠成功逃生！'
+              : isVersusMode
+                ? '成功逃离猎杀！'
+                : isCoopMode
+                  ? '双人合作逃出生天！'
+                  : isFreeMode
+                    ? '自由探索通关！'
+                    : '成功逃离空宅！';
       const winDesc =
         isVersusMode && isStalkerRole
           ? '逃生者终究没能逃出你的掌心，整栋古宅重归死寂。返回房间可互换阵营再战！'
-          : isSewerEnding
-            ? '你深入 B1 地下室切断高压蒸汽、打开地牢铁栅并破开排水铁网，顺着冰冷月色下的地下暗渠悄然逃离了空谷凶宅！'
-            : isVersusMode
-              ? '你在真人追猎者的步步紧逼下破解大门封锁，推开正门逃出生天！'
-              : isCoopMode
-                ? '你们默契配合破解全部封锁与地下总栓，推开沉重的古宅大门，一起逃入了冰冷月色之中！'
-                : isFreeMode
-                  ? '你已摸清四层古宅、密道与双逃生结局路线，准备好挑战持械追猎者了吗？'
-                  : '你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。';
+          : isCourtyardEnding
+            ? '你砸断腐朽横木、摇升铁门绞盘并用隐藏钥匙推开了北侧迷雾后院大铁门，迎着惨白月色逃离了空谷凶宅！'
+            : isSewerEnding
+              ? '你深入 B1 地下室切断高压蒸汽、打开地牢铁栅并破开排水铁网，顺着冰冷月色下的地下暗渠悄然逃离了空谷凶宅！'
+              : isVersusMode
+                ? '你在真人追猎者的步步紧逼下破解大门封锁，推开正门逃出生天！'
+                : isCoopMode
+                  ? '你们默契配合破解全部封锁与地下总栓，推开沉重的古宅大门，一起逃入了冰冷月色之中！'
+                  : isFreeMode
+                    ? '你已摸清扩建后的四层大宅、14 条暗道与三大逃生路线，准备好挑战持械追猎者了吗？'
+                    : '你推开沉重的古宅大门，冰冷的夜风迎面拂来，阴影彻底被甩在身后。';
       const restartWinText = isVersusMode
         ? '返回房间再战 / 互换阵营'
         : isCoopMode
@@ -1161,7 +1219,11 @@ export class HUDManager {
 
       const timeStr = formatDuration(state.elapsedSeconds);
       const spottedStr = isFreeMode ? '无追猎者' : `${state.timesSpotted} 次`;
-      const locksStr = isSewerEnding ? `暗渠 ${sewerStepsCleared}/3` : `${locksCleared} / ${totalMainLocks}`;
+      const locksStr = isCourtyardEnding
+        ? `后院 ${cyCleared}/3`
+        : isSewerEnding
+          ? `暗渠 ${sewerStepsCleared}/3`
+          : `${locksCleared} / ${totalMainLocks}`;
       if (this.winTimeVal.textContent !== timeStr) this.winTimeVal.textContent = timeStr;
       if (this.winSpottedVal.textContent !== spottedStr) {
         this.winSpottedVal.textContent = spottedStr;
@@ -1282,13 +1344,20 @@ export class HUDManager {
 
   private syncSettingsControls(state: HUDStateSnapshot): void {
     const clampedSens = clamp(state.sensitivity, 0.4, 3.0);
-    const sensText = `${clampedSens.toFixed(2)}×`;
+    const sensFixed = clampedSens.toFixed(2);
+    const settingsKey = `${sensFixed}|${state.touchAutoAccel ? 1 : 0}|${state.showFps ? 1 : 0}|${state.graphicsQuality}|${this.sliderDragging ? 1 : 0}`;
+    if (this.lastSettingsKey === settingsKey) {
+      return;
+    }
+    this.lastSettingsKey = settingsKey;
+
+    const sensText = `${sensFixed}×`;
 
     if (!this.sliderDragging) {
       for (const slider of [this.sensitivitySlider, this.menuSensitivitySlider]) {
         const currentVal = Number.parseFloat(slider.value);
         if (Math.abs(currentVal - clampedSens) > 0.005) {
-          slider.value = clampedSens.toFixed(2);
+          slider.value = sensFixed;
         }
       }
     }
@@ -1565,8 +1634,14 @@ export class HUDManager {
 
       this.btnP2PCreate.disabled = isGathering;
       this.btnP2PJoin.disabled = isGathering;
-      this.btnP2PCreate.textContent = isGathering ? '正在生成邀请口令...' : '生成邀请口令';
-      this.btnP2PJoin.textContent = isGathering ? '正在生成应答口令...' : '生成应答口令';
+      const p2pCreateText = isGathering ? '正在生成邀请口令...' : '生成邀请口令';
+      if (this.btnP2PCreate.textContent !== p2pCreateText) {
+        this.btnP2PCreate.textContent = p2pCreateText;
+      }
+      const p2pJoinText = isGathering ? '正在生成应答口令...' : '生成应答口令';
+      if (this.btnP2PJoin.textContent !== p2pJoinText) {
+        this.btnP2PJoin.textContent = p2pJoinText;
+      }
 
       if (coop.p2pSignalToken && coop.p2pSignalToken !== this.lastP2PSignalToken) {
         this.lastP2PSignalToken = coop.p2pSignalToken;
@@ -2587,8 +2662,8 @@ export class HUDManager {
       );
     }
 
-    for (let i = 0; i < 3; i++) {
-      const slotIndex = i as 0 | 1 | 2;
+    for (let i = 0; i < 4; i++) {
+      const slotIndex = i as 0 | 1 | 2 | 3;
       const btn = this.slots[slotIndex].button;
       this.bindTouchAction(btn, () => {
         this.callbacks.onSelectSlot(slotIndex);

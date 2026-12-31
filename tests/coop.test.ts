@@ -622,3 +622,65 @@ test('Extracted pure modules: viewport forced-landscape, matchQueries & HUD form
   assert.equal(stripFloorPrefix('3F 配电室', 3), '配电室');
   assert.equal(escapeHtml('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
 });
+
+test('server.mjs security hardening: rejects unknown game_event kinds, lobby events, and forged role events', async () => {
+  const port = 18094;
+  const proc = spawn('node', ['server.mjs'], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port) },
+    stdio: 'pipe',
+  });
+
+  let host: TestWsClient | null = null;
+  let guest: TestWsClient | null = null;
+
+  try {
+    await waitForHealth(port);
+    host = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    guest = new TestWsClient(`ws://127.0.0.1:${port}/ws`);
+    await Promise.all([host.ready(), guest.ready()]);
+    await host.nextOfType('welcome');
+    await guest.nextOfType('welcome');
+
+    host.send({ type: 'create_room', name: 'HostSec', matchMode: 'versus', stalkerSeat: 'host' });
+    const created = await host.nextOfType('room_created');
+    const code = String(created.code);
+
+    guest.send({ type: 'join_room', code, name: 'GuestSec' });
+    await Promise.all([guest.nextOfType('room_joined'), host.nextOfType('peer_joined')]);
+
+    // 1. In lobby phase, forged game_event must NOT relay
+    guest.send({ type: 'game_event', payload: { kind: 'exit_escape', actorName: 'GuestSec' } });
+    // Start match so we move to playing phase
+    host.send({ type: 'start_match', seed: 777 });
+    await Promise.all([host.nextOfType('match_start'), guest.nextOfType('match_start')]);
+
+    // 2. Survivor (guest) forging versus_killed / unknown kind / host-only player_downed must be dropped;
+    //    only a legitimate door_set sent afterwards should arrive on host.
+    guest.send({ type: 'game_event', payload: { kind: 'forged_hack_event' } });
+    guest.send({
+      type: 'game_event',
+      payload: { kind: 'versus_killed', reason: 'slashed', stalkerFacePos: { x: 0, y: 1, z: 0 } },
+    });
+    guest.send({
+      type: 'game_event',
+      payload: { kind: 'player_downed', targetPeerId: 'x', stalkerFacePos: { x: 0, y: 1, z: 0 }, bleedoutSeconds: 45 },
+    });
+    guest.send({
+      type: 'game_event',
+      payload: { kind: 'door_set', doorId: 'door_1f_kitchen_foyer', open: true },
+    });
+
+    const received = await host.nextOfType('game_event');
+    assert.equal(
+      (received.payload as { kind: string }).kind,
+      'door_set',
+      'Forged lobby, unknown, stalker-only, and host-only events must all be blocked by server.mjs',
+    );
+  } finally {
+    host?.close();
+    guest?.close();
+    proc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 150));
+  }
+});

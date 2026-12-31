@@ -818,6 +818,10 @@ body {
   color: #c2dff7;
 }
 
+.hm-flashlight-badge[hidden] {
+  display: none !important;
+}
+
 .hm-flashlight-badge::before {
   content: "";
   width: 6px;
@@ -2302,29 +2306,21 @@ body {
     0 6px 18px rgba(0, 0, 0, 0.56);
 }
 
-/* Flashlight Toggle Button (52px) */
+/* Hidden for Survivors (flashlight removed in Stage 4); shown ONLY as Slash in 1v1 Stalker mode! */
 .hm-touch-flashlight {
+  display: none;
   right: 7px;
   bottom: 78px;
   width: 52px;
   height: 52px;
 }
 
-.hm-touch-flashlight.is-active {
-  border-color: rgba(245, 200, 105, 0.78);
-  background: rgba(128, 92, 30, 0.74);
-  color: #fbe3ad;
-  box-shadow:
-    0 0 16px rgba(245, 200, 105, 0.36),
-    0 6px 18px rgba(0, 0, 0, 0.56);
-}
-
-/* Drop Item Button (48px visual circle, 52px touch hit pad) */
+/* Drop Item Button (shifted into clean ergonomic arc now that flashlight button is gone) */
 .hm-touch-drop {
-  right: 9px;
-  bottom: 140px;
-  width: 48px;
-  height: 48px;
+  right: 8px;
+  bottom: 82px;
+  width: 50px;
+  height: 50px;
 }
 
 .hm-touch-drop::after {
@@ -4080,9 +4076,14 @@ body {
 }
 
 .hm-ui-root.is-touch-mode.is-versus-stalker .hm-touch-flashlight {
+  display: flex;
   border-color: rgba(248, 113, 113, 0.72);
   background: rgba(145, 22, 34, 0.78);
   color: #ffe4e6;
+}
+
+.hm-ui-root.is-touch-mode.is-versus-stalker .hm-touch-drop {
+  bottom: 140px;
 }
 
 .hm-ui-root.is-touch-mode.is-versus-stalker .hm-touch-drop.is-ready {

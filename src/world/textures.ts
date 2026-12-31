@@ -40,6 +40,9 @@ export interface ManorTextureSet {
   kitchenTileBump: THREE.CanvasTexture;
   portrait: THREE.CanvasTexture;
   mirrorGlass: THREE.CanvasTexture;
+  courtyardGround: THREE.CanvasTexture;
+  courtyardGroundBump: THREE.CanvasTexture;
+  brokenGlass: THREE.CanvasTexture;
   softHalo: THREE.CanvasTexture;
   dustMote: THREE.CanvasTexture;
   dispose(): void;
@@ -50,6 +53,8 @@ export interface ManorMaterialSet {
   atticFloor: THREE.MeshStandardMaterial;
   bathroomFloor: THREE.MeshStandardMaterial;
   stoneFloor: THREE.MeshStandardMaterial;
+  courtyardGround: THREE.MeshStandardMaterial;
+  brokenGlass: THREE.MeshStandardMaterial;
   wallpaper: THREE.MeshStandardMaterial;
   wainscot: THREE.MeshStandardMaterial;
   atticWall: THREE.MeshStandardMaterial;
@@ -1880,6 +1885,86 @@ function createDustMoteTexture(): THREE.CanvasTexture {
   return finalizeTexture(canvas, true, false);
 }
 
+function createCourtyardGroundSet(): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const [cCol, ctx] = makeCanvas(size, size);
+  const [cBmp, bCtx] = makeCanvas(size, size);
+  const rng = createRng(884211);
+
+  ctx.fillStyle = '#242d33';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#484848';
+  bCtx.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const cols = 8;
+  const cw = size / cols;
+  const ch = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const offset = (r % 2) * (cw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const x = c * cw + offset;
+      const y = r * ch;
+      const shade = 52 + Math.floor(rng() * 24);
+      ctx.fillStyle = `rgb(${shade},${shade + 5},${shade + 11})`;
+      ctx.beginPath();
+      ctx.roundRect(x + 3, y + 3, cw - 6, ch - 6, 8);
+      ctx.fill();
+
+      const bv = 155 + Math.floor(rng() * 45);
+      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.beginPath();
+      bCtx.roundRect(x + 4, y + 4, cw - 8, ch - 8, 7);
+      bCtx.fill();
+    }
+  }
+  addSeamlessBlotches(ctx, size, size, rng, 18, '36, 52, 48', 0.42, 18, 68);
+  addSeamlessBlotches(ctx, size, size, rng, 14, '16, 22, 28', 0.35, 22, 76);
+  addMicroNoise(ctx, size, rng, 1800, 0.16, 0.08);
+  return {
+    albedo: finalizeTexture(cCol, true, true),
+    bump: finalizeTexture(cBmp, false, true),
+  };
+}
+
+function createBrokenGlassTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  const rng = createRng(619044);
+  ctx.clearRect(0, 0, size, size);
+
+  for (let i = 0; i < 64; i++) {
+    const cx = 18 + rng() * (size - 36);
+    const cy = 18 + rng() * (size - 36);
+    const rad = 6 + rng() * 16;
+    const sides = 3 + Math.floor(rng() * 2);
+    const baseAng = rng() * Math.PI * 2;
+    ctx.beginPath();
+    for (let s = 0; s < sides; s++) {
+      const a = baseAng + (s * Math.PI * 2) / sides + (rng() - 0.5) * 0.65;
+      const rr = rad * (0.55 + rng() * 0.55);
+      const px = cx + Math.cos(a) * rr;
+      const py = cy + Math.sin(a) * rr;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    const alpha = 0.42 + rng() * 0.44;
+    ctx.fillStyle =
+      rng() > 0.45
+        ? `rgba(210, 236, 250, ${alpha.toFixed(2)})`
+        : `rgba(155, 198, 222, ${alpha.toFixed(2)})`;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240, 250, 255, 0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  return finalizeTexture(c, true, true);
+}
+
 export function createManorTextures(): ManorTextureSet {
   const wood = createWoodFloorSet();
   const wall = createWallpaperSet();
@@ -1898,6 +1983,8 @@ export function createManorTextures(): ManorTextureSet {
   const kitchenTile = createKitchenTileSet();
   const portrait = createPortraitTexture();
   const mirrorGlass = createMirrorGlassTexture();
+  const courtyard = createCourtyardGroundSet();
+  const brokenGlass = createBrokenGlassTexture();
   const softHalo = createSoftHaloTexture();
   const dustMote = createDustMoteTexture();
 
@@ -1941,6 +2028,9 @@ export function createManorTextures(): ManorTextureSet {
     kitchenTile.bump,
     portrait,
     mirrorGlass,
+    courtyard.albedo,
+    courtyard.bump,
+    brokenGlass,
     softHalo,
     dustMote,
   ];
@@ -1985,6 +2075,9 @@ export function createManorTextures(): ManorTextureSet {
     kitchenTileBump: kitchenTile.bump,
     portrait,
     mirrorGlass,
+    courtyardGround: courtyard.albedo,
+    courtyardGroundBump: courtyard.bump,
+    brokenGlass,
     softHalo,
     dustMote,
     dispose() {
@@ -1996,11 +2089,13 @@ export function createManorTextures(): ManorTextureSet {
 }
 
 export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSet {
+  // Granny cold-pale desaturated material tuning (zero shadow maps, crisp contrast!)
   const woodFloor = new THREE.MeshStandardMaterial({
     map: textures.woodFloor,
     bumpMap: textures.woodFloorBump,
     bumpScale: 0.032,
     roughnessMap: textures.woodFloorRoughness,
+    color: new THREE.Color(0xb6c2ce),
     roughness: 0.88,
     metalness: 0.06,
   });
@@ -2009,6 +2104,7 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     map: textures.atticPlanks,
     bumpMap: textures.atticPlanksBump,
     bumpScale: 0.036,
+    color: new THREE.Color(0xb2beca),
     roughness: 0.94,
     metalness: 0.02,
   });
@@ -2018,7 +2114,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     bumpMap: textures.bathroomTileBump,
     bumpScale: 0.028,
     roughnessMap: textures.bathroomTileRoughness,
-    roughness: 0.78,
+    color: new THREE.Color(0xc8d9e2),
+    roughness: 0.72,
     metalness: 0.08,
   });
 
@@ -2027,8 +2124,30 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     bumpMap: textures.stoneFloorBump,
     bumpScale: 0.038,
     roughnessMap: textures.stoneFloorRoughness,
-    roughness: 0.72,
+    color: new THREE.Color(0xbfcedb),
+    roughness: 0.74,
     metalness: 0.08,
+  });
+
+  const courtyardGround = new THREE.MeshStandardMaterial({
+    map: textures.courtyardGround,
+    bumpMap: textures.courtyardGroundBump,
+    bumpScale: 0.044,
+    color: new THREE.Color(0xc6d8e8),
+    roughness: 0.88,
+    metalness: 0.05,
+  });
+
+  const brokenGlass = new THREE.MeshStandardMaterial({
+    map: textures.brokenGlass,
+    color: new THREE.Color(0xdcf0ff),
+    emissive: new THREE.Color(0x4b7796),
+    emissiveIntensity: 0.55,
+    roughness: 0.14,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
   });
 
   const wallpaper = new THREE.MeshStandardMaterial({
@@ -2036,7 +2155,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     bumpMap: textures.wallpaperBump,
     bumpScale: 0.024,
     roughnessMap: textures.wallpaperRoughness,
-    roughness: 0.94,
+    color: new THREE.Color(0xc0ccd8),
+    roughness: 0.92,
     metalness: 0.02,
   });
 
@@ -2044,7 +2164,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     map: textures.wainscot,
     bumpMap: textures.wainscotBump,
     bumpScale: 0.038,
-    roughness: 0.68,
+    color: new THREE.Color(0xaab8c4),
+    roughness: 0.72,
     metalness: 0.08,
   });
 
@@ -2185,6 +2306,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     atticFloor,
     bathroomFloor,
     stoneFloor,
+    courtyardGround,
+    brokenGlass,
     wallpaper,
     wainscot,
     atticWall,
@@ -2211,6 +2334,8 @@ export function createManorMaterials(textures: ManorTextureSet): ManorMaterialSe
     atticFloor,
     bathroomFloor,
     stoneFloor,
+    courtyardGround,
+    brokenGlass,
     wallpaper,
     wainscot,
     atticWall,

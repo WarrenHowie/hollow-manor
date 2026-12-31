@@ -7,11 +7,12 @@ export interface PackedWorldMasks {
   doorsMask: number;
   drawersMask: number;
   secretBookcaseOpen: boolean;
+  secretDoorsMask: number;
   boardedBrokenMask: number;
 }
 
 /**
- * Packs dynamic manor world toggles (doors, drawers, secret bookcase, boarded shortcuts)
+ * Packs dynamic manor world toggles (doors, drawers, all 3 secret doors, boarded shortcuts)
  * into compact bitmasks for 15Hz Host -> Guest reconciliation ticks.
  */
 export function packWorldTickMasks(world: WorldInstance): PackedWorldMasks {
@@ -23,6 +24,10 @@ export function packWorldTickMasks(world: WorldInstance): PackedWorldMasks {
   world.drawers.forEach((dr, idx) => {
     if (dr.isOpen) drawersMask |= 1 << idx;
   });
+  let secretDoorsMask = 0;
+  world.secretDoors.forEach((sd, idx) => {
+    if (sd.isOpen) secretDoorsMask |= 1 << idx;
+  });
   let boardedBrokenMask = 0;
   world.boardedShortcuts.forEach((b, idx) => {
     if (b.broken) boardedBrokenMask |= 1 << idx;
@@ -31,13 +36,14 @@ export function packWorldTickMasks(world: WorldInstance): PackedWorldMasks {
     doorsMask,
     drawersMask,
     secretBookcaseOpen: world.secretBookcase.isOpen,
+    secretDoorsMask,
     boardedBrokenMask,
   };
 }
 
 /**
  * Reconciles Guest world geometry & monotonic puzzle state against Host's 15Hz world tick,
- * respecting a short local-toggle grace window so Guest's own recent door/bookcase action
+ * respecting a short local-toggle grace window so Guest's own recent door/secret-door action
  * never flickers during RTT transit.
  */
 export function reconcileGuestWorldTick(
@@ -69,7 +75,15 @@ export function reconcileGuestWorldTick(
     });
   }
 
-  if (typeof tick.secretBookcaseOpen === 'boolean') {
+  if (typeof tick.secretDoorsMask === 'number') {
+    world.secretDoors.forEach((sd, idx) => {
+      const wantOpen = Boolean(tick.secretDoorsMask! & (1 << idx));
+      const touchedAt = lastLocalToggleAt.get(`secret:${sd.id}`) ?? 0;
+      if (sd.isOpen !== wantOpen && nowMs - touchedAt > graceMs) {
+        world.setSecretDoorOpen(sd.id, wantOpen);
+      }
+    });
+  } else if (typeof tick.secretBookcaseOpen === 'boolean') {
     const touchedAt = lastLocalToggleAt.get('bookcase') ?? 0;
     if (world.secretBookcase.isOpen !== tick.secretBookcaseOpen && nowMs - touchedAt > graceMs) {
       world.setBookcaseOpen(tick.secretBookcaseOpen);
@@ -90,9 +104,24 @@ export function reconcileGuestWorldTick(
   if (tick.crateOpened) {
     puzzle.applyRemoteCrateOpened(world, inventory);
   }
+  if (tick.wellRaised) {
+    puzzle.applyRemoteWellRaised(world, inventory);
+  }
+  if (tick.safeOpened) {
+    puzzle.applyRemoteSafeOpened(world, inventory);
+  }
+  if (tick.plankBridgePlaced) {
+    puzzle.applyRemotePlankBridgePlaced(world);
+  }
+  if (tick.displayCaseBroken) {
+    puzzle.applyRemoteDisplayCaseBroken(world, inventory);
+  }
   if (tick.sewerState) {
     puzzle.applyRemoteSteamValve(world, tick.sewerState.steamCleared);
     puzzle.applyRemoteSewerGate(world, tick.sewerState.gateUnlocked);
     puzzle.applyRemoteSewerExit(world, tick.sewerState.grateBroken, tick.sewerOpened);
+  }
+  if (tick.courtyardState) {
+    puzzle.applyRemoteCourtyardExit(world, tick.courtyardState, tick.courtyardOpened);
   }
 }

@@ -85,11 +85,11 @@ export function buildHudMarkup(): string {
             <button
               id="btn-touch-flashlight"
               type="button"
-              class="hm-touch-btn hm-touch-flashlight is-active"
-              aria-pressed="true"
+              class="hm-touch-btn hm-touch-flashlight"
+              aria-pressed="false"
             >
-              <span class="hm-touch-btn-icon">${TOUCH_BTN_ICONS.flashlight}</span>
-              <span class="hm-touch-btn-label" data-hm="touch-flashlight-label">手电</span>
+              <span class="hm-touch-btn-icon">${MENU_SVG_ICONS.versus}</span>
+              <span class="hm-touch-btn-label" data-hm="touch-flashlight-label">斩击</span>
             </button>
 
             <button
@@ -176,7 +176,7 @@ export function buildHudMarkup(): string {
           </div>
           <div class="hm-badges-row">
             <span class="hm-badge hm-posture-badge" data-hm="posture-badge" data-mode="stand">站立</span>
-            <span class="hm-badge hm-flashlight-badge is-on" data-hm="flashlight-badge">[F] 手电: 开</span>
+            <span class="hm-badge hm-flashlight-badge" data-hm="flashlight-badge" hidden></span>
           </div>
         </div>
 
@@ -235,8 +235,13 @@ export function buildHudMarkup(): string {
               <span class="hm-slot-icon"></span>
               <span class="hm-slot-name">空</span>
             </button>
-            <button type="button" class="hm-inv-slot hm-inv-slot-weapon" data-slot="2">
-              <span class="hm-slot-key">3·武</span>
+            <button type="button" class="hm-inv-slot" data-slot="2">
+              <span class="hm-slot-key">3</span>
+              <span class="hm-slot-icon"></span>
+              <span class="hm-slot-name">空</span>
+            </button>
+            <button type="button" class="hm-inv-slot hm-inv-slot-weapon" data-slot="3">
+              <span class="hm-slot-key"><span class="hm-only-desktop">4·</span>武</span>
               <span class="hm-slot-icon"></span>
               <span class="hm-slot-name">武器槽</span>
             </button>
@@ -249,7 +254,7 @@ export function buildHudMarkup(): string {
         <header class="hm-lobby-topbar">
           <div class="hm-lobby-pill">
             <span class="hm-lobby-dot" aria-hidden="true"></span>
-            <span>四层阴暗古宅 · 密道与双结局逃生</span>
+            <span>四层冷雾大宅 + 迷雾后院 · 14 暗道与三结局逃生</span>
           </div>
 
           <div class="hm-lobby-tools">
@@ -339,7 +344,7 @@ export function buildHudMarkup(): string {
           </div>
 
           <div class="hm-lobby-info-row">
-            <span class="hm-lobby-info-pill">双结局逃生：1F 正门三锁 · B1 地下暗渠</span>
+            <span class="hm-lobby-info-pill">三结局逃生：1F 正门 · B1 暗渠 · 北后院</span>
             <span class="hm-lobby-info-pill hm-lobby-info-hint" data-hm="menu-mode-hint">
               持械追猎者跨层巡逻 · 可藏衣柜与床底
             </span>
@@ -705,17 +710,17 @@ export function buildHudMarkup(): string {
             </div>
 
             <p class="hm-guide-intro">
-              四层阴森古宅（B1 地下室至 3F 阁楼）暗藏旋转暗门、低矮爬行暗道、木板封路捷径与 3F 滑槽退路。在追猎者逼近之前，选择任一逃生路线突破封锁，或寻获防身武器反制脱身。支持单人潜行、双人合作与 1v1 追逃对抗。
+              扩建后的四层阴森冷雾大宅（B1 地宫至 3F 断桥阁楼）及北侧封闭迷雾后院，暗藏 8 条爬行暗道、3 处机关暗门/夹墙秘道与双速降滑槽。在追猎者逼近之前，选择三大逃生路线之一破门脱险，或借助武器与发条闹钟诱饵周旋！
             </p>
 
             <div class="hm-briefing-grid">
               <div class="hm-briefing-box">
-                <h3 class="hm-briefing-heading">双逃生路线与防身反制</h3>
+                <h3 class="hm-briefing-heading">三大逃生结局与套娃机关</h3>
                 <ol class="hm-objective-list">
-                  <li><strong>结局一 · 1F 正门逃生</strong><span>装保险丝拉 3F 配电闸（1.8 秒蓄能预警，可走东北滑槽撤至 1F）、剪断大门铁链、撬开 2F 木箱取钥匙；双人合作还需关闭 B1 蒸汽阀卸除机械总栓</span></li>
-                  <li><strong>结局二 · B1 地下暗渠</strong><span>用阀门手轮关闭 B1 锅炉房高压蒸汽阀，拿地窖铁钥开暗渠铁门，再用断线钳或撬棍破开排水栅栏逃生</span></li>
-                  <li><strong>防身武器与暗道</strong><span>3 号专属武器栏可装配静音「古董麻醉手弩」或高威「双管猎枪」（可震退追猎者并轰开封板捷径）；下蹲可钻过 3 处低矮暗道，书房暗柜后藏有秘密密室</span></li>
-                  <li><strong>1v1 追逃对抗</strong><span class="hm-only-desktop">1 人扮演追猎者（左键/空格挥刀、E 搜查躲藏点、R 猎手直觉），1 人扮演 2 血逃生者（可借 3F 滑槽、暗道与防身武器周旋）</span><span class="hm-only-touch">1 人扮演追猎者（右下角斩击、搜查躲藏点、右上角直觉），1 人扮演 2 血逃生者（可借 3F 滑槽、暗道与防身武器周旋）</span></li>
+                  <li><strong>结局 A · 1F 南正门</strong><span>装保险丝拉 3F 电闸、断线钳剪铁链、撬棍撬 2F 木箱取钥匙（双人合作还需 B1 蒸汽阀释总栓）</span></li>
+                  <li><strong>结局 B · B1 地下暗渠</strong><span>阀门手轮关 B1 高压蒸汽、地牢钥匙开铁栅门、断线钳或撬棍破末端排水铁网逃生</span></li>
+                  <li><strong>结局 C · 北侧后院大铁门</strong><span>重铁锤砸断横梁、手摇曲柄摇升配重绞盘、开启古井/B1保险箱/3F断桥秘库寻获后院铁门钥匙逃生</span></li>
+                  <li><strong>战术道具与潜行</strong><span>3 道具槽 + 4 号专属武器槽（麻醉手弩/双管猎枪）；发条闹钟可落地响铃诱敌；蹲行静音穿过碎玻璃与 8 条低矮暗道</span></li>
                 </ol>
               </div>
               <div class="hm-briefing-box">
@@ -723,20 +728,18 @@ export function buildHudMarkup(): string {
                 <div class="hm-controls-list hm-controls-desktop">
                   <div class="hm-ctrl-row"><kbd>W A S D</kbd><span>移动脚步</span></div>
                   <div class="hm-ctrl-row"><kbd>Shift</kbd><span>奔跑（耗体力且发声）</span></div>
-                  <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行 / 钻桌底与暗道</span></div>
-                  <div class="hm-ctrl-row"><kbd>F</kbd><span>开关手电筒</span></div>
-                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 躲藏 / 滑槽 / 救援 / 搜查</span></div>
-                  <div class="hm-ctrl-row"><kbd>左键 / 空格</kbd><span>逃生者开火（3 号武器栏）/ 追猎者挥刀</span></div>
-                  <div class="hm-ctrl-row"><kbd>1-2 / 3 / G</kbd><span>工具栏 / 武器栏 / 丢弃诱敌</span></div>
+                  <div class="hm-ctrl-row"><kbd>C / Ctrl</kbd><span>蹲下潜行 / 钻桌底、碎玻璃与暗道</span></div>
+                  <div class="hm-ctrl-row"><kbd>E</kbd><span>交互 / 机关 / 躲藏 / 滑槽 / 救援 / 搜查</span></div>
+                  <div class="hm-ctrl-row"><kbd>左键 / 空格</kbd><span>逃生者开火或投放闹钟 / 追猎者挥刀</span></div>
+                  <div class="hm-ctrl-row"><kbd>1-3 / 4 / G</kbd><span>3 个道具槽 / 武器专槽 / 丢弃引怪</span></div>
                   <div class="hm-ctrl-row"><kbd>V / B / Q / R</kbd><span>开麦静音 / 3D与对讲 / 信号 / 猎手直觉</span></div>
                 </div>
                 <div class="hm-controls-list hm-controls-touch">
                   <div class="hm-ctrl-row"><kbd>左下摇杆</kbd><span>移动脚步</span></div>
                   <div class="hm-ctrl-row"><kbd>右屏滑动</kbd><span>转动视角（设置可调灵敏度）</span></div>
-                  <div class="hm-ctrl-row"><kbd>奔跑 / 蹲伏</kbd><span>加速冲刺或静音下蹲钻暗道</span></div>
-                  <div class="hm-ctrl-row"><kbd>手电按钮</kbd><span>开关手电筒</span></div>
-                  <div class="hm-ctrl-row"><kbd>交互按钮</kbd><span>拾取 / 开门 / 躲藏 / 滑槽 / 救援 / 开火</span></div>
-                  <div class="hm-ctrl-row"><kbd>底部栏位</kbd><span>切换工具或武器 / 点击丢弃</span></div>
+                  <div class="hm-ctrl-row"><kbd>奔跑 / 蹲伏</kbd><span>加速冲刺或静音下蹲钻暗道、过碎玻璃</span></div>
+                  <div class="hm-ctrl-row"><kbd>交互按钮</kbd><span>拾取 / 开门 / 躲藏 / 滑槽 / 救援 / 开火或放闹钟</span></div>
+                  <div class="hm-ctrl-row"><kbd>底部 4 栏位</kbd><span>切换 3 道具与武器专槽 / 点击丢弃</span></div>
                   <div class="hm-ctrl-row"><kbd>右上联机栏</kbd><span>开麦静音 / 3D与对讲 / 信号或直觉</span></div>
                 </div>
               </div>

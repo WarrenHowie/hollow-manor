@@ -29,6 +29,79 @@ const ROOM_IDLE_TTL_MS = 30 * 60 * 1000;
 const MAX_WS_PAYLOAD_BYTES = 32 * 1024;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const MAX_MISSED_PONGS = 4;
+const WS_RATE_LIMIT_PER_SEC = 120;
+const WS_RATE_BURST = 180;
+const ROOM_CREATE_COOLDOWN_MS = 500;
+
+const ALLOWED_GAME_EVENT_KINDS = new Set([
+  'door_set',
+  'drawer_set',
+  'item_pickup',
+  'item_pickup_denied',
+  'item_drop',
+  'crate_open',
+  'breaker_fuse',
+  'breaker_power',
+  'exit_chain',
+  'exit_unlock',
+  'exit_escape',
+  'bookcase_set',
+  'secret_door_set',
+  'boarded_break',
+  'chute_use',
+  'steam_valve_shut',
+  'sewer_gate_unlock',
+  'sewer_grate_break',
+  'well_raise',
+  'safe_open',
+  'plank_bridge_place',
+  'display_case_break',
+  'courtyard_progress',
+  'alarm_deploy',
+  'weapon_fire',
+  'weapon_stun_stalker',
+  'sound_event',
+  'stalker_footstep',
+  'player_downed',
+  'revive_request',
+  'player_revived',
+  'team_wiped',
+  'quick_ping',
+  'voice_shout',
+  'versus_slash',
+  'versus_hit',
+  'versus_hide_check',
+  'versus_killed',
+  'versus_sense_pulse',
+]);
+
+const HOST_ONLY_GAME_EVENTS = new Set([
+  'item_pickup_denied',
+  'stalker_footstep',
+  'player_downed',
+  'player_revived',
+  'team_wiped',
+]);
+
+const VERSUS_STALKER_ONLY_EVENTS = new Set([
+  'versus_slash',
+  'versus_hit',
+  'versus_hide_check',
+  'versus_killed',
+  'versus_sense_pulse',
+]);
+
+function consumeRateToken(meta) {
+  const now = Date.now();
+  const elapsedSec = Math.max(0, (now - meta.rateLastRefillAt) / 1000);
+  meta.rateTokens = Math.min(WS_RATE_BURST, meta.rateTokens + elapsedSec * WS_RATE_LIMIT_PER_SEC);
+  meta.rateLastRefillAt = now;
+  if (meta.rateTokens < 1) {
+    return false;
+  }
+  meta.rateTokens -= 1;
+  return true;
+}
 
 /** @type {Map<string, any>} */
 const rooms = new Map();
@@ -166,6 +239,9 @@ function gcStaleRooms() {
 function handleWsMessage(ws, rawData) {
   const meta = clients.get(ws);
   if (!meta) return;
+  if (!consumeRateToken(meta)) {
+    return;
+  }
 
   let msg;
   try {
@@ -184,6 +260,12 @@ function handleWsMessage(ws, rawData) {
     }
 
     case 'create_room': {
+      const now = Date.now();
+      if (now - meta.lastCreateRoomAt < ROOM_CREATE_COOLDOWN_MS) {
+        sendJson(ws, { type: 'room_error', message: '操作过于频繁，请稍后再试' });
+        return;
+      }
+      meta.lastCreateRoomAt = now;
       removeClientFromRoom(ws, 'switched');
       gcStaleRooms();
 
@@ -386,13 +468,53 @@ function handleWsMessage(ws, rawData) {
       return;
     }
 
-    case 'player_pose':
-    case 'world_state':
-    case 'game_event':
     case 'rtc_signal': {
       if (!meta.roomCode) return;
       const room = rooms.get(meta.roomCode);
       if (!room) return;
+      room.lastActivityAt = Date.now();
+
+      const target = getOtherPeer(room, meta.peerId);
+      if (!target) return;
+
+      sendJson(target.ws, {
+        type: msg.type,
+        fromPeerId: meta.peerId,
+        payload: msg.payload,
+      });
+      return;
+    }
+
+    case 'player_pose':
+    case 'world_state':
+    case 'game_event': {
+      if (!meta.roomCode) return;
+      const room = rooms.get(meta.roomCode);
+      if (!room || room.phase !== 'playing') return;
+
+      const isSenderHost = Boolean(room.host && room.host.peerId === meta.peerId);
+      if (msg.type === 'world_state' && !isSenderHost) {
+        return;
+      }
+
+      if (msg.type === 'game_event') {
+        const payload = msg.payload;
+        if (!payload || typeof payload !== 'object' || typeof payload.kind !== 'string') {
+          return;
+        }
+        if (!ALLOWED_GAME_EVENT_KINDS.has(payload.kind)) {
+          return;
+        }
+        if (HOST_ONLY_GAME_EVENTS.has(payload.kind) && !isSenderHost) {
+          return;
+        }
+        if (VERSUS_STALKER_ONLY_EVENTS.has(payload.kind)) {
+          if (room.matchMode !== 'versus') return;
+          const senderSeat = isSenderHost ? 'host' : 'guest';
+          if (senderSeat !== room.stalkerSeat) return;
+        }
+      }
+
       room.lastActivityAt = Date.now();
 
       const target = getOtherPeer(room, meta.peerId);
@@ -489,7 +611,15 @@ wss.on('connection', (ws) => {
     return;
   }
   const peerId = `p_${crypto.randomBytes(6).toString('hex')}`;
-  clients.set(ws, { peerId, roomCode: null, missedPongs: 0 });
+  const now = Date.now();
+  clients.set(ws, {
+    peerId,
+    roomCode: null,
+    missedPongs: 0,
+    rateTokens: WS_RATE_BURST,
+    rateLastRefillAt: now,
+    lastCreateRoomAt: 0,
+  });
 
   sendJson(ws, { type: 'welcome', peerId });
 
@@ -543,7 +673,8 @@ wss.on('close', () => {
 });
 
 const port = Number(process.env.PORT || 8080);
-const host = process.env.K_SERVICE || process.env.HOST === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
+const bindAll = Boolean(process.env.K_SERVICE) || process.env.HOST === '0.0.0.0';
+const host = bindAll ? '0.0.0.0' : '127.0.0.1';
 
 server.listen(port, host, () => {
   console.log(`Hollow Manor HTTP + WS Room Server listening on http://${host}:${port}`);

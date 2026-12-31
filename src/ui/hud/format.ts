@@ -44,9 +44,10 @@ export function getTouchInteractLabel(target: InteractTarget | null): string {
     case 'revive':
       return '救援';
     case 'bookcase':
+    case 'secret_door':
       return '暗门';
     case 'boarded':
-      return '撬木板';
+      return '破木板';
     case 'chute':
       return '滑道';
     case 'steam_valve':
@@ -55,6 +56,16 @@ export function getTouchInteractLabel(target: InteractTarget | null): string {
       return '开栅';
     case 'sewer_exit':
       return target.label.includes('钻出') ? '逃生' : '破网';
+    case 'well':
+      return '摇井';
+    case 'safe':
+      return '开箱';
+    case 'plank_bridge':
+      return '搭桥';
+    case 'display_case':
+      return '砸柜';
+    case 'courtyard_exit':
+      return target.label.includes('推开') ? '逃生' : '破障';
     case 'crawl_tunnel':
       return '蹲钻';
     case 'exit':

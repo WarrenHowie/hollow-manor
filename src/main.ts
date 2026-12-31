@@ -32,6 +32,7 @@ import type {
   HideSpot,
   HUDStateSnapshot,
   InteractTarget,
+  InventorySlotIndex,
   ItemId,
   MultiplayerMatchMode,
   SoundEvent,
@@ -44,7 +45,7 @@ import { SoundBeaconManager } from './entities/SoundBeaconManager.ts';
 import { StalkerAI, type CoopTargetPlayer } from './entities/StalkerAI.ts';
 import { StalkerViewModel } from './entities/StalkerViewModel.ts';
 import { WeaponViewModel } from './entities/WeaponViewModel.ts';
-import { InventorySystem } from './gameplay/InventorySystem.ts';
+import { createProceduralItemMesh, InventorySystem } from './gameplay/InventorySystem.ts';
 import { PuzzleManager } from './gameplay/PuzzleManager.ts';
 import type { PuzzleInteractCallbacks } from './gameplay/PuzzleManager.ts';
 import { createSeededRng } from './gameplay/spawnValidator.ts';
@@ -93,20 +94,15 @@ function main(): void {
   );
 
   // Renderer tuned for Apple M1 (8GB) 60 FPS + smooth mobile (WeChat/Chrome) performance
+  // Stage 4 Granny Cold-Pale Mode: ZERO real-time shadow maps (eliminates entire GPU shadow pass!)
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: !isCoarsePointerDevice,
     powerPreference: 'high-performance',
   });
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type =
-    graphicsQuality === 'low'
-      ? THREE.BasicShadowMap
-      : graphicsQuality === 'medium'
-        ? THREE.PCFShadowMap
-        : THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.28;
+  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
   const envMap = createManorEnvironmentMap(renderer);
@@ -131,20 +127,9 @@ function main(): void {
     const dpr = window.devicePixelRatio || 1;
     renderer.setPixelRatio(Math.min(dpr, getPixelRatioCap(quality, dpr)));
 
-    const nextShadowType =
-      quality === 'low'
-        ? THREE.BasicShadowMap
-        : quality === 'medium'
-          ? THREE.PCFShadowMap
-          : THREE.PCFSoftShadowMap;
-    if (renderer.shadowMap.type !== nextShadowType) {
-      renderer.shadowMap.type = nextShadowType;
-      renderer.shadowMap.needsUpdate = true;
-    }
-
-    // Disable expensive PMREM IBL cubemap lookup on low tier (ManorWorld compensates hemi/ambient fill)
+    // Disable PMREM IBL cubemap lookup on low tier (ManorWorld compensates cold hemi/ambient fill)
     scene.environment = quality === 'low' ? null : envMap;
-    scene.environmentIntensity = quality === 'medium' ? 0.48 : 0.52;
+    scene.environmentIntensity = quality === 'medium' ? 0.54 : 0.6;
     world.setQualityProfile?.(quality);
     syncViewportLayout();
     try {
@@ -163,6 +148,60 @@ function main(): void {
   let currentTarget: InteractTarget | null = null;
   let wasPointerLocked = false;
   let menuSwayTime = 0;
+  let glassHazardCooldown = 0;
+
+  // Active Wind-Up Alarm Clock Decoy (3s fuse -> 8s loud ringing pulsing 30m lures!)
+  interface ActiveAlarmDecoy {
+    mesh: THREE.Group;
+    position: Vec3Like;
+    floor: FloorNumber;
+    fuseRemaining: number;
+    ringRemaining: number;
+    pulseAccum: number;
+    emitSoundOnRing: boolean;
+  }
+  const MAX_ACTIVE_ALARMS = 3;
+  const disposeObject3D = (root: THREE.Object3D): void => {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          for (const m of obj.material) m.dispose();
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+  };
+  const activeAlarms: ActiveAlarmDecoy[] = [];
+  const clearActiveAlarms = (): void => {
+    for (const a of activeAlarms) {
+      scene.remove(a.mesh);
+      disposeObject3D(a.mesh);
+    }
+    activeAlarms.length = 0;
+  };
+  const spawnAlarmDecoy = (pos: Vec3Like, floor: FloorNumber, emitSoundOnRing = true): void => {
+    if (activeAlarms.length >= MAX_ACTIVE_ALARMS) {
+      const oldest = activeAlarms.shift();
+      if (oldest) {
+        scene.remove(oldest.mesh);
+        disposeObject3D(oldest.mesh);
+      }
+    }
+    const mesh = createProceduralItemMesh('alarm_clock');
+    mesh.position.set(pos.x, pos.y + 0.02, pos.z);
+    scene.add(mesh);
+    activeAlarms.push({
+      mesh,
+      position: { ...pos },
+      floor,
+      fuseRemaining: 3.0,
+      ringRemaining: 8.0,
+      pulseAccum: 0,
+      emitSoundOnRing,
+    });
+  };
 
   // Determine initial transport channel (?channel=p2p or ?p2p=<token> enters Channel B directly)
   const initialSearchParams =
@@ -283,9 +322,6 @@ function main(): void {
         if (!isLocalVersusStalker()) {
           emitSound(event);
         }
-      },
-      onFlashlightToggle: () => {
-        audio.playFlashlightClick();
       },
       onPointerLockChange: (locked) => {
         if (wasPointerLocked && !locked && phase === 'playing') {
@@ -507,7 +543,6 @@ function main(): void {
     const lookPitch = 0.014 + Math.cos(t * 0.24) * 0.012;
     player.setPositionForTest(camPos);
     player.setYawPitch(lookYaw, lookPitch);
-    player.setFlashlight(true);
 
     const showStalker = gameMode !== 'free';
     stalker.mesh.visible = showStalker;
@@ -560,6 +595,8 @@ function main(): void {
     localStunImmunityRemaining = 0;
     remoteStalkerPose = null;
     soundBeacons.clear();
+    clearActiveAlarms();
+    glassHazardCooldown = 0;
     weaponViewModel.setWeapon(null, 0);
 
     puzzle.reset(world, inventory, rng, gameMode === 'coop');
@@ -574,8 +611,8 @@ function main(): void {
       teammate.setNameplateVisible(true);
 
       const isHost = roomState.role === 'host';
-      const mySpawn: Vec3Like = isHost ? { x: -0.68, y: 0, z: 5.5 } : { x: 0.68, y: 0, z: 5.5 };
-      const otherSpawn: Vec3Like = isHost ? { x: 0.68, y: 0, z: 5.5 } : { x: -0.68, y: 0, z: 5.5 };
+      const mySpawn: Vec3Like = isHost ? { x: -0.75, y: 0, z: 9.6 } : { x: 0.75, y: 0, z: 9.6 };
+      const otherSpawn: Vec3Like = isHost ? { x: 0.75, y: 0, z: 9.6 } : { x: -0.75, y: 0, z: 9.6 };
       player.setPositionForTest(mySpawn);
       player.setYawPitch(Math.PI, 0);
 
@@ -591,6 +628,8 @@ function main(): void {
       const remote = getRemoteMember();
       versusHeadstartRemaining = VERSUS_CONFIG.headstartSeconds;
       stalkerSenseCooldown = 0;
+      lastVersusHitAt = 0;
+      lastRemoteStunAt = 0;
 
       if (myVersusRole === 'stalker') {
         player.setRoleProfile('stalker');
@@ -722,6 +761,9 @@ function main(): void {
     hud.setCoopModalOpen(false);
   };
 
+  let lastVersusHitAt = 0;
+  let lastRemoteStunAt = 0;
+
   // Remote game event handler for 2P Co-op & 1v1 Versus
   const handleStalkerNoiseAlert = (
     position: Vec3Like,
@@ -743,7 +785,12 @@ function main(): void {
       soundType === 'shotgun_blast' ||
       soundType === 'steam_valve' ||
       soundType === 'break_board' ||
-      soundType === 'chute_drop';
+      soundType === 'chute_drop' ||
+      soundType === 'glass_crunch' ||
+      soundType === 'alarm_ring' ||
+      soundType === 'well_winch' ||
+      soundType === 'safe_open' ||
+      soundType === 'plank_place';
 
     if (!alwaysLoud && effectiveDist > radius * 1.2) {
       return;
@@ -807,7 +854,7 @@ function main(): void {
       case 'item_pickup_denied': {
         if (localOwnedUids.has(ev.uid)) {
           localOwnedUids.delete(ev.uid);
-          inventory.revokeLocalItem(ev.itemId);
+          inventory.revokeLocalItem(ev.itemId, ev.uid);
           remoteHeldItems.set(ev.uid, ev.itemId);
           const meta = ITEM_METADATA[ev.itemId];
           hud.showToast(`房主抢先拾取了【${meta.name}】`, 'warn');
@@ -914,6 +961,12 @@ function main(): void {
         escapeEnding = ending;
         if (ending === 'sewer_exit') {
           puzzle.applyRemoteSewerExit(world, true, true);
+        } else if (ending === 'courtyard_exit') {
+          puzzle.applyRemoteCourtyardExit(
+            world,
+            { barBroken: true, winchRaised: true, gateUnlocked: true },
+            true,
+          );
         } else {
           puzzle.applyRemoteExitLocks(
             world,
@@ -931,7 +984,9 @@ function main(): void {
           hud.showToast(
             ending === 'sewer_exit'
               ? '猎物从 B1 地下暗渠逃脱了！猎杀失败！'
-              : '猎物推开大门逃脱了！猎杀失败！',
+              : ending === 'courtyard_exit'
+                ? '猎物推开后院大铁门逃脱了！猎杀失败！'
+                : '猎物推开大门逃脱了！猎杀失败！',
             'danger',
           );
           return;
@@ -940,7 +995,9 @@ function main(): void {
         hud.showToast(
           ending === 'sewer_exit'
             ? `${ev.actorName} 破开了 B1 地下暗渠出口！你们从下水道成功逃生！`
-            : `${ev.actorName} 推开了大门！你们一起逃出了空宅！`,
+            : ending === 'courtyard_exit'
+              ? `${ev.actorName} 推开了北侧后院大铁门！你们一起逃入了冷雾夜色！`
+              : `${ev.actorName} 推开了大门！你们一起逃出了空宅！`,
           'success',
         );
         phase = 'escaped';
@@ -962,30 +1019,127 @@ function main(): void {
         return;
       }
 
+      case 'secret_door_set': {
+        world.setSecretDoorOpen(ev.doorId, ev.open);
+        audio.playBookcaseSlide?.();
+        const sd = world.secretDoors.find((d) => d.id === ev.doorId);
+        if (sd && isCoopMatch()) {
+          hud.showToast(`${ev.actorName} ${ev.open ? '开启了' : '合上了'}${sd.name}`, 'info');
+        }
+        return;
+      }
+
       case 'boarded_break': {
         world.setBoardedBroken(ev.shortcutId, true);
         audio.playBoardBreak?.();
         hud.showToast(
           isLocalVersusStalker()
             ? '警报：逃生者破开了一处封死木板捷径！'
-            : `${ev.actorName} ${ev.viaWeapon ? '用猎枪轰碎了' : '撬开了'}封死木板捷径！`,
+            : `${ev.actorName} ${ev.viaWeapon ? '用猎枪轰碎了' : '破开了'}封死木板捷径！`,
           isLocalVersusStalker() ? 'warn' : 'success',
         );
         return;
       }
 
       case 'chute_use': {
-        world.triggerChuteHatch();
+        const rig = (ev.chuteId ? world.chuteRigs.find((c) => c.id === ev.chuteId) : null) ?? world.chuteRig;
+        world.triggerChuteHatch(rig.id);
         audio.playChuteSlide?.();
         if (isLocalVersusStalker()) {
-          handleStalkerNoiseAlert(
-            world.chuteRig.landingPos,
-            world.chuteRig.toFloor,
-            NOISE_RADII.chuteDrop,
-            'chute_drop',
-          );
+          handleStalkerNoiseAlert(rig.landingPos, rig.toFloor, NOISE_RADII.chuteDrop, 'chute_drop');
         } else if (isCoopMatch()) {
-          hud.showToast(`${ev.actorName} 顺着 3F 东北滑道速降到了 1F！`, 'info');
+          hud.showToast(`${ev.actorName} 顺着${rig.name}速降撤离了！`, 'info');
+        }
+        return;
+      }
+
+      case 'well_raise': {
+        puzzle.applyRemoteWellRaised(world, inventory);
+        audio.playWellWinch?.();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者摇起了后院石砌古井水桶！'
+            : `${ev.actorName} 用手摇曲柄摇起了后院古井水桶！`,
+          isLocalVersusStalker() ? 'warn' : 'success',
+        );
+        return;
+      }
+
+      case 'safe_open': {
+        puzzle.applyRemoteSafeOpened(world, inventory);
+        for (const [uid, id] of remoteHeldItems.entries()) {
+          if (id === 'safe_key') remoteHeldItems.delete(uid);
+        }
+        audio.playSafeOpen?.();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者打开了 B1 铸铁保险箱！'
+            : `${ev.actorName} 打开了 B1 重型铸铁保险箱！`,
+          isLocalVersusStalker() ? 'warn' : 'success',
+        );
+        return;
+      }
+
+      case 'plank_bridge_place': {
+        puzzle.applyRemotePlankBridgePlaced(world);
+        for (const [uid, id] of remoteHeldItems.entries()) {
+          if (id === 'wooden_plank') remoteHeldItems.delete(uid);
+        }
+        audio.playPlankPlace?.();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：逃生者在 3F 断层深坑架起了木板桥！'
+            : `${ev.actorName} 在 3F 断桥深坑铺上了搭桥木板！`,
+          isLocalVersusStalker() ? 'warn' : 'success',
+        );
+        return;
+      }
+
+      case 'display_case_break': {
+        puzzle.applyRemoteDisplayCaseBroken(world, inventory);
+        audio.playGlassCrunch?.();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '警报：2F 藏品室传来玻璃展柜碎裂声！'
+            : `${ev.actorName} ${ev.viaWeapon ? '用猎枪击碎了' : '砸碎了'} 2F 玻璃展柜！`,
+          isLocalVersusStalker() ? 'warn' : 'success',
+        );
+        return;
+      }
+
+      case 'courtyard_progress': {
+        puzzle.applyRemoteCourtyardExit(world, ev.state, false);
+        if (ev.state.gateUnlocked) {
+          for (const [uid, id] of remoteHeldItems.entries()) {
+            if (id === 'courtyard_key') remoteHeldItems.delete(uid);
+          }
+        }
+        audio.playUnlockDoor();
+        hud.showToast(
+          isLocalVersusStalker()
+            ? '紧急警报：逃生者正在破解北侧后院大铁门！'
+            : `${ev.actorName} 推进了北侧后院大铁门解锁进度！`,
+          isLocalVersusStalker() ? 'danger' : 'success',
+        );
+        return;
+      }
+
+      case 'alarm_deploy': {
+        if (
+          !ev.position ||
+          !Number.isFinite(ev.position.x) ||
+          !Number.isFinite(ev.position.y) ||
+          !Number.isFinite(ev.position.z)
+        ) {
+          return;
+        }
+        // Only Co-op Host emits authoritative AI sound on remote alarm rings; Guest/Versus Stalker only play local audio
+        spawnAlarmDecoy(ev.position, ev.floor, isCoopHost());
+        for (const [uid, id] of remoteHeldItems.entries()) {
+          if (id === 'alarm_clock') remoteHeldItems.delete(uid);
+        }
+        if (isCoopMatch()) {
+          hud.showToast(`${ev.actorName} 投放了发条闹钟诱饵！3 秒后响铃引怪！`, 'info');
         }
         return;
       }
@@ -1047,7 +1201,10 @@ function main(): void {
       case 'weapon_stun_stalker': {
         const cfg = WEAPON_CONFIG[ev.weapon];
         if (!cfg) return;
+        const now = performance.now();
+        if (now - lastRemoteStunAt < 800) return;
         if (isCoopHost()) {
+          lastRemoteStunAt = now;
           const aiDur =
             ev.weapon === 'crossbow' && ev.headshot
               ? WEAPON_CONFIG.crossbow.aiHeadshotStunSec
@@ -1066,15 +1223,16 @@ function main(): void {
             'success',
           );
         } else if (isLocalVersusStalker()) {
+          if (versusHeadstartRemaining > 0.1) return;
           if (localStunImmunityRemaining > 0) {
             hud.showToast('韧性保护生效，抵挡了控制效果！', 'info');
             return;
           }
-          // Sanity check range so out-of-range/spoofed remote stun packets cannot hit across the map
-          if (teammate.isActive()) {
-            const d = dist3D(player.getSnapshot().position, teammate.getPosition());
-            if (d > cfg.range + 4.0) return;
-          }
+          // Strictly require active opponent within valid weapon range (never bypass when inactive)
+          if (!teammate.isActive()) return;
+          const d = dist3D(player.getSnapshot().position, teammate.getPosition());
+          if (d > cfg.range + 4.0) return;
+          lastRemoteStunAt = now;
           localStunnedRemaining = cfg.versusStunSec;
           localStunSlowRemaining = cfg.versusSlowSec;
           localStunImmunityRemaining = cfg.versusImmunitySec;
@@ -1134,7 +1292,18 @@ function main(): void {
       }
 
       case 'versus_hit': {
-        if (isLocalVersusSurvivor() && survivorHp > 0) {
+        if (isLocalVersusSurvivor() && survivorHp > 0 && phase === 'playing') {
+          if (versusHeadstartRemaining > 0.1) return;
+          const now = performance.now();
+          if (now - lastVersusHitAt < VERSUS_CONFIG.stalkerAttackCooldown * 750) return;
+          if (
+            remoteStalkerPose &&
+            dist3D(player.getSnapshot().position, remoteStalkerPose.position) >
+              VERSUS_CONFIG.stalkerAttackRange + 4.5
+          ) {
+            return;
+          }
+          lastVersusHitAt = now;
           // Validate & clamp incoming HP so tampered payloads cannot insta-kill or set negative HP
           const expectedMin = Math.max(0, survivorHp - 1);
           const rawHp = Number.isFinite(ev.remainingHp) ? Math.floor(ev.remainingHp) : expectedMin;
@@ -1162,10 +1331,30 @@ function main(): void {
       }
 
       case 'versus_killed': {
-        if (isLocalVersusSurvivor()) {
+        if (isLocalVersusSurvivor() && phase === 'playing') {
+          if (versusHeadstartRemaining > 0.1) return;
+          const snap = player.getSnapshot();
+          const now = performance.now();
+          if (ev.reason === 'caught_hiding') {
+            if (!snap.hidingSpotId) return;
+            if (remoteStalkerPose && dist3D(snap.position, remoteStalkerPose.position) > 6.5) {
+              return;
+            }
+          } else {
+            // Slashed lethal blow requires prior injury (survivorHp <= 1), cooldown, and plausible proximity
+            if (survivorHp > 1) return;
+            if (now - lastVersusHitAt < VERSUS_CONFIG.stalkerAttackCooldown * 750) return;
+            if (
+              remoteStalkerPose &&
+              dist3D(snap.position, remoteStalkerPose.position) >
+                VERSUS_CONFIG.stalkerAttackRange + 4.5
+            ) {
+              return;
+            }
+          }
           survivorHp = 0;
           versusResult = 'stalker_killed';
-          if (player.getSnapshot().hidingSpotId) {
+          if (snap.hidingSpotId) {
             player.forcePullOutOfHide(ev.stalkerFacePos);
           }
           phase = 'dead';
@@ -1626,6 +1815,30 @@ function main(): void {
           }
         }
       }
+      // Shotgun can also shatter the 2F Trophy Glass Display Case!
+      if (!brokeBoard && !puzzle.isDisplayCaseBroken()) {
+        const dc = world.displayCaseRig.position;
+        const dx = dc.x - snap.eyePosition.x;
+        const dy = dc.y + 1.35 - snap.eyePosition.y;
+        const dz = dc.z - snap.eyePosition.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist <= 6.2) {
+          const dot = (dx * camDir.x + dy * camDir.y + dz * camDir.z) / Math.max(dist, 0.001);
+          if (dot >= 0.84) {
+            brokeBoard = 'display_case';
+            puzzle.applyRemoteDisplayCaseBroken(world, inventory);
+            audio.playGlassCrunch?.();
+            if (isMultiplayerMatch()) {
+              transport.sendGameEvent({
+                kind: 'display_case_break',
+                actorName: localPlayerName,
+                viaWeapon: true,
+              });
+            }
+            hud.showToast('双管猎枪一枪轰碎了 2F 玻璃展柜！', 'success');
+          }
+        }
+      }
     }
 
     // 2. Evaluate hit against AI Stalker or 1v1 Human Stalker
@@ -1768,7 +1981,7 @@ function main(): void {
     onToggleMute: () => {
       audio.setMuted(!audio.isMuted());
     },
-    onSelectSlot: (index: 0 | 1 | 2) => {
+    onSelectSlot: (index: InventorySlotIndex) => {
       if (phase === 'playing') {
         inventory.selectSlot(index);
       }
@@ -1801,10 +2014,7 @@ function main(): void {
       }
     },
     onTouchFlashlight: () => {
-      if (phase === 'playing') {
-        audio.unlock();
-        player.toggleFlashlight();
-      }
+      // Flashlight removed in Stage 4 cold-pale lighting mode (touch button repurposed for 1v1 Stalker slash)
     },
     onTouchDrop: () => {
       audio.unlock();
@@ -1812,7 +2022,11 @@ function main(): void {
     },
     onFireWeapon: () => {
       audio.unlock();
-      triggerSurvivorWeaponFire();
+      if (inventory.getSelectedItem() === 'alarm_clock') {
+        tryDeployAlarmClock();
+      } else {
+        triggerSurvivorWeaponFire();
+      }
     },
     onSelectTransportChannel: (channel: TransportChannel) => {
       transport.setChannel(channel);
@@ -2059,6 +2273,12 @@ function main(): void {
     const prevExit = puzzle.isExitOpened();
     const prevSewer = puzzle.getSewerState();
     const prevSewerOpen = puzzle.isSewerOpened();
+    const prevWell = puzzle.isWellRaised();
+    const prevSafe = puzzle.isSafeOpened();
+    const prevBridge = puzzle.isPlankBridgePlaced();
+    const prevCase = puzzle.isDisplayCaseBroken();
+    const prevCy = puzzle.getCourtyardState();
+    const prevCyOpen = puzzle.isCourtyardOpened();
     const targetItem =
       prevTarget?.kind === 'item' ? inventory.getItemByUid(prevTarget.id) : null;
 
@@ -2070,7 +2290,8 @@ function main(): void {
         lastLocalToggleAt.set(`door:${prevTarget.id}`, performance.now());
       } else if (prevTarget.kind === 'drawer') {
         lastLocalToggleAt.set(`drawer:${prevTarget.id}`, performance.now());
-      } else if (prevTarget.kind === 'bookcase') {
+      } else if (prevTarget.kind === 'bookcase' || prevTarget.kind === 'secret_door') {
+        lastLocalToggleAt.set(`secret:${prevTarget.id}`, performance.now());
         lastLocalToggleAt.set('bookcase', performance.now());
       } else if (prevTarget.kind === 'item' && targetItem) {
         localOwnedUids.add(targetItem.uid);
@@ -2139,10 +2360,13 @@ function main(): void {
           }
           break;
         }
-        case 'bookcase': {
+        case 'bookcase':
+        case 'secret_door': {
+          const sd = world.secretDoors.find((d) => d.id === prevTarget.id) ?? world.secretBookcase;
           transport.sendGameEvent({
-            kind: 'bookcase_set',
-            open: world.secretBookcase.isOpen,
+            kind: 'secret_door_set',
+            doorId: sd.id,
+            open: sd.isOpen,
             actorName: localPlayerName,
           });
           break;
@@ -2156,7 +2380,52 @@ function main(): void {
           break;
         }
         case 'chute': {
-          transport.sendGameEvent({ kind: 'chute_use', actorName: localPlayerName });
+          transport.sendGameEvent({ kind: 'chute_use', chuteId: prevTarget.id, actorName: localPlayerName });
+          break;
+        }
+        case 'well': {
+          if (!prevWell && puzzle.isWellRaised()) {
+            transport.sendGameEvent({ kind: 'well_raise', actorName: localPlayerName });
+          }
+          break;
+        }
+        case 'safe': {
+          if (!prevSafe && puzzle.isSafeOpened()) {
+            transport.sendGameEvent({ kind: 'safe_open', actorName: localPlayerName });
+          }
+          break;
+        }
+        case 'plank_bridge': {
+          if (!prevBridge && puzzle.isPlankBridgePlaced()) {
+            transport.sendGameEvent({ kind: 'plank_bridge_place', actorName: localPlayerName });
+          }
+          break;
+        }
+        case 'display_case': {
+          if (!prevCase && puzzle.isDisplayCaseBroken()) {
+            transport.sendGameEvent({ kind: 'display_case_break', actorName: localPlayerName });
+          }
+          break;
+        }
+        case 'courtyard_exit': {
+          const nowCy = puzzle.getCourtyardState();
+          if (!prevCyOpen && puzzle.isCourtyardOpened()) {
+            transport.sendGameEvent({
+              kind: 'exit_escape',
+              actorName: localPlayerName,
+              ending: 'courtyard_exit',
+            });
+          } else if (
+            nowCy.barBroken !== prevCy.barBroken ||
+            nowCy.winchRaised !== prevCy.winchRaised ||
+            nowCy.gateUnlocked !== prevCy.gateUnlocked
+          ) {
+            transport.sendGameEvent({
+              kind: 'courtyard_progress',
+              state: nowCy,
+              actorName: localPlayerName,
+            });
+          }
           break;
         }
         case 'steam_valve': {
@@ -2190,6 +2459,31 @@ function main(): void {
     }
 
     return result;
+  };
+
+  const tryDeployAlarmClock = (): boolean => {
+    if (phase !== 'playing' || isLocalVersusStalker() || localDowned) return false;
+    if (inventory.getSelectedItem() !== 'alarm_clock') return false;
+    const snap = player.getSnapshot();
+    if (snap.hidingSpotId !== null) {
+      hud.showToast('躲藏状态无法投放发条闹钟！', 'warn');
+      return false;
+    }
+    if (!inventory.consumeItem('alarm_clock')) return false;
+    const pos: Vec3Like = { x: snap.position.x, y: snap.position.y, z: snap.position.z };
+    // In Co-op, only Host emits authoritative AI sound (Guest's alarm rings locally & Host mirrors it from alarm_deploy)
+    spawnAlarmDecoy(pos, snap.floor, !isCoopMatch() || isCoopHost());
+    audio.playItemDrop();
+    hud.showToast('已投放【发条闹钟】！3 秒后响铃 8 秒将追猎者调虎离山，快撤离！', 'success');
+    if (isMultiplayerMatch()) {
+      transport.sendGameEvent({
+        kind: 'alarm_deploy',
+        position: pos,
+        floor: snap.floor,
+        actorName: localPlayerName,
+      });
+    }
+    return true;
   };
 
   const tryDropItem = () => {
@@ -2259,6 +2553,8 @@ function main(): void {
       audio.unlock();
       if (isLocalVersusStalker()) {
         tryStalkerAttack();
+      } else if (inventory.getSelectedItem() === 'alarm_clock') {
+        tryDeployAlarmClock();
       } else if (inventory.getSelectedWeapon()) {
         triggerSurvivorWeaponFire();
       }
@@ -2274,6 +2570,8 @@ function main(): void {
       inventory.selectSlot(1);
     } else if (e.code === 'Digit3' && !isLocalVersusStalker()) {
       inventory.selectSlot(2);
+    } else if (e.code === 'Digit4' && !isLocalVersusStalker()) {
+      inventory.selectSlot(3);
     } else if (e.code === 'KeyV' && isMultiplayerMatch()) {
       audio.unlock();
       void voice.toggleMic();
@@ -2303,6 +2601,9 @@ function main(): void {
       if (isLocalVersusStalker()) {
         audio.unlock();
         tryStalkerAttack();
+      } else if (inventory.getSelectedItem() === 'alarm_clock') {
+        audio.unlock();
+        tryDeployAlarmClock();
       } else if (inventory.getSelectedWeapon()) {
         audio.unlock();
         triggerSurvivorWeaponFire();
@@ -2495,6 +2796,70 @@ function main(): void {
       const playerSnap = player.getSnapshot();
       world.update(dt, playerSnap.position);
       inventory.syncDrawerItems(world.drawers);
+
+      // Broken Glass Hazard Zones (crouching is silent; walking/sprinting crunches loudly!)
+      glassHazardCooldown = Math.max(0, glassHazardCooldown - dt);
+      if (
+        localControlActive &&
+        !isLocalVersusStalker() &&
+        !localDowned &&
+        playerSnap.hidingSpotId === null &&
+        playerSnap.isMoving &&
+        !playerSnap.isCrouching &&
+        glassHazardCooldown <= 0
+      ) {
+        for (const gz of world.glassHazards) {
+          if (
+            gz.floor === playerSnap.floor &&
+            playerSnap.position.x >= gz.minX &&
+            playerSnap.position.x <= gz.maxX &&
+            playerSnap.position.z >= gz.minZ &&
+            playerSnap.position.z <= gz.maxZ
+          ) {
+            glassHazardCooldown = 2.6;
+            audio.playGlassCrunch?.();
+            emitSound({
+              type: 'glass_crunch',
+              position: { ...playerSnap.position },
+              floor: playerSnap.floor,
+              radius: NOISE_RADII.glassCrunch,
+              timestamp: performance.now() / 1000,
+            });
+            hud.showToast('踩碎了地面玻璃！清脆响声惊动了追猎者（蹲行可静音通过）', 'warn');
+            break;
+          }
+        }
+      }
+
+      // Tick Active Wind-Up Alarm Clock Decoys
+      for (let i = activeAlarms.length - 1; i >= 0; i--) {
+        const a = activeAlarms[i];
+        if (a.fuseRemaining > 0) {
+          a.fuseRemaining -= dt;
+        } else {
+          a.ringRemaining -= dt;
+          a.pulseAccum += dt;
+          a.mesh.rotation.z = Math.sin(performance.now() * 0.065) * 0.22;
+          if (a.pulseAccum >= 1.6) {
+            a.pulseAccum = 0;
+            audio.playAlarmRing?.();
+            if (a.emitSoundOnRing) {
+              emitSound({
+                type: 'alarm_ring',
+                position: { ...a.position },
+                floor: a.floor,
+                radius: NOISE_RADII.alarmRing,
+                timestamp: performance.now() / 1000,
+              });
+            }
+          }
+          if (a.ringRemaining <= 0) {
+            scene.remove(a.mesh);
+            disposeObject3D(a.mesh);
+            activeAlarms.splice(i, 1);
+          }
+        }
+      }
       if (teammate.isActive()) {
         teammate.update(Math.min(rawDt, 0.5));
       }
@@ -2713,6 +3078,7 @@ function main(): void {
       inventory: inventory.getSnapshot(),
       locks: puzzle.getLocks(),
       sewerState: puzzle.getSewerState(),
+      courtyardState: puzzle.getCourtyardState(),
       coopBoltRequired: puzzle.isCoopBoltRequired(),
       escapeEnding,
       breakerDelayRemaining: puzzle.getBreakerDelayRemaining(),
@@ -2774,10 +3140,16 @@ function main(): void {
         stalker: stalker.getNetworkState(),
         locks: puzzle.getLocks(),
         sewerState: puzzle.getSewerState(),
+        courtyardState: puzzle.getCourtyardState(),
         fuseInstalled: puzzle.isFuseInstalled(),
         crateOpened: puzzle.isCrateOpened(),
+        wellRaised: puzzle.isWellRaised(),
+        safeOpened: puzzle.isSafeOpened(),
+        plankBridgePlaced: puzzle.isPlankBridgePlaced(),
+        displayCaseBroken: puzzle.isDisplayCaseBroken(),
         exitOpened: puzzle.isExitOpened(),
         sewerOpened: puzzle.isSewerOpened(),
+        courtyardOpened: puzzle.isCourtyardOpened(),
         ...masks,
         stalkerStunRemaining: stalker.getStunRemaining(),
         hostDowned: localDowned,
@@ -2806,6 +3178,7 @@ function main(): void {
         inventory: inventory.getSnapshot(),
         locks: puzzle.getLocks(),
         sewerState: puzzle.getSewerState(),
+        courtyardState: puzzle.getCourtyardState(),
         coopBoltRequired: puzzle.isCoopBoltRequired(),
         escapeEnding,
         breakerDelayRemaining: puzzle.getBreakerDelayRemaining(),
@@ -2813,9 +3186,15 @@ function main(): void {
         localStunnedRemaining,
         fuseInstalled: puzzle.isFuseInstalled(),
         crateOpened: puzzle.isCrateOpened(),
+        wellRaised: puzzle.isWellRaised(),
+        safeOpened: puzzle.isSafeOpened(),
+        plankBridgePlaced: puzzle.isPlankBridgePlaced(),
+        displayCaseBroken: puzzle.isDisplayCaseBroken(),
         exitOpened: puzzle.isExitOpened(),
         sewerOpened: puzzle.isSewerOpened(),
+        courtyardOpened: puzzle.isCourtyardOpened(),
         secretBookcaseOpen: world.secretBookcase.isOpen,
+        secretDoors: world.secretDoors.map((sd) => ({ id: sd.id, floor: sd.floor, isOpen: sd.isOpen })),
         boardedShortcuts: world.boardedShortcuts.map((b) => ({
           id: b.id,
           floor: b.floor,
@@ -2823,6 +3202,12 @@ function main(): void {
           position: b.position,
         })),
         chutePos: world.chuteRig.entryPos,
+        chutes: world.chuteRigs.map((c) => ({ id: c.id, entryPos: c.entryPos, landingPos: c.landingPos })),
+        wellPos: world.wellRig.position,
+        safePos: world.safeRig.position,
+        plankBridgePos: world.plankBridgeRig.position,
+        displayCasePos: world.displayCaseRig.position,
+        courtyardExitPos: world.courtyardExitRig.position,
         steamValvePos: world.steamValveRig.position,
         sewerGatePos: world.sewerGateRig.position,
         sewerExitPos: world.sewerExitRig.position,
@@ -2869,10 +3254,6 @@ function main(): void {
         activePointLights: countActivePointLights(scene),
         envMapActive: scene.environment !== null,
         shadowLights: countShadowCastingLights(scene),
-        flashlightShadowSize: {
-          w: player.flashlight.shadow.mapSize.x,
-          h: player.flashlight.shadow.mapSize.y,
-        },
         placements: puzzle.getCurrentPlacements(),
         worldItems: inventory.getWorldItems().map((it) => ({
           uid: it.uid,
@@ -2917,7 +3298,8 @@ function main(): void {
     interact: () => tryInteract(),
     fireWeapon: () => triggerSurvivorWeaponFire(),
     dropItem: () => tryDropItem(),
-    selectSlot: (index: 0 | 1 | 2) => inventory.selectSlot(index),
+    selectSlot: (index: InventorySlotIndex) => inventory.selectSlot(index),
+    deployAlarm: () => tryDeployAlarmClock(),
     setPlayerPose: (pos: Vec3Like, yaw: number, pitch = 0) => {
       player.setPositionForTest(pos);
       player.setYawPitch(yaw, pitch);

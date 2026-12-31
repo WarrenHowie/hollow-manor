@@ -334,14 +334,11 @@ export class RemoteTeammate {
     coneGeo.rotateX(Math.PI * 0.5);
     this.flashlightBeam = new THREE.Mesh(coneGeo, coneMat);
     this.flashlightBeam.position.set(0, -0.36, -0.57);
-    this.rightArmPivot.add(this.flashlightBeam);
-
-    // Non-shadow-casting warm illumination ahead of teammate's flashlight (strictly castShadow = false!)
-    this.flashlightGlow = new THREE.PointLight(0xffe4b8, 1.85, 6.2, 1.7);
+    this.flashlightBeam.visible = false;
+    // Detached in Stage 4 no-flashlight cold-pale mode (saves extra PointLight & draw call!)
+    this.flashlightGlow = new THREE.PointLight(0xdce8f5, 0, 1, 1.5);
     this.flashlightGlow.castShadow = false;
     this.flashlightGlow.visible = false;
-    this.flashlightGlow.position.set(0, -0.34, -1.55);
-    this.rightArmPivot.add(this.flashlightGlow);
 
     this.bodyPivot.add(this.rightArmPivot);
 
@@ -589,12 +586,11 @@ export class RemoteTeammate {
       : clamp(this.currentPitch * 0.85, -0.75, 0.75) + stride * 0.06;
     this.headGroup.rotation.x = clamp(this.currentPitch * 0.65, -0.5, 0.5);
 
-    // Flashlight visibility (off while hiding or downed)
-    const beamActive = this.flashlightOn && !this.isDowned && !insideConcealedHide;
-    this.flashlightBeam.visible = beamActive;
-    this.flashlightGlow.visible = beamActive;
-    this.flashlightGlow.intensity = beamActive ? 1.85 : 0;
-    this.flashlightLensMat.emissiveIntensity = beamActive ? 2.1 : 0.05;
+    // Flashlight disabled in Stage 4 Granny cold-pale lighting mode
+    this.flashlightBeam.visible = false;
+    this.flashlightGlow.visible = false;
+    this.flashlightGlow.intensity = 0;
+    this.flashlightLensMat.emissiveIntensity = 0.05;
 
     // Downed or injured pulsing crimson floor indicator
     this.downedRing.visible = this.isDowned || (this.injured && !insideConcealedHide);

@@ -10,6 +10,8 @@ export type StaticBucketKey =
   | 'atticFloor'
   | 'bathroomFloor'
   | 'stoneFloor'
+  | 'courtyardGround'
+  | 'brokenGlass'
   | 'wallpaper'
   | 'wainscot'
   | 'atticWall'
@@ -68,15 +70,27 @@ export function createWorldUVBox(
 }
 
 export class StaticGeometryBatcher {
-  private readonly buckets = new Map<StaticBucketKey, THREE.BufferGeometry[]>();
+  private readonly buckets = new Map<
+    string,
+    { matKey: StaticBucketKey; geos: THREE.BufferGeometry[] }
+  >();
 
-  private pushGeo(key: StaticBucketKey, geo: THREE.BufferGeometry): void {
-    let list = this.buckets.get(key);
-    if (!list) {
-      list = [];
-      this.buckets.set(key, list);
+  private static zoneFor(_cx: number, cy: number, _cz: number): string {
+    if (cy < -0.15) return 'b1';
+    if (cy < 3.85) return '1f';
+    if (cy < 7.85) return '2f';
+    return '3f';
+  }
+
+  private pushGeo(key: StaticBucketKey, geo: THREE.BufferGeometry, cx: number, cy: number, cz: number): void {
+    const zone = StaticGeometryBatcher.zoneFor(cx, cy, cz);
+    const bucketId = `${key}::${zone}`;
+    let entry = this.buckets.get(bucketId);
+    if (!entry) {
+      entry = { matKey: key, geos: [] };
+      this.buckets.set(bucketId, entry);
     }
-    list.push(geo);
+    entry.geos.push(geo);
   }
 
   addBox(
@@ -95,9 +109,12 @@ export class StaticGeometryBatcher {
     const d = maxZ - minZ;
     if (w <= 0.001 || h <= 0.001 || d <= 0.001) return;
 
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
     const geo = createWorldUVBox(w, h, d, tileSize, fitVertical);
-    geo.translate((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
-    this.pushGeo(key, geo);
+    geo.translate(cx, cy, cz);
+    this.pushGeo(key, geo, cx, cy, cz);
   }
 
   /** Add a BoxGeometry keeping raw [0..1] UVs per face (ideal for mirrors). */
@@ -114,9 +131,12 @@ export class StaticGeometryBatcher {
     const h = maxY - minY;
     const d = maxZ - minZ;
     if (w <= 0.001 || h <= 0.001 || d <= 0.001) return;
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
     const geo = new THREE.BoxGeometry(w, h, d);
-    geo.translate((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
-    this.pushGeo(key, geo);
+    geo.translate(cx, cy, cz);
+    this.pushGeo(key, geo, cx, cy, cz);
   }
 
   /**
@@ -157,7 +177,7 @@ export class StaticGeometryBatcher {
     mat.makeRotationFromEuler(new THREE.Euler(rotX, rotY, rotZ, 'XYZ'));
     mat.setPosition(cx, cy, cz);
     geo.applyMatrix4(mat);
-    this.pushGeo(key, geo);
+    this.pushGeo(key, geo, cx, cy, cz);
   }
 
   addOrientedBox(
@@ -179,26 +199,14 @@ export class StaticGeometryBatcher {
     mat.makeRotationFromEuler(euler);
     mat.setPosition(cx, cy, cz);
     geo.applyMatrix4(mat);
-    this.pushGeo(key, geo);
+    this.pushGeo(key, geo, cx, cy, cz);
   }
 
   buildMeshes(materials: ManorMaterialSet): THREE.Group {
     const group = new THREE.Group();
     group.name = 'manor_static_geometry';
 
-    const noShadowCast = new Set<StaticBucketKey>([
-      'woodFloor',
-      'atticFloor',
-      'bathroomFloor',
-      'stoneFloor',
-      'plasterCeiling',
-      'carpet',
-      'wainscot',
-      'portrait',
-      'mirrorGlass',
-    ]);
-
-    for (const [key, geos] of this.buckets.entries()) {
+    for (const [bucketId, { matKey, geos }] of this.buckets.entries()) {
       if (geos.length === 0) continue;
       const merged = mergeGeometries(geos, false);
       for (const g of geos) {
@@ -207,10 +215,10 @@ export class StaticGeometryBatcher {
       if (!merged) continue;
       merged.computeBoundingSphere();
 
-      const mesh = new THREE.Mesh(merged, materials[key]);
-      mesh.name = `static_${key}`;
-      mesh.receiveShadow = true;
-      mesh.castShadow = !noShadowCast.has(key);
+      const mesh = new THREE.Mesh(merged, materials[matKey]);
+      mesh.name = `static_${bucketId.replace('::', '_')}`;
+      mesh.receiveShadow = false;
+      mesh.castShadow = false;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
       group.add(mesh);
@@ -301,6 +309,64 @@ export function mergeGroupChildrenByMaterial(
     const mergedMesh = new THREE.Mesh(merged, mat);
     mergedMesh.castShadow = castShadowDefault && bucket.castShadow;
     mergedMesh.receiveShadow = receiveShadowDefault && bucket.receiveShadow;
+    group.add(mergedMesh);
+  }
+}
+
+/**
+ * Recursively merges all descendant static meshes inside a self-contained prop/item
+ * hierarchy by material into 1 draw call per material (0 shadows).
+ */
+export function mergeSubtreeByMaterial(group: THREE.Group): void {
+  group.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const meshes: THREE.Mesh[] = [];
+
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && !Array.isArray(obj.material)) {
+      meshes.push(obj);
+    }
+  });
+  if (meshes.length <= 1) return;
+
+  for (const child of meshes) {
+    const mat = child.material as THREE.Material;
+    const rawGeo = child.geometry;
+    const normalized = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+    if (!normalized.getAttribute('normal')) normalized.computeVertexNormals();
+    if (!normalized.getAttribute('uv')) {
+      const count = normalized.getAttribute('position').count;
+      normalized.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attrName of Object.keys(normalized.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        normalized.deleteAttribute(attrName);
+      }
+    }
+    const relMat = new THREE.Matrix4().multiplyMatrices(invRoot, child.matrixWorld);
+    normalized.applyMatrix4(relMat);
+    const list = buckets.get(mat);
+    if (list) list.push(normalized);
+    else buckets.set(mat, [normalized]);
+  }
+
+  for (const child of meshes) {
+    child.parent?.remove(child);
+    child.geometry.dispose();
+  }
+  while (group.children.length > 0) {
+    group.remove(group.children[0]);
+  }
+
+  for (const [mat, geos] of buckets.entries()) {
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const mergedMesh = new THREE.Mesh(merged, mat);
+    mergedMesh.castShadow = false;
+    mergedMesh.receiveShadow = false;
     group.add(mergedMesh);
   }
 }
@@ -493,11 +559,8 @@ function addWallArchitecturalTrim(
   const railMaxY = floorY + 1.03;
 
   if (thinAlongX) {
-    // Avoid trimming interior stairwell walls where treads touch the inner wall face
-    let addPosX = w.maxX < 11.75;
-    let addNegX = w.minX > -11.75;
-    if (w.id === 'w_1f_stair_west' || w.id === 'w_2f_stair_west') addPosX = false;
-    if (w.id === 'w_1f_stair_east' || w.id === 'w_2f_stair_east') addNegX = false;
+    const addPosX = w.maxX < 17.75;
+    const addNegX = w.minX > -17.75;
 
     const addSide = (xInner: number, sign: 1 | -1): void => {
       const span = (depth: number): [number, number] =>
@@ -517,10 +580,8 @@ function addWallArchitecturalTrim(
     if (addPosX) addSide(w.maxX, 1);
     if (addNegX) addSide(w.minX, -1);
   } else if (thinAlongZ) {
-    let addPosZ = w.maxZ < 9.75;
-    let addNegZ = w.minZ > -9.75;
-    if (w.id === 'w_1f_stair_north') addPosZ = false;
-    if (w.id === 'w_2f_stair_south') addNegZ = false;
+    const addPosZ = w.maxZ < 13.75;
+    const addNegZ = w.minZ > -9.75;
 
     const addSide = (zInner: number, sign: 1 | -1): void => {
       const span = (depth: number): [number, number] =>
@@ -623,141 +684,128 @@ export function buildStaticWorldGeometry(
   batcher: StaticGeometryBatcher,
   layout: ManorLayoutData
 ): void {
-  // 1. Floor slabs & underside ceilings across all 4 floors (B1 / 1F / 2F / 3F)
+  // 1. Floor slabs & underside ceilings across all 4 floors + Enclosed Backyard
+  //    (Stairwells, 3F Chasm, and both Chute shafts are already pre-cut in layout.floorSlabs!)
   for (const slab of layout.floorSlabs) {
     if (slab.floor === 0) {
       batcher.addBox('stoneFloor', slab.minX, slab.maxX, -4.2, -4.0, slab.minZ, slab.maxZ, 2.4);
     } else if (slab.floor === 1) {
-      batcher.addBox('woodFloor', slab.minX, slab.maxX, -0.1, 0.0, slab.minZ, slab.maxZ, 2.8);
-      // B1 ceiling underside matching 1F stair cutouts
-      batcher.addBox('stoneBrick', slab.minX, slab.maxX, -0.2, -0.1, slab.minZ, slab.maxZ, 3.2);
+      const isBackyard = slab.maxZ <= -10.0 + 0.01;
+      if (isBackyard) {
+        batcher.addBox('courtyardGround', slab.minX, slab.maxX, -0.16, 0.0, slab.minZ, slab.maxZ, 2.6);
+        // Underside ceiling over the B1 Shed Underground Stair Tunnel
+        if (slab.minX >= 11.0 && slab.maxX <= 16.0) {
+          batcher.addBox('stoneBrick', slab.minX, slab.maxX, -0.24, -0.16, slab.minZ, slab.maxZ, 2.8);
+        }
+      } else {
+        batcher.addBox('woodFloor', slab.minX, slab.maxX, -0.1, 0.0, slab.minZ, slab.maxZ, 2.8);
+        batcher.addBox('stoneBrick', slab.minX, slab.maxX, -0.2, -0.1, slab.minZ, slab.maxZ, 3.2);
+      }
     } else if (slab.floor === 2) {
-      if (slab.id === 'slab_2f_east') {
-        // Carve real open 3F->1F escape chute shaft hole (x in [10.35, 11.75], z in [-9.75, -8.15])
-        // out of BOTH the 2F floor and 1F ceiling so looking up from 1F reveals the hollow chute shaft!
-        const addCutoutPair = (matTop: StaticBucketKey, yTop0: number, yTop1: number, tileTop: number): void => {
-          batcher.addBox(matTop, 8.0, 10.35, yTop0, yTop1, -10.0, -5.0, tileTop);
-          batcher.addBox(matTop, 11.75, 12.0, yTop0, yTop1, -10.0, -5.0, tileTop);
-          batcher.addBox(matTop, 10.35, 11.75, yTop0, yTop1, -10.0, -9.75, tileTop);
-          batcher.addBox(matTop, 10.35, 11.75, yTop0, yTop1, -8.15, -5.0, tileTop);
-        };
-        addCutoutPair('woodFloor', 3.9, 4.0, 2.8);
-        batcher.addBox('bathroomFloor', 8.0, 12.0, 3.9, 4.0, -5.0, 2.0, 1.8);
-        batcher.addBox('woodFloor', 8.0, 12.0, 3.9, 4.0, 2.0, 10.0, 2.8);
-
-        addCutoutPair('plasterCeiling', 3.8, 3.9, 3.6);
-        batcher.addBox('plasterCeiling', 8.0, 12.0, 3.8, 3.9, -5.0, 10.0, 3.6);
+      if (slab.id.startsWith('slab_2f_bath_')) {
+        // 2F East Wing Bathroom/Trophy cold tiles (already pre-cut around NE chute in floorSlabs!)
+        batcher.addBox('bathroomFloor', slab.minX, slab.maxX, 3.9, 4.0, slab.minZ, slab.maxZ, 1.8);
+        batcher.addBox('plasterCeiling', slab.minX, slab.maxX, 3.8, 3.9, slab.minZ, slab.maxZ, 3.6);
       } else {
         batcher.addBox('woodFloor', slab.minX, slab.maxX, 3.9, 4.0, slab.minZ, slab.maxZ, 2.8);
         batcher.addBox('plasterCeiling', slab.minX, slab.maxX, 3.8, 3.9, slab.minZ, slab.maxZ, 3.6);
       }
     } else {
-      if (slab.id === 'slab_3f_east') {
-        // Carve matching chute shaft hole out of 3F floor and 2F ceiling (hollow continuous vertical shaft 3F->1F!)
-        const addCutout3F = (mat: StaticBucketKey, y0: number, y1: number, tile: number): void => {
-          batcher.addBox(mat, -5.0, 10.35, y0, y1, -10.0, 10.0, tile);
-          batcher.addBox(mat, 11.75, 12.0, y0, y1, -10.0, 10.0, tile);
-          batcher.addBox(mat, 10.35, 11.75, y0, y1, -10.0, -9.75, tile);
-          batcher.addBox(mat, 10.35, 11.75, y0, y1, -8.15, 10.0, tile);
-        };
-        addCutout3F('atticFloor', 7.9, 8.0, 2.8);
-        addCutout3F('plasterCeiling', 7.8, 7.9, 3.6);
-      } else {
-        batcher.addBox('atticFloor', slab.minX, slab.maxX, 7.9, 8.0, slab.minZ, slab.maxZ, 2.8);
-        batcher.addBox('plasterCeiling', slab.minX, slab.maxX, 7.8, 7.9, slab.minZ, slab.maxZ, 3.6);
-      }
+      // 3F floor + 2F ceiling (already pre-cut around NE chute in floorSlabs!)
+      batcher.addBox('atticFloor', slab.minX, slab.maxX, 7.9, 8.0, slab.minZ, slab.maxZ, 2.8);
+      batcher.addBox('plasterCeiling', slab.minX, slab.maxX, 7.8, 7.9, slab.minZ, slab.maxZ, 3.6);
     }
   }
 
-  // 3F full roof / attic ceiling (y = 11.6..11.8)
-  batcher.addBox('plasterCeiling', -12.15, 12.15, 11.6, 11.8, -10.15, 10.15, 3.6);
+  // 3F Full Roof / Attic Ceiling split by zone so frustum culling stays tight per wing
+  batcher.addBox('plasterCeiling', -18.2, -3.0, 11.6, 11.8, -10.2, 14.2, 3.8);
+  batcher.addBox('plasterCeiling', -3.0, 5.0, 11.6, 11.8, -10.2, 14.2, 3.8);
+  batcher.addBox('plasterCeiling', 5.0, 18.2, 11.6, 11.8, -10.2, 14.2, 3.8);
 
-  // B1 overhead rusted steam & drainage ceiling pipes + Wine Cellar timber vault ribs
-  for (const bz of [-6.0, -2.0, 2.0, 6.4]) {
-    batcher.addBox('rustedIron', -11.8, 11.8, -0.44, -0.26, bz - 0.08, bz + 0.08, 1.8);
+  // Backyard Greenhouse translucent iron glass roof skeleton + Tool Shed sloped roof
+  batcher.addBox('darkOak', 10.0, 18.1, 3.55, 3.72, -18.1, -10.0, 2.4);
+  for (let gx = -17.6; gx <= -11.2; gx += 1.6) {
+    batcher.addBox('rustedIron', gx - 0.04, gx + 0.04, 3.52, 3.62, -17.9, -10.1, 1.4);
   }
-  for (const px of [-3.6, 3.6]) {
-    batcher.addBox('rustedIron', px - 0.09, px + 0.09, -0.52, -0.22, -9.8, 9.8, 1.8);
+  for (let gz = -17.6; gz <= -10.4; gz += 1.8) {
+    batcher.addBox('rustedIron', -17.9, -11.1, 3.54, 3.64, gz - 0.04, gz + 0.04, 1.4);
   }
-  // B1 Wine Cellar decorative stacked barrel racks along west wall (non-blocking visual depth)
-  for (const bz of [-5.2, -3.8]) {
-    batcher.addBox('darkOak', -3.82, -3.15, -4.0, -3.1, bz - 0.42, bz + 0.42, 1.2);
-    batcher.addBox('rustedIron', -3.84, -3.13, -3.76, -3.7, bz - 0.44, bz + 0.44, 0.8);
-    batcher.addBox('rustedIron', -3.84, -3.13, -3.32, -3.26, bz - 0.44, bz + 0.44, 0.8);
+  // Backyard Perimeter Wall Stone Coping Caps
+  batcher.addBox('stoneBrick', -18.2, 0.0, 4.18, 4.32, -18.2, -17.8, 2.0);
+  batcher.addBox('stoneBrick', 0.0, 18.2, 4.18, 4.32, -18.2, -17.8, 2.0);
+  batcher.addBox('stoneBrick', -18.2, -17.8, 4.18, 4.32, -18.2, -10.0, 2.0);
+  batcher.addBox('stoneBrick', 17.8, 18.2, 4.18, 4.32, -18.2, -10.0, 2.0);
+
+  // B1 overhead rusted steam & drainage ceiling pipes (split West/East for tight culling bounds)
+  for (const bz of [-6.0, -1.5, 3.2, 9.0]) {
+    batcher.addBox('rustedIron', -17.8, 0.0, -0.44, -0.26, bz - 0.08, bz + 0.08, 2.0);
+    batcher.addBox('rustedIron', 0.0, 17.8, -0.44, -0.26, bz - 0.08, bz + 0.08, 2.0);
+  }
+  for (const px of [-7.6, 3.6, 12.2]) {
+    batcher.addBox('rustedIron', px - 0.09, px + 0.09, -0.52, -0.22, -9.8, 13.8, 2.0);
   }
   // B1 Old Dungeon decorative iron cell bar partition along west wall
-  for (let bx = -11.4; bx <= -9.6; bx += 0.24) {
+  for (let bx = -17.4; bx <= -15.2; bx += 0.24) {
     batcher.addBox('rustedIron', bx - 0.025, bx + 0.025, -4.0, -0.25, -9.65, -9.55, 0.8);
   }
-  // B1 Boiler Furnace glowing firebox trim & smokestack
-  batcher.addBox('rustedIron', 10.9, 11.45, -1.35, -0.2, -5.2, -4.6, 1.2);
-  batcher.addBox('brass', 10.34, 10.42, -2.55, -2.15, -5.2, -4.6, 0.6);
 
-  // Hollow 4-sided 3F->1F Escape Chute vertical iron shaft (10.35..11.75, -9.75..-8.15)
-  // Descends visibly through the open 1F ceiling down to y=2.68 right above the 1F linen bin!
-  batcher.addBox('rustedIron', 10.35, 11.75, 2.68, 8.04, -9.75, -9.63, 1.8);
-  batcher.addBox('rustedIron', 10.35, 11.75, 2.68, 8.04, -8.27, -8.15, 1.8);
-  batcher.addBox('rustedIron', 10.35, 10.47, 2.68, 8.04, -9.63, -8.27, 1.8);
-  batcher.addBox('rustedIron', 11.63, 11.75, 2.68, 8.04, -9.63, -8.27, 1.8);
-  // 1F Ceiling bolted flange collar & flared outlet rim + swung-open iron drop flap
-  batcher.addBox('rustedIron', 10.2, 11.86, 3.68, 3.84, -9.88, -9.7, 1.4);
-  batcher.addBox('rustedIron', 10.2, 11.86, 3.68, 3.84, -8.2, -8.02, 1.4);
-  batcher.addBox('rustedIron', 10.2, 10.38, 3.68, 3.84, -9.7, -8.2, 1.4);
-  batcher.addBox('rustedIron', 11.7, 11.86, 3.68, 3.84, -9.7, -8.2, 1.4);
-  batcher.addBox('brass', 10.3, 11.8, 2.64, 2.74, -8.22, -8.1, 0.8);
-  batcher.addBox('brass', 10.3, 10.42, 2.64, 2.74, -9.75, -8.15, 0.8);
-  batcher.addOrientedBox('rustedIron', 0.06, 0.72, 1.25, 10.16, 2.46, -8.95, 0, 0, 0.62, 1.4);
-  batcher.addBox('brass', 10.31, 10.37, 5.4, 5.85, -9.2, -8.6, 0.8);
+  // Hollow 4-sided 3F->1F Escape Chute vertical iron shaft (x 15.8..17.4, z -9.4..-7.8)
+  batcher.addBox('rustedIron', 15.8, 17.4, 2.68, 8.04, -9.4, -9.28, 1.8);
+  batcher.addBox('rustedIron', 15.8, 17.4, 2.68, 8.04, -7.92, -7.8, 1.8);
+  batcher.addBox('rustedIron', 15.8, 15.92, 2.68, 8.04, -9.28, -7.92, 1.8);
+  batcher.addBox('rustedIron', 17.28, 17.4, 2.68, 8.04, -9.28, -7.92, 1.8);
+  batcher.addBox('brass', 15.75, 17.45, 2.64, 2.74, -7.9, -7.76, 0.8);
+  // 1F East Chapel Chute Landing Linen Bin + forward landing mat extending under landingPos (z=-6.8)
+  batcher.addBox('darkOak', 15.7, 17.4, 0.0, 0.52, -9.4, -9.28, 1.4);
+  batcher.addBox('darkOak', 15.7, 15.82, 0.0, 0.52, -9.4, -7.8, 1.4);
+  batcher.addBox('darkOak', 17.28, 17.4, 0.0, 0.52, -9.4, -7.8, 1.4);
+  batcher.addBox('mattress', 15.82, 17.28, 0.05, 0.38, -9.28, -7.92, 1.6);
+  batcher.addBox('mattress', 15.82, 17.28, 0.01, 0.05, -7.92, -6.45, 1.6);
 
-  // 1F East Chapel: 3F Chute landing hay/linen bin (x=10.8, z=-8.6) & Gothic altar details
-  batcher.addBox('darkOak', 10.05, 11.65, 0.0, 0.56, -9.55, -9.42, 1.4);
-  batcher.addBox('darkOak', 10.05, 10.18, 0.0, 0.56, -9.55, -7.85, 1.4);
-  batcher.addBox('darkOak', 11.52, 11.65, 0.0, 0.56, -9.55, -7.85, 1.4);
-  batcher.addBox('darkOak', 10.05, 11.65, 0.0, 0.56, -7.98, -7.85, 1.4);
-  batcher.addBox('mattress', 10.18, 11.52, 0.05, 0.42, -9.42, -7.98, 1.6);
+  // Hollow 4-sided 2F->B1 Laundry Chute vertical iron shaft (x -17.4..-15.8, z 11.8..13.4)
+  batcher.addBox('rustedIron', -17.4, -15.8, -1.32, 4.04, 11.8, 11.92, 1.8);
+  batcher.addBox('rustedIron', -17.4, -15.8, -1.32, 4.04, 13.28, 13.4, 1.8);
+  batcher.addBox('rustedIron', -17.4, -17.28, -1.32, 4.04, 11.92, 13.28, 1.8);
+  batcher.addBox('rustedIron', -15.92, -15.8, -1.32, 4.04, 11.92, 13.28, 1.8);
+  // B1 Laundry Landing Soft Bin + forward landing mat extending under landingPos (z=10.8)
+  batcher.addBox('darkOak', -17.4, -15.7, -4.0, -3.48, 13.28, 13.4, 1.4);
+  batcher.addBox('darkOak', -17.4, -17.28, -4.0, -3.48, 11.8, 13.4, 1.4);
+  batcher.addBox('darkOak', -15.82, -15.7, -4.0, -3.48, 11.8, 13.4, 1.4);
+  batcher.addBox('mattress', -17.28, -15.82, -3.95, -3.62, 11.92, 13.28, 1.6);
+  batcher.addBox('mattress', -17.28, -15.82, -3.99, -3.95, 10.45, 11.92, 1.6);
 
-  // 1F Kitchen Brick Hearth Frame around widened Crawl Vent #2 (x = -4.0, z = 8.4, width 1.36m, h 1.36m)
-  batcher.addBox('stoneBrick', -4.28, -3.72, 0.0, 1.56, 7.52, 7.72, 1.4);
-  batcher.addBox('stoneBrick', -4.28, -3.72, 0.0, 1.56, 9.08, 9.28, 1.4);
-  batcher.addBox('stoneBrick', -4.32, -3.68, 1.36, 1.64, 7.5, 9.3, 1.4);
-  batcher.addBox('darkOak', -4.38, -3.62, 1.64, 1.76, 7.42, 9.38, 1.4);
-  // Dark iron hearth sill plate + brass crawl indicator rivets so opening clearly reads as a pass-through
-  batcher.addBox('rustedIron', -4.26, -3.74, 0.002, 0.025, 7.72, 9.08, 1.2);
-  batcher.addBox('brass', -3.74, -3.68, 1.42, 1.48, 8.15, 8.65, 0.6);
-
-  // B1 Crawl Duct #1 iron vent collars at BOTH mouths (x=-4.0 Dungeon & x=+4.0 Boiler, z=-8.6) + interior pipe rail
-  for (const cx of [-4.0, 4.0]) {
-    batcher.addBox('rustedIron', cx - 0.16, cx + 0.16, -4.0, -2.62, -9.4, -9.31, 1.2);
-    batcher.addBox('rustedIron', cx - 0.16, cx + 0.16, -4.0, -2.62, -7.89, -7.8, 1.2);
-    batcher.addBox('rustedIron', cx - 0.18, cx + 0.18, -2.66, -2.56, -9.42, -7.78, 1.2);
-    batcher.addBox('brass', cx - 0.19, cx + 0.19, -2.63, -2.58, -8.85, -8.35, 0.6);
-  }
-  batcher.addBox('rustedIron', -3.9, 3.9, -2.74, -2.66, -9.68, -9.58, 1.6);
-  // 2F Crawl Vent #3 iron trim collars (x=8.0 Secret Room & z=2.0 Bathroom)
-  batcher.addBox('rustedIron', 7.84, 8.16, 4.0, 5.38, 2.55, 2.62, 1.2);
-  batcher.addBox('rustedIron', 7.84, 8.16, 4.0, 5.38, 3.88, 3.95, 1.2);
-  batcher.addBox('rustedIron', 7.82, 8.18, 5.34, 5.44, 2.54, 3.96, 1.2);
-  batcher.addBox('rustedIron', 7.98, 9.32, 5.34, 5.44, 1.84, 2.16, 1.2);
-
-  // Exposed dark oak ceiling timber beams across 1F Grand Hall, 2F Gallery, and 3F Attic
-  for (const bz of [-7.4, -4.0, -0.6, 2.8, 6.2]) {
-    batcher.addBox('darkOak', -3.88, 4.88, 3.62, 3.8, bz - 0.11, bz + 0.11, 2.2);
-    batcher.addBox('darkOak', -3.88, 4.88, 7.62, 7.8, bz - 0.11, bz + 0.11, 2.2);
-  }
-  batcher.addBox('darkOak', -3.88, -3.7, 3.62, 3.8, -9.85, 9.85, 2.4);
-  batcher.addBox('darkOak', 4.7, 4.88, 3.62, 3.8, -9.85, 9.85, 2.4);
-  for (const pz of [-4.0, -0.6, 2.8]) {
-    batcher.addBox('darkOak', -3.88, -3.78, 0.0, 3.8, pz - 0.11, pz + 0.11, 1.8);
-    if (pz !== -0.6) {
-      batcher.addBox('darkOak', 4.78, 4.88, 0.0, 3.8, pz - 0.11, pz + 0.11, 1.8);
+  // Iron & brass collar trims around ALL 8 Crawl Tunnel mouths so players immediately recognize them!
+  for (const ct of layout.crawlTunnels) {
+    const floorY = ct.entryPos.y;
+    const alongX = Math.abs(ct.exitPos.x - ct.entryPos.x) > Math.abs(ct.exitPos.z - ct.entryPos.z);
+    const tx = ct.testPos.x;
+    const tz = ct.testPos.z;
+    if (alongX) {
+      batcher.addBox('rustedIron', tx - 0.16, tx + 0.16, floorY, floorY + 1.38, tz - 0.76, tz - 0.67, 1.2);
+      batcher.addBox('rustedIron', tx - 0.16, tx + 0.16, floorY, floorY + 1.38, tz + 0.67, tz + 0.76, 1.2);
+      batcher.addBox('rustedIron', tx - 0.18, tx + 0.18, floorY + 1.34, floorY + 1.44, tz - 0.78, tz + 0.78, 1.2);
+      batcher.addBox('brass', tx - 0.19, tx + 0.19, floorY + 1.37, floorY + 1.42, tz - 0.28, tz + 0.28, 0.6);
+    } else {
+      batcher.addBox('rustedIron', tx - 0.76, tx - 0.67, floorY, floorY + 1.38, tz - 0.16, tz + 0.16, 1.2);
+      batcher.addBox('rustedIron', tx + 0.67, tx + 0.76, floorY, floorY + 1.38, tz - 0.16, tz + 0.16, 1.2);
+      batcher.addBox('rustedIron', tx - 0.78, tx + 0.78, floorY + 1.34, floorY + 1.44, tz - 0.18, tz + 0.18, 1.2);
+      batcher.addBox('brass', tx - 0.28, tx + 0.28, floorY + 1.37, floorY + 1.42, tz - 0.19, tz + 0.19, 0.6);
     }
   }
-  for (const bz of [3.5, 7.0]) {
-    batcher.addBox('darkOak', -11.85, -4.12, 7.64, 7.8, bz - 0.1, bz + 0.1, 2.2);
-    batcher.addBox('darkOak', 4.12, 11.85, 7.64, 7.8, bz - 0.1, bz + 0.1, 2.2);
+
+  // Shimmering Broken Glass Hazard Patches on the floor (3 hazard zones)
+  for (const gz of layout.glassHazards) {
+    const floorY = (gz.floor - 1) * 4.0;
+    batcher.addBox('brokenGlass', gz.minX, gz.maxX, floorY + 0.004, floorY + 0.016, gz.minZ, gz.maxZ, 1.4);
   }
-  for (let rx = -9.5; rx <= 9.5; rx += 3.8) {
-    batcher.addBox('darkOak', rx - 0.11, rx + 0.11, 11.32, 11.6, -9.85, 9.85, 2.4);
+
+  // Exposed dark oak ceiling timber beams across 1F Grand Hall, 2F Gallery & 3F Attic
+  for (const bz of [-6.0, -1.5, 3.0, 7.5, 11.2]) {
+    batcher.addBox('darkOak', -9.85, 9.85, 3.62, 3.8, bz - 0.11, bz + 0.11, 2.4);
+    batcher.addBox('darkOak', -9.85, 9.85, 7.62, 7.8, bz - 0.11, bz + 0.11, 2.4);
+  }
+  for (let rx = -15.5; rx <= 15.5; rx += 4.4) {
+    batcher.addBox('darkOak', rx - 0.11, rx + 0.11, 11.32, 11.6, -9.85, 13.85, 2.6);
   }
 
   // 2. All outer & interior walls + batched 3D Victorian moldings
@@ -768,11 +816,18 @@ export function buildStaticWorldGeometry(
         : w.material === 'bookshelf'
           ? 2.2
           : 2.6;
-    batcher.addBox(w.material, w.minX, w.maxX, w.minY, w.maxY, w.minZ, w.maxZ, tile);
+    // Slightly inset wall tops that end flush at an upper floor slab plane (0.0 / 4.0 / 8.0)
+    // so lower-floor walls NEVER Z-fight with the wooden/tile floor above!
+    const touchesUpperFloor =
+      Math.abs(w.maxY - 0.0) < 0.02 ||
+      Math.abs(w.maxY - 4.0) < 0.02 ||
+      Math.abs(w.maxY - 8.0) < 0.02;
+    const visMaxY = touchesUpperFloor ? w.maxY - 0.018 : w.maxY;
+    batcher.addBox(w.material, w.minX, w.maxX, w.minY, visMaxY, w.minZ, w.maxZ, tile);
     addWallArchitecturalTrim(batcher, w);
   }
 
-  // 3. Doorway casings / jamb trim for all interior doors + open archways
+  // 3. Doorway casings / jamb trim for all interior doors
   for (const d of layout.doors) {
     const half = d.width * 0.5 + 0.04;
     const y0 = d.hingePos.y;
@@ -788,82 +843,89 @@ export function buildStaticWorldGeometry(
       batcher.addBox(jambMat, d.centerPos.x - 0.18, d.centerPos.x + 0.18, y1 - 0.07, y1 + 0.06, d.centerPos.z - half - 0.1, d.centerPos.z + half + 0.1, 1.6);
     }
   }
-  // 3F open archway trim at x=+3.0, z=+5.5
-  batcher.addBox('darkOak', 2.84, 3.16, 8.0, 10.74, 4.22, 4.3, 1.6);
-  batcher.addBox('darkOak', 2.84, 3.16, 8.0, 10.74, 6.7, 6.78, 1.6);
-  batcher.addBox('darkOak', 2.84, 3.16, 10.68, 10.78, 4.22, 6.78, 1.6);
 
-  // 4. All 4 staircases (B1->1F main, B1->1F secret, 1F->2F, 2F->3F)
+  // 4. All 7 staircases
   for (const slope of layout.slopes) {
     addStaircaseVisuals(batcher, slope);
   }
 
-  // 5. Stairwell opening waist-high railings (1F, 2F & 3F)
+  // 5. Stairwell & 3F Chasm waist-high railings
   for (const r of layout.railingMeshes) {
     addBalustradeVisuals(batcher, r.minX, r.maxX, r.minY, r.maxY, r.minZ, r.maxZ);
   }
 
-  // 6. Static furniture & prop boxes (with refined tabletop lip overhang & base molding so props never look like raw cubes!)
+  // 6. Static furniture & prop boxes (sculpted overhanging tops + base trim)
   for (const p of layout.propBoxes) {
     const h = p.maxY - p.minY;
-    const isTableLike = h >= 0.75 && h <= 1.05 && p.material !== 'porcelain';
+    const touchesUpperFloor =
+      Math.abs(p.maxY - 0.0) < 0.02 ||
+      Math.abs(p.maxY - 4.0) < 0.02 ||
+      Math.abs(p.maxY - 8.0) < 0.02;
+    const pMaxY = touchesUpperFloor ? p.maxY - 0.018 : p.maxY;
+    const isTableLike = h >= 0.75 && h <= 1.05 && p.material !== 'porcelain' && p.id !== 'prop_1f_garage_car_trunk';
     if (isTableLike) {
-      // Sculpted overhanging top slab + slightly recessed cabinet body
-      batcher.addBox(p.material, p.minX - 0.03, p.maxX + 0.03, p.maxY - 0.07, p.maxY, p.minZ - 0.03, p.maxZ + 0.03, 1.6);
-      batcher.addBox(p.material, p.minX + 0.04, p.maxX - 0.04, p.minY, p.maxY - 0.07, p.minZ + 0.04, p.maxZ - 0.04, 1.8);
-      batcher.addBox('brass', (p.minX + p.maxX) * 0.5 - 0.09, (p.minX + p.maxX) * 0.5 + 0.09, p.maxY - 0.24, p.maxY - 0.2, p.minZ + 0.02, p.minZ + 0.05, 0.5);
+      batcher.addBox(p.material, p.minX - 0.03, p.maxX + 0.03, pMaxY - 0.07, pMaxY, p.minZ - 0.03, p.maxZ + 0.03, 1.6);
+      batcher.addBox(p.material, p.minX + 0.04, p.maxX - 0.04, p.minY, pMaxY - 0.07, p.minZ + 0.04, p.maxZ - 0.04, 1.8);
+      batcher.addBox('brass', (p.minX + p.maxX) * 0.5 - 0.09, (p.minX + p.maxX) * 0.5 + 0.09, pMaxY - 0.24, pMaxY - 0.2, p.minZ + 0.02, p.minZ + 0.05, 0.5);
     } else {
-      batcher.addBox(p.material, p.minX, p.maxX, p.minY, p.maxY, p.minZ, p.maxZ, 1.8);
+      batcher.addBox(p.material, p.minX, p.maxX, p.minY, pMaxY, p.minZ, p.maxZ, 1.8);
     }
   }
+  // Vintage Dusty Car wheels & chrome bumper trim in 1F Old Garage
+  for (const [wx, wz] of [
+    [11.2, 9.8],
+    [13.2, 9.8],
+    [11.2, 12.2],
+    [13.2, 12.2],
+  ]) {
+    batcher.addBox('darkOak', wx - 0.14, wx + 0.14, 0.0, 0.42, wz - 0.26, wz + 0.26, 0.8);
+  }
+  batcher.addBox('brass', 11.15, 13.25, 0.28, 0.4, 9.12, 9.22, 0.8);
+  batcher.addBox('brass', 11.15, 13.25, 0.28, 0.4, 12.88, 12.98, 0.8);
 
   // 7. Drawer cabinet bodies
   for (const dr of layout.drawers) {
     const b = dr.cabinetBox;
     const slotMinY = dr.closedPos.y - dr.drawerSize.height * 0.52;
     const slotMaxY = dr.closedPos.y + dr.drawerSize.height * 0.52;
+    const openSouth = dr.openOffset.z > 0;
 
     batcher.addBox('darkOak', b.minX, b.maxX, b.minY, slotMinY, b.minZ, b.maxZ, 1.6);
-    batcher.addBox('darkOak', b.minX - 0.03, b.maxX + 0.03, slotMaxY, b.maxY, b.minZ - 0.03, b.maxZ, 1.6);
-    batcher.addBox('darkOak', b.minX, b.maxX, slotMinY, slotMaxY, b.maxZ - 0.08, b.maxZ, 1.6);
+    batcher.addBox('darkOak', b.minX - 0.03, b.maxX + 0.03, slotMaxY, b.maxY, b.minZ - 0.03, b.maxZ + 0.03, 1.6);
+    const backMinZ = openSouth ? b.minZ : b.maxZ - 0.08;
+    const backMaxZ = openSouth ? b.minZ + 0.08 : b.maxZ;
+    batcher.addBox('darkOak', b.minX, b.maxX, slotMinY, slotMaxY, backMinZ, backMaxZ, 1.6);
     const leftCheekMax = dr.closedPos.x - dr.drawerSize.width * 0.52;
     const rightCheekMin = dr.closedPos.x + dr.drawerSize.width * 0.52;
-    batcher.addBox('darkOak', b.minX, leftCheekMax, slotMinY, slotMaxY, b.minZ, b.maxZ - 0.08, 1.6);
-    batcher.addBox('darkOak', rightCheekMin, b.maxX, slotMinY, slotMaxY, b.minZ, b.maxZ - 0.08, 1.6);
-    const cx = (b.minX + b.maxX) * 0.5;
-    batcher.addBox('brass', cx - 0.14, cx + 0.14, b.minY + 0.36, b.minY + 0.4, b.minZ - 0.03, b.minZ, 0.5);
+    batcher.addBox('darkOak', b.minX, leftCheekMax, slotMinY, slotMaxY, b.minZ, b.maxZ, 1.6);
+    batcher.addBox('darkOak', rightCheekMin, b.maxX, slotMinY, slotMaxY, b.minZ, b.maxZ, 1.6);
   }
 
-  // 8. Atmospheric carpets & 6 COMPLETELY UNIQUE Gothic Oil Paintings (zero duplicates, 1 Draw Call!)
-  batcher.addBox('carpet', -1.25, 1.25, 0.002, 0.012, -5.8, 9.2, 2.2);
-  batcher.addBox('carpet', -1.0, 1.0, 4.002, 4.012, -6.2, 7.2, 2.2);
+  // 8. Atmospheric carpets & 6 COMPLETELY UNIQUE Gothic Oil Paintings (flush on solid Stage 4 walls!)
+  batcher.addBox('carpet', -1.5, 1.5, 0.002, 0.012, -8.5, 13.0, 2.2);
+  batcher.addBox('carpet', -1.2, 1.2, 4.002, 4.012, -8.5, 10.5, 2.2);
 
-  // Painting 0: 1F Grand Hall West — Gaunt Manor Master Portrait
-  addFramedPortrait(batcher, -3.88, 1, 'x', 1.1, 2.02, 1.28, 1.56, 0, 0);
-  // Painting 1: 1F North Hall West of Clock — Veiled Lady with Scratched Eyes (slightly crooked!)
-  addFramedPortrait(batcher, -9.85, 1, 'z', -2.2, 2.05, 1.18, 1.48, 1, 0.048);
-  // Painting 2: 1F North Hall East of Clock — Stormy Hollow Manor Under Moon (landscape frame!)
-  addFramedPortrait(batcher, -9.85, 1, 'z', 2.25, 2.05, 1.56, 1.14, 2, -0.02);
-  // Painting 3: 1F East Chapel East Wall — Vanitas Skull, Candle & Antique Key
-  addFramedPortrait(batcher, 11.85, -1, 'x', -5.4, 2.04, 1.24, 1.42, 3, 0.015);
-  // Painting 4: 2F Central Gallery West Wall — Charred & Slashed Ruined Canvas (crooked!)
-  addFramedPortrait(batcher, -3.88, 1, 'x', 2.9, 6.02, 1.18, 1.44, 4, -0.062);
-  // Painting 5: 2F North Hall Solid Brick Wall (right beside 1F->2F landing, flush on outer_north_f2!) — Architect's Blueprint Clue
-  addFramedPortrait(batcher, -9.85, 1, 'z', 1.6, 6.05, 1.46, 1.18, 5, 0);
+  // Painting 0: 1F Grand Hall West Wall — Gaunt Manor Master Portrait
+  addFramedPortrait(batcher, -9.86, 1, 'x', 2.4, 2.02, 1.32, 1.58, 0, 0);
+  // Painting 1: 1F North Hall West of Backyard Door — Veiled Lady (crooked)
+  addFramedPortrait(batcher, -9.86, 1, 'z', -5.4, 2.05, 1.2, 1.5, 1, 0.045);
+  // Painting 2: 1F North Hall East of Backyard Door — Stormy Hollow Manor
+  addFramedPortrait(batcher, -9.86, 1, 'z', 4.4, 2.05, 1.58, 1.16, 2, -0.02);
+  // Painting 3: 1F East Chapel East Wall — Vanitas Skull & Key
+  addFramedPortrait(batcher, 17.86, -1, 'x', -5.0, 2.04, 1.26, 1.44, 3, 0.015);
+  // Painting 4: 2F Central Gallery South Wall (solid Servant Cavity wall z=11.08!) — Slashed Canvas
+  addFramedPortrait(batcher, 11.06, -1, 'z', -3.2, 6.02, 1.22, 1.46, 4, -0.058);
+  // Painting 5: 2F North Hall Solid Wall — Architect's Blueprint Clue
+  addFramedPortrait(batcher, -9.86, 1, 'z', 2.2, 6.05, 1.52, 1.2, 5, 0);
 
-  // Decorative crown pediment & tarnished brass clock dial on 1F Grandfather Clock (pendulum is animated dynamically!)
-  batcher.addBox('darkOak', -0.46, 0.46, 2.55, 2.68, -9.82, -9.16, 1.4);
-  batcher.addBox('brass', -0.24, 0.24, 1.92, 2.38, -9.23, -9.19, 0.6);
-  batcher.addBox('porcelain', -0.19, 0.19, 1.97, 2.33, -9.2, -9.18, 0.6);
-  batcher.addBox('rustedIron', -0.02, 0.02, 2.14, 2.28, -9.185, -9.17, 0.4);
-  batcher.addBox('rustedIron', 0.0, 0.12, 2.13, 2.165, -9.185, -9.17, 0.4);
+  // 1F Grandfather Clock dial at (-3.05, z = -9.2)
+  batcher.addBox('darkOak', -3.51, -2.59, 2.55, 2.68, -9.82, -9.16, 1.4);
+  batcher.addBox('brass', -3.29, -2.81, 1.92, 2.38, -9.23, -9.19, 0.6);
+  batcher.addBox('porcelain', -3.24, -2.86, 1.97, 2.33, -9.2, -9.18, 0.6);
 
-  // 2F Bathroom ornate framed cracked antique mirror & sink faucet hardware above vanity
-  batcher.addBox('darkOak', 11.79, 11.85, 5.12, 6.28, -2.18, -0.82, 1.2);
-  batcher.addBox('brass', 11.78, 11.8, 5.18, 6.22, -2.12, -0.88, 0.8);
-  batcher.addUnitUVBox('mirrorGlass', 11.77, 11.79, 5.22, 6.18, -2.08, -0.92);
-  batcher.addBox('rustedIron', 11.2, 11.68, 4.92, 4.95, -1.85, -1.15, 0.8);
-  batcher.addBox('brass', 11.64, 11.74, 4.92, 5.12, -1.54, -1.46, 0.6);
-  batcher.addBox('brass', 11.54, 11.7, 5.08, 5.12, -1.53, -1.47, 0.6);
+  // 2F Bathroom ornate framed cracked antique mirror above east vanity (x=17.8, z=-1.4, clear of NE chute!)
+  batcher.addBox('darkOak', 17.79, 17.85, 5.12, 6.28, -2.1, -0.7, 1.2);
+  batcher.addBox('brass', 17.78, 17.8, 5.18, 6.22, -2.04, -0.76, 0.8);
+  batcher.addUnitUVBox('mirrorGlass', 17.77, 17.79, 5.22, 6.18, -2.0, -0.8);
 }
 

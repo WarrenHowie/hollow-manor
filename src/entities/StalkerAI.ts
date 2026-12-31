@@ -1404,12 +1404,12 @@ function buildStalkerModel(): { root: THREE.Group; rig: StalkerRig } {
     x = 0,
     y = 0,
     z = 0,
-    castShadow = true,
+    castShadow = false,
   ): THREE.Mesh => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     m.castShadow = castShadow;
-    m.receiveShadow = true;
+    m.receiveShadow = false;
     parent.add(m);
     return m;
   };
@@ -2155,7 +2155,7 @@ export class StalkerAI {
               world,
               candidate.snapshot.position,
               candidate.snapshot.eyePosition,
-              candidate.snapshot.flashlightOn,
+              candidate.snapshot.isCrouching,
             );
           const score = visible ? d - 100 : d;
           if (score < bestScore) {
@@ -2510,7 +2510,7 @@ export class StalkerAI {
         world,
         player.position,
         player.eyePosition,
-        player.flashlightOn,
+        player.isCrouching,
       );
       this.hasDirectLOS = sees;
 
@@ -2538,7 +2538,7 @@ export class StalkerAI {
               y: spot.exitPos.y + 1.15,
               z: spot.exitPos.z,
             },
-            player.flashlightOn,
+            player.isCrouching,
           );
 
         if (this.hadDirectSightRecentlyTimer > 0 || sawEnterSpot) {
@@ -2573,12 +2573,12 @@ export class StalkerAI {
     world: WorldInstance,
     targetFootPos: Vec3Like,
     targetEyePos: Vec3Like,
-    flashlightOn: boolean,
+    targetCrouching: boolean,
   ): boolean {
     const stalkerEye = this.getEyePosition();
-    const maxRange =
-      STALKER_CONFIG.visionRange +
-      (flashlightOn ? STALKER_CONFIG.visionRangeFlashlightBonus : 0);
+    const maxRange = targetCrouching
+      ? STALKER_CONFIG.visionRangeCrouch
+      : STALKER_CONFIG.visionRange;
 
     const dist = dist3D(stalkerEye, targetEyePos);
     if (dist > maxRange) return false;

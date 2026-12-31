@@ -2,6 +2,7 @@ import type {
   ColliderBox,
   FloorNumber,
   FloorSlab,
+  GlassHazardZone,
   ItemSpawnSpot,
   SlopeZone,
   Vec3Like,
@@ -128,6 +129,9 @@ export interface SecretBookcaseDef {
   height: number;
   depth: number;
   colliderId: string;
+  axis?: 'x' | 'z';
+  style?: 'bookcase' | 'fireplace' | 'wardrobe_panel';
+  openYawDelta?: number;
 }
 
 export interface BoardedShortcutDef {
@@ -157,7 +161,7 @@ export interface CrawlTunnelDef {
   floor: FloorNumber;
   /** Sample midpoint inside the crouch-only tunnel for verification tests */
   testPos: Vec3Like;
-  /** Walkable start/end points on both sides of the crawl tunnel (for walkthrough tests & prompts) */
+  /** Walkable start/end points on both sides of the crawl tunnel */
   entryPos: Vec3Like;
   exitPos: Vec3Like;
   /** Short destination hint shown on the crosshair prompt */
@@ -182,12 +186,20 @@ export interface ManorLayoutData {
   sealedCratePos: Vec3Like;
   sealedCrateKeyAnchor: Vec3Like;
   secretBookcase: SecretBookcaseDef;
+  secretDoors: SecretBookcaseDef[];
   boardedShortcuts: BoardedShortcutDef[];
   escapeChute: EscapeChuteDef;
+  escapeChutes: EscapeChuteDef[];
   steamValvePos: Vec3Like;
   steamBarrierPos: Vec3Like;
   sewerGatePos: Vec3Like;
   sewerExitPos: Vec3Like;
+  wellPos: Vec3Like;
+  safePos: Vec3Like;
+  plankBridgePos: Vec3Like;
+  plankBridgeSlab: FloorSlab;
+  displayCasePos: Vec3Like;
+  courtyardExitPos: Vec3Like;
+  glassHazards: GlassHazardZone[];
   crawlTunnels: CrawlTunnelDef[];
 }
-

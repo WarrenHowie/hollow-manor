@@ -30,7 +30,6 @@ import {
 export interface PlayerCallbacks {
   onFootstep?: (sprinting: boolean) => void;
   onEmitSound?: (event: SoundEvent) => void;
-  onFlashlightToggle?: (on: boolean) => void;
   onPointerLockChange?: (locked: boolean) => void;
 }
 
@@ -48,8 +47,6 @@ const CROUCH_HIDE_FOV = 66.5;
 const MAX_STRAFE_ROLL = 0.018;
 const IDLE_BREATH_AMP_Y = 0.006;
 const IDLE_BREATH_AMP_X = 0.002;
-const FLASHLIGHT_ON_INTENSITY = 60;
-const FLASHLIGHT_COOKIE_SIZE = 256;
 const BASE_MOUSE_SENSITIVITY = 0.0022;
 const DRAG_LOOK_SENSITIVITY_MULT = 1.3;
 const KEY_LOOK_YAW_SPEED = 2.85;
@@ -62,133 +59,13 @@ const WALK_STRIDE_DIST = 1.55;
 const SPRINT_STRIDE_DIST = 1.85;
 const MAX_DELTA_TIME = 0.05;
 
-/**
- * Generates a crisp 256x256 procedural flashlight gobo / lens cookie simulating a vintage
- * tactical parabolic reflector: warm bright center hotspot, smooth inverse falloff, subtle
- * concentric lens refraction rings, and feathered outer spill that fades cleanly to black.
- */
-function createFlashlightCookieTexture(): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = FLASHLIGHT_COOKIE_SIZE;
-  canvas.height = FLASHLIGHT_COOKIE_SIZE;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-
-  const size = FLASHLIGHT_COOKIE_SIZE;
-  const half = size * 0.5;
-  const outerRadius = half - 2;
-
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, size, size);
-
-  // 1. Primary optical beam: crisp warm hotspot, smooth inverse falloff, soft outer spill
-  const beamGrad = ctx.createRadialGradient(half, half, 0, half, half, outerRadius);
-  beamGrad.addColorStop(0.0, 'rgb(255, 250, 238)');
-  beamGrad.addColorStop(0.17, 'rgb(255, 245, 224)');
-  beamGrad.addColorStop(0.33, 'rgb(226, 212, 188)');
-  beamGrad.addColorStop(0.50, 'rgb(154, 146, 134)');
-  beamGrad.addColorStop(0.70, 'rgb(88, 84, 80)');
-  beamGrad.addColorStop(0.86, 'rgb(36, 35, 34)');
-  beamGrad.addColorStop(0.97, 'rgb(0, 0, 0)');
-  beamGrad.addColorStop(1.0, 'rgb(0, 0, 0)');
-  ctx.fillStyle = beamGrad;
-  ctx.beginPath();
-  ctx.arc(half, half, outerRadius, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 2. Additive inner filament bloom & subtle concentric glass-lens refraction rings
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-
-  const coreGrad = ctx.createRadialGradient(half, half, 0, half, half, outerRadius * 0.28);
-  coreGrad.addColorStop(0.0, 'rgba(255, 252, 244, 0.22)');
-  coreGrad.addColorStop(0.55, 'rgba(255, 246, 226, 0.08)');
-  coreGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = coreGrad;
-  ctx.beginPath();
-  ctx.arc(half, half, outerRadius * 0.28, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Primary concentric lens refraction ring (warm inner edge, faint cool dispersion outer tint)
-  const ring1 = ctx.createRadialGradient(
-    half,
-    half,
-    outerRadius * 0.42,
-    half,
-    half,
-    outerRadius * 0.66,
-  );
-  ring1.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
-  ring1.addColorStop(0.36, 'rgba(255, 236, 200, 0.13)');
-  ring1.addColorStop(0.54, 'rgba(244, 236, 226, 0.09)');
-  ring1.addColorStop(0.76, 'rgba(196, 218, 255, 0.075)');
-  ring1.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = ring1;
-  ctx.beginPath();
-  ctx.arc(half, half, outerRadius * 0.66, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Secondary soft outer bezel refraction halo
-  const ring2 = ctx.createRadialGradient(
-    half,
-    half,
-    outerRadius * 0.72,
-    half,
-    half,
-    outerRadius * 0.91,
-  );
-  ring2.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
-  ring2.addColorStop(0.45, 'rgba(232, 224, 212, 0.085)');
-  ring2.addColorStop(0.74, 'rgba(186, 198, 216, 0.04)');
-  ring2.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = ring2;
-  ctx.beginPath();
-  ctx.arc(half, half, outerRadius * 0.91, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Delicate parabolic reflector micro-imperfection petals (breaks sterile radial perfection)
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + 0.35;
-    const px = half + Math.cos(a) * outerRadius * 0.34;
-    const py = half + Math.sin(a) * outerRadius * 0.34;
-    const petal = ctx.createRadialGradient(px, py, 2, px, py, outerRadius * 0.36);
-    petal.addColorStop(0.0, 'rgba(255, 244, 226, 0.024)');
-    petal.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = petal;
-    ctx.beginPath();
-    ctx.arc(px, py, outerRadius * 0.36, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // 3. Guarantee pure black perimeter so ClampToEdgeWrapping never clips with a square border
-  const edgeMask = ctx.createRadialGradient(half, half, outerRadius * 0.88, half, half, half);
-  edgeMask.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
-  edgeMask.addColorStop(0.85, 'rgba(0, 0, 0, 0.94)');
-  edgeMask.addColorStop(1.0, 'rgba(0, 0, 0, 1)');
-  ctx.fillStyle = edgeMask;
-  ctx.fillRect(0, 0, size, size);
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
-
 export class PlayerController {
   public readonly camera: THREE.PerspectiveCamera;
-  public readonly flashlight: THREE.SpotLight;
   public readonly nearFillLight: THREE.PointLight;
 
   private readonly scene: THREE.Scene;
   private readonly domElement: HTMLElement;
   private readonly callbacks: PlayerCallbacks;
-  private readonly flashlightCookie: THREE.CanvasTexture | null;
 
   private position: Vec3Like = { ...PLAYER_CONFIG.spawnPosition };
   private yaw: number = PLAYER_CONFIG.spawnYaw;
@@ -207,7 +84,6 @@ export class PlayerController {
   private isCrouching = false;
   private isSprinting = false;
   private isMoving = false;
-  private flashlightOn = true;
 
   private sensitivity: number;
   private isActive = false;
@@ -234,10 +110,6 @@ export class PlayerController {
   private currentFov = BASE_FOV;
   private aspectFovOffset = 0;
   private cameraRoll = 0;
-  private flashlightLagYaw = 0;
-  private flashlightLagPitch = 0;
-  private flashlightHandBobX = 0;
-  private flashlightHandBobY = 0;
   private stepDistAccum = 0;
 
   private deathCameraActive = false;
@@ -255,12 +127,8 @@ export class PlayerController {
   private lastMoveSpeed = 0;
 
   private readonly keysDown = new Set<string>();
-  private readonly flashlightDir = new THREE.Vector3(0, 0, 1);
   private readonly tempForward = new THREE.Vector3();
-  private readonly tempRight = new THREE.Vector3();
-  private readonly tempUp = new THREE.Vector3();
   private readonly tempCamPos = new THREE.Vector3();
-  private readonly tempTargetPos = new THREE.Vector3();
 
   private readonly handleKeyDown: (e: KeyboardEvent) => void;
   private readonly handleKeyUp: (e: KeyboardEvent) => void;
@@ -290,30 +158,8 @@ export class PlayerController {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Primary flashlight: ONLY shadow-casting light in the game (calibrated for Three.js r172 physical units)
-    this.flashlight = new THREE.SpotLight(
-      0xfff5e4,
-      FLASHLIGHT_ON_INTENSITY,
-      34,
-      Math.PI / 3.5,
-      0.38,
-      1.15,
-    );
-    this.flashlightCookie = createFlashlightCookieTexture();
-    if (this.flashlightCookie) {
-      this.flashlight.map = this.flashlightCookie;
-    }
-    this.flashlight.castShadow = true;
-    this.flashlight.shadow.mapSize.set(1024, 1024);
-    this.flashlight.shadow.bias = -0.0004;
-    this.flashlight.shadow.normalBias = 0.02;
-    this.flashlight.shadow.camera.near = 0.25;
-    this.flashlight.shadow.camera.far = 22;
-    this.scene.add(this.flashlight);
-    this.scene.add(this.flashlight.target);
-
-    // Non-shadow bounce/spill light: warm indoor wall bounce when ON, subtle cool night-vision fill when OFF
-    this.nearFillLight = new THREE.PointLight(0xe2d0b4, 6.5, 12.5, 1.35);
+    // Cold-pale Granny local visibility fill light around camera (castShadow = false, zero GPU shadow pass!)
+    this.nearFillLight = new THREE.PointLight(0xdce8f5, 6.2, 15.0, 1.45);
     this.nearFillLight.castShadow = false;
     this.scene.add(this.nearFillLight);
 
@@ -336,10 +182,6 @@ export class PlayerController {
       if (e.code === 'KeyC') {
         if (this.roleProfile === 'survivor') {
           this.toggleCrouch();
-        }
-      } else if (e.code === 'KeyF') {
-        if (this.roleProfile === 'survivor') {
-          this.toggleFlashlight();
         }
       }
     };
@@ -457,7 +299,6 @@ export class PlayerController {
     this.isCrouching = false;
     this.isSprinting = false;
     this.isMoving = false;
-    this.flashlightOn = true;
 
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
@@ -475,10 +316,6 @@ export class PlayerController {
     this.breathTime = 0;
     this.currentFov = BASE_FOV;
     this.cameraRoll = 0;
-    this.flashlightLagYaw = 0;
-    this.flashlightLagPitch = 0;
-    this.flashlightHandBobX = 0;
-    this.flashlightHandBobY = 0;
     this.stepDistAccum = 0;
 
     this.deathCameraActive = false;
@@ -492,7 +329,6 @@ export class PlayerController {
     this.speedMultiplier = 1.0;
     this.movementLocked = false;
     this.lastMoveSpeed = 0;
-    this.applyRoleLightingConfig();
 
     this.keysDown.clear();
 
@@ -500,7 +336,7 @@ export class PlayerController {
     this.camera.rotation.z = 0;
     this.camera.updateProjectionMatrix();
 
-    this.syncCameraAndLights(0, true);
+    this.syncCameraAndLights();
   }
 
   public update(dt: number, world: WorldInstance, active: boolean): void {
@@ -546,14 +382,13 @@ export class PlayerController {
         this.cameraTrauma = 0.42;
         this.velY = 0;
         this.grounded = true;
-        // Step smoothly out of the linen bin into 1F East Chapel open floor
-        this.position.x = this.chuteEndPos.x - 1.05;
+        this.position.x = this.chuteEndPos.x;
         this.position.y = this.chuteEndPos.y;
-        this.position.z = this.chuteEndPos.z + 0.35;
+        this.position.z = this.chuteEndPos.z;
         this.floor = getFloorFromY(this.position.y);
       }
       this.updateDynamicFov(safeDt, false);
-      this.syncCameraAndLights(safeDt, false);
+      this.syncCameraAndLights();
       return;
     }
 
@@ -562,7 +397,7 @@ export class PlayerController {
       this.bobOffsetX = 0;
       this.bobOffsetY = 0;
       this.updateDynamicFov(safeDt, false);
-      this.syncCameraAndLights(safeDt, false);
+      this.syncCameraAndLights();
       return;
     }
 
@@ -609,7 +444,7 @@ export class PlayerController {
       }
 
       this.updateDynamicFov(safeDt, false);
-      this.syncCameraAndLights(safeDt, false);
+      this.syncCameraAndLights();
       return;
     }
 
@@ -913,7 +748,7 @@ export class PlayerController {
         );
 
     this.updateDynamicFov(safeDt, false);
-    this.syncCameraAndLights(safeDt, false);
+    this.syncCameraAndLights();
   }
 
   public enterWardrobe(spot: HideSpot): void {
@@ -968,7 +803,7 @@ export class PlayerController {
 
     this.wardrobeStartCamPos.copy(this.camera.position);
     this.wardrobeBlend = 0;
-    this.syncCameraAndLights(0, true);
+    this.syncCameraAndLights();
   }
 
   public exitWardrobe(): void {
@@ -986,7 +821,7 @@ export class PlayerController {
     this.velY = 0;
     this.grounded = true;
     this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
-    this.syncCameraAndLights(0, true);
+    this.syncCameraAndLights();
   }
 
   public forcePullOutOfHide(faceTargetPos: Vec3Like): void {
@@ -1028,10 +863,8 @@ export class PlayerController {
     this.virtualSprint = false;
     this.mouseDragLooking = false;
 
-    // Ensure flashlight stays lit during jump scare so the Stalker & cleaver are terrifyingly visible
-    this.flashlightOn = true;
     this.aimCameraAt(stalkerFacePos);
-    this.syncCameraAndLights(0, true);
+    this.syncCameraAndLights();
   }
 
   public updateDeathTarget(stalkerFacePos: Vec3Like): void {
@@ -1069,13 +902,12 @@ export class PlayerController {
       this.underFurnitureSpot = null;
       this.crouchToggled = false;
       this.isCrouching = false;
-      this.flashlightOn = true;
       this.currentEyeHeight = VERSUS_CONFIG.stalkerEyeHeight;
     } else {
       this.currentEyeHeight = PLAYER_CONFIG.standEyeHeight;
     }
-    this.applyRoleLightingConfig();
-    this.syncCameraAndLights(0, true);
+    this.syncNearFillLight(1.0);
+    this.syncCameraAndLights();
   }
 
   public setSpeedMultiplier(multiplier: number): void {
@@ -1092,20 +924,6 @@ export class PlayerController {
 
   public getLastMoveSpeed(): number {
     return this.lastMoveSpeed;
-  }
-
-  public toggleFlashlight(): void {
-    if (this.roleProfile === 'stalker') return;
-    this.setFlashlight(!this.flashlightOn);
-  }
-
-  public setFlashlight(on: boolean): void {
-    if (this.flashlightOn === on) return;
-    this.flashlightOn = on;
-    this.tempForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-    this.updateNearFillPosition();
-    this.updateFlashlightIntensity(1.0);
-    this.callbacks.onFlashlightToggle?.(this.flashlightOn);
   }
 
   public setVirtualMove(x: number, y: number): void {
@@ -1142,9 +960,6 @@ export class PlayerController {
     if (!this.isActive || this.deathCameraActive) return;
     if (!Number.isFinite(deltaYaw) || !Number.isFinite(deltaPitch)) return;
 
-    const prevYaw = this.yaw;
-    const prevPitch = this.pitch;
-
     if (this.wardrobeSpot) {
       const isBed = this.wardrobeSpot.type === 'bed';
       const maxYaw = isBed ? 0.85 : WARDROBE_PEEK_YAW;
@@ -1161,19 +976,6 @@ export class PlayerController {
       this.yaw = normalizeAngle(this.yaw + deltaYaw);
       this.pitch = clamp(this.pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
     }
-
-    const appliedYaw = normalizeAngle(this.yaw - prevYaw);
-    const appliedPitch = this.pitch - prevPitch;
-    this.flashlightLagYaw = clamp(
-      this.flashlightLagYaw + appliedYaw * 0.16,
-      -0.045,
-      0.045,
-    );
-    this.flashlightLagPitch = clamp(
-      this.flashlightLagPitch - appliedPitch * 0.16,
-      -0.04,
-      0.04,
-    );
   }
 
   public setSensitivity(sensitivity: number): void {
@@ -1201,7 +1003,7 @@ export class PlayerController {
       this.yaw = normalizeAngle(yaw);
       this.pitch = clamp(pitch, -MAX_PITCH, MAX_PITCH);
     }
-    this.syncCameraAndLights(0, true);
+    this.syncCameraAndLights();
   }
 
   public startChuteSlide(landingPos: Vec3Like): boolean {
@@ -1214,7 +1016,7 @@ export class PlayerController {
     this.chuteSlideProgress = 0;
     this.chuteStartPos = { ...this.position };
     this.chuteEndPos = { ...landingPos };
-    this.yaw = Math.PI * 0.5; // Face West into 1F East Chapel upon landing
+    this.yaw = landingPos.x >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
     this.pitch = -0.18;
     return true;
   }
@@ -1239,7 +1041,7 @@ export class PlayerController {
     this.cameraRoll = 0;
     this.stepSmoothOffset = 0;
     this.updateDynamicFov(0, true);
-    this.syncCameraAndLights(0, true);
+    this.syncCameraAndLights();
   }
 
   public resize(width: number, height: number): void {
@@ -1319,7 +1121,7 @@ export class PlayerController {
       isCrouching: this.isCrouching,
       isSprinting: this.isSprinting,
       isMoving: this.isMoving,
-      flashlightOn: this.flashlightOn,
+      flashlightOn: false,
       stamina: this.stamina,
       maxStamina: PLAYER_CONFIG.maxStamina,
       hidingSpotId,
@@ -1346,13 +1148,7 @@ export class PlayerController {
     }
 
     this.scene.remove(this.camera);
-    this.scene.remove(this.flashlight);
-    this.scene.remove(this.flashlight.target);
     this.scene.remove(this.nearFillLight);
-    this.flashlight.dispose();
-    if (this.flashlightCookie) {
-      this.flashlightCookie.dispose();
-    }
     this.nearFillLight.dispose();
     this.keysDown.clear();
     this.mouseDragLooking = false;
@@ -1482,10 +1278,10 @@ export class PlayerController {
     );
 
     const flicker = 0.78 + 0.28 * Math.sin(t * 85.0);
-    this.syncFlashlightTransform(dt, true, flicker);
+    this.syncNearFillLight(flicker);
   }
 
-  private syncCameraAndLights(dt: number, snap: boolean): void {
+  private syncCameraAndLights(): void {
     const eye = this.computeEyePosition();
 
     if (this.wardrobeSpot && this.wardrobeEyePos && this.wardrobeBlend < 1) {
@@ -1508,117 +1304,26 @@ export class PlayerController {
 
     const roll = this.isActive && !this.wardrobeSpot ? this.cameraRoll : 0;
     this.camera.rotation.set(this.pitch, this.yaw, roll, 'YXZ');
-    this.syncFlashlightTransform(dt, snap, 1.0);
+    this.syncNearFillLight(1.0);
   }
 
-  private syncFlashlightTransform(
-    dt: number,
-    snap: boolean,
-    intensityMultiplier: number,
-  ): void {
+  private syncNearFillLight(intensityMultiplier: number): void {
     this.camera.updateMatrixWorld();
-
-    this.tempForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-    this.tempRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
-    this.tempUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
-
-    if (snap || dt <= 0) {
-      this.flashlightDir.copy(this.tempForward);
-      this.flashlightLagYaw = 0;
-      this.flashlightLagPitch = 0;
-      this.flashlightHandBobX = 0;
-      this.flashlightHandBobY = 0;
-    } else {
-      const lagDecay = Math.exp(-11 * dt);
-      this.flashlightLagYaw *= lagDecay;
-      this.flashlightLagPitch *= lagDecay;
-
-      const handLerp = 1 - Math.exp(-12 * dt);
-      const targetHandX = this.bobOffsetX * 0.42;
-      const targetHandY = this.bobOffsetY * 0.55;
-      this.flashlightHandBobX = lerp(this.flashlightHandBobX, targetHandX, handLerp);
-      this.flashlightHandBobY = lerp(this.flashlightHandBobY, targetHandY, handLerp);
-
-      const followRate = 1 - Math.exp(-14.5 * dt);
-      this.flashlightDir
-        .lerp(this.tempForward, followRate)
-        .addScaledVector(this.tempRight, clamp(-this.flashlightLagYaw * 0.14, -0.08, 0.08))
-        .addScaledVector(this.tempUp, clamp(this.flashlightLagPitch * 0.12, -0.06, 0.06))
-        .normalize();
-    }
-
-    // Keep flashlight origin safely inside the player's collision cylinder (r=0.36)
-    // so it never clips through walls or closed doors.
-    this.flashlight.position
+    this.tempForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.nearFillLight.position
       .copy(this.camera.position)
-      .addScaledVector(this.tempRight, 0.1 + this.flashlightHandBobX)
-      .addScaledVector(this.tempUp, -0.1 + this.flashlightHandBobY)
-      .addScaledVector(this.tempForward, 0.03);
+      .addScaledVector(this.tempForward, 0.35);
 
-    this.tempTargetPos
-      .copy(this.flashlight.position)
-      .addScaledVector(this.flashlightDir, 8.0);
-    this.flashlight.target.position.copy(this.tempTargetPos);
-    this.flashlight.target.updateMatrixWorld();
-
-    this.updateNearFillPosition();
-    this.updateFlashlightIntensity(intensityMultiplier);
-  }
-
-  private updateNearFillPosition(): void {
-    if (this.flashlightOn) {
-      this.nearFillLight.position
-        .copy(this.camera.position)
-        .addScaledVector(this.tempForward, 0.45);
-    } else {
-      this.nearFillLight.position.copy(this.camera.position);
-    }
-  }
-
-  private applyRoleLightingConfig(): void {
     if (this.roleProfile === 'stalker') {
-      // Reuse the single shadow-casting spotlight as sinister predatory dark-vision
-      // (strictly 1 shadow light in scene!)
-      this.flashlight.color.setHex(0xffd6cc);
-      this.flashlight.angle = Math.PI / 2.55;
-      this.flashlight.penumbra = 0.72;
-      this.flashlight.distance = 36;
-      this.flashlight.decay = 1.05;
-      this.flashlight.map = null;
-    } else {
-      this.flashlight.color.setHex(0xfff5e4);
-      this.flashlight.angle = Math.PI / 3.5;
-      this.flashlight.penumbra = 0.38;
-      this.flashlight.distance = 34;
-      this.flashlight.decay = 1.15;
-      this.flashlight.map = this.flashlightCookie;
-    }
-  }
-
-  private updateFlashlightIntensity(multiplier: number): void {
-    if (this.roleProfile === 'stalker') {
-      this.flashlight.visible = true;
-      this.flashlight.intensity = 42 * multiplier;
-      this.nearFillLight.color.setHex(0xb8787a);
-      this.nearFillLight.intensity = 4.8 * multiplier;
-      this.nearFillLight.distance = 16.5;
-      this.nearFillLight.decay = 1.25;
+      this.nearFillLight.color.setHex(0xd4a4ae);
+      this.nearFillLight.intensity = 6.8 * intensityMultiplier;
+      this.nearFillLight.distance = 17.5;
+      this.nearFillLight.decay = 1.32;
       return;
     }
-    if (this.flashlightOn) {
-      this.flashlight.visible = true;
-      this.flashlight.intensity = FLASHLIGHT_ON_INTENSITY * multiplier;
-      this.nearFillLight.color.setHex(0xe2d0b4);
-      this.nearFillLight.intensity = 5.2 * multiplier;
-      this.nearFillLight.distance = 12.5;
-      this.nearFillLight.decay = 1.35;
-    } else {
-      this.flashlight.visible = false;
-      this.flashlight.intensity = 0;
-      this.nearFillLight.color.setHex(0x647ca8);
-      this.nearFillLight.intensity = 2.6;
-      this.nearFillLight.distance = 9.5;
-      this.nearFillLight.decay = 1.45;
-    }
+    this.nearFillLight.color.setHex(0xdce8f5);
+    this.nearFillLight.intensity = 6.2 * intensityMultiplier;
+    this.nearFillLight.distance = 15.0;
+    this.nearFillLight.decay = 1.45;
   }
 }

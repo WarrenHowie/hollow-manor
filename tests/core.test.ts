@@ -20,9 +20,9 @@ import {
 } from '../src/gameplay/spawnValidator.ts';
 import { PLAYER_CONFIG, STALKER_CONFIG } from '../src/core/constants.ts';
 
-test('4-floor waypoint graph (B1-3F) is fully connected, bidirectional, and gates shortcuts properly', () => {
+test('Stage 4 expanded 4-floor + backyard waypoint graph is fully connected, bidirectional, and gates shortcuts properly', () => {
   const { waypoints } = MANOR_LAYOUT;
-  assert.ok(waypoints.length >= 60, `Expected >= 60 waypoints across 4 floors, got ${waypoints.length}`);
+  assert.ok(waypoints.length >= 120, `Expected >= 120 waypoints across 4 floors + backyard, got ${waypoints.length}`);
 
   const byId = new Map(waypoints.map((w) => [w.id, w]));
   for (const w of waypoints) {
@@ -33,7 +33,7 @@ test('4-floor waypoint graph (B1-3F) is fully connected, bidirectional, and gate
     }
   }
 
-  // BFS from 1F lobby spawn with all shortcuts open reaches every single node across B1, 1F, 2F, 3F
+  // BFS from 1F foyer spawn with all shortcuts open reaches every single node across B1, 1F, Backyard, 2F, 3F
   const start = findNearestWaypoint(PLAYER_CONFIG.spawnPosition, waypoints, true);
   assert.equal(start.floor, 1);
 
@@ -48,7 +48,7 @@ test('4-floor waypoint graph (B1-3F) is fully connected, bidirectional, and gate
       }
     }
   }
-  assert.equal(visitedAll.size, waypoints.length, 'Waypoint graph is not fully connected across 4 floors');
+  assert.equal(visitedAll.size, waypoints.length, 'Waypoint graph is not fully connected across 4 floors + backyard');
 
   // Even with zero shortcuts opened, B1/1F/2F/3F core rooms must all remain reachable
   const openEmpty = new Set<string>();
@@ -67,9 +67,13 @@ test('4-floor waypoint graph (B1-3F) is fully connected, bidirectional, and gate
   }
   const reachedFloors = new Set([...visitedBase].map((id) => byId.get(id)!.floor));
   assert.deepEqual([...reachedFloors].sort(), [0, 1, 2, 3], 'All 4 floors (B1-3F) must be reachable without shortcuts');
+
+  // Verify shortcuts genuinely gate waypoint nodes (resolves audit item H-25)
+  const shortcutNodes = waypoints.filter((w) => Boolean(w.shortcutId));
+  assert.ok(shortcutNodes.length >= 6, `Expected >= 6 shortcut-gated waypoints, got ${shortcutNodes.length}`);
 });
 
-test('A* pathfinding traverses B1 <-> 1F <-> 2F <-> 3F cleanly without clipping static walls', () => {
+test('A* pathfinding traverses B1 <-> 1F <-> 2F <-> 3F cleanly without clipping permanent static colliders', () => {
   const { waypoints, staticColliders } = MANOR_LAYOUT;
   const start = findNearestWaypoint(PLAYER_CONFIG.spawnPosition, waypoints, true);
   const breakerWp = findNearestWaypoint(MANOR_LAYOUT.breakerBoxPos, waypoints, true);
@@ -89,9 +93,8 @@ test('A* pathfinding traverses B1 <-> 1F <-> 2F <-> 3F cleanly without clipping 
   assert.ok(pathDown.some((n) => n.floor === 0), 'Downward path must reach B1');
   assert.ok(pathDown.some((n) => n.isStair), 'Downward path must use B1 staircase');
 
-  // Ensure stalker spawn candidates are all on 2F/3F, path >= 18m, and Euclidean dist >= 15m
   const candidates = waypoints.filter((w) => w.stalkerSpawnCandidate);
-  assert.ok(candidates.length >= 4);
+  assert.ok(candidates.length >= 6);
   for (const c of candidates) {
     assert.ok(c.floor === 2 || c.floor === 3, `Stalker spawn ${c.id} must be on 2F or 3F`);
     const p = findWaypointPath(start.id, c.id, waypoints);
@@ -111,7 +114,14 @@ test('A* pathfinding traverses B1 <-> 1F <-> 2F <-> 3F cleanly without clipping 
   }
 
   // Swept collision check along every waypoint edge against permanent non-gate static walls/furniture
-  const ignoredDynamicTags = new Set(['door', 'boarded', 'secret_door', 'sewer_gate', 'steam_barrier']);
+  const ignoredDynamicTags = new Set([
+    'door',
+    'boarded',
+    'secret_door',
+    'sewer_gate',
+    'steam_barrier',
+    'chasm_gate',
+  ]);
   const permanentStatic = staticColliders.filter((c) => !c.tag || !ignoredDynamicTags.has(c.tag));
   const byId = new Map(waypoints.map((w) => [w.id, w]));
   for (const a of waypoints) {
@@ -141,79 +151,62 @@ test('A* pathfinding traverses B1 <-> 1F <-> 2F <-> 3F cleanly without clipping 
   }
 });
 
-test('Smooth stair slopes resolve B1 <-> 1F (main & secret) <-> 2F <-> 3F elevation continuously', () => {
+test('All 7 stair slopes resolve B1 <-> 1F (East/West/Shed) <-> 2F (West/East) <-> 3F (West/East) smoothly', () => {
   const { floorSlabs, slopes } = MANOR_LAYOUT;
+  assert.equal(slopes.length, 7, `Expected 7 stair slopes in Stage 4 manor, got ${slopes.length}`);
 
-  // Descend 1F -> B1 via SE main stone stair (x=10.2, z from +2.0 to +8.8)
-  let y = 0.0;
-  for (let z = 2.0; z <= 8.8; z += 0.25) {
-    const nextY = resolveGroundY(10.2, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
-    assert.ok(Math.abs(nextY - y) <= 0.35, `Sudden SE B1 stair jump at z=${z}: ${y} -> ${nextY}`);
-    y = nextY;
-  }
-  assert.equal(y, -4.0);
+  for (const sl of slopes) {
+    const cx = (sl.minX + sl.maxX) * 0.5;
+    const dir = Math.sign(sl.endCoord - sl.startCoord);
 
-  // Ascend B1 -> 1F via SE main stone stair
-  for (let z = 8.8; z >= 2.0; z -= 0.25) {
-    const nextY = resolveGroundY(10.2, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
-    assert.ok(Math.abs(nextY - y) <= 0.35, `Sudden SE B1 stair climb jump at z=${z}: ${y} -> ${nextY}`);
-    y = nextY;
-  }
-  assert.equal(y, 0.0);
+    // Ascend from startCoord to endCoord
+    let y = sl.startY;
+    for (
+      let z = sl.startCoord - dir * 0.4;
+      dir > 0 ? z <= sl.endCoord + 0.4 : z >= sl.endCoord - 0.4;
+      z += dir * 0.25
+    ) {
+      const nextY = resolveGroundY(cx, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
+      assert.ok(
+        Math.abs(nextY - y) <= 0.35,
+        `Sudden elevation jump ascending ${sl.id} at z=${z.toFixed(2)}: ${y} -> ${nextY}`,
+      );
+      y = nextY;
+    }
+    assert.equal(y, sl.endY, `Slope ${sl.id} ascend did not reach ${sl.endY}`);
 
-  // Descend 1F -> B1 via NW secret cellar stair (x=-10.25, z from -8.8 to -2.0)
-  y = 0.0;
-  for (let z = -8.8; z <= -2.0; z += 0.25) {
-    const nextY = resolveGroundY(-10.25, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
-    assert.ok(Math.abs(nextY - y) <= 0.35, `Sudden NW secret stair jump at z=${z}: ${y} -> ${nextY}`);
-    y = nextY;
+    // Descend back from endCoord to startCoord
+    for (
+      let z = sl.endCoord + dir * 0.4;
+      dir > 0 ? z >= sl.startCoord - 0.4 : z <= sl.startCoord + 0.4;
+      z -= dir * 0.25
+    ) {
+      const nextY = resolveGroundY(cx, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
+      assert.ok(
+        Math.abs(nextY - y) <= 0.35,
+        `Sudden elevation jump descending ${sl.id} at z=${z.toFixed(2)}: ${y} -> ${nextY}`,
+      );
+      y = nextY;
+    }
+    assert.equal(y, sl.startY, `Slope ${sl.id} descend did not return to ${sl.startY}`);
   }
-  assert.equal(y, -4.0);
-
-  // Ascend 1F -> 2F along x=6.5, z from +1.0 to -7.0
-  y = 0.0;
-  for (let z = 1.5; z >= -7.5; z -= 0.25) {
-    const nextY = resolveGroundY(6.5, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
-    assert.ok(Math.abs(nextY - y) <= 0.35, `Sudden elevation jump at z=${z}: ${y} -> ${nextY}`);
-    y = nextY;
-  }
-  assert.equal(y, 4.0);
-
-  // Ascend 2F -> 3F along x=-6.5, z from -7.0 to +1.0
-  y = 4.0;
-  for (let z = -7.5; z <= 1.5; z += 0.25) {
-    const nextY = resolveGroundY(-6.5, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
-    assert.ok(Math.abs(nextY - y) <= 0.35, `Sudden elevation jump at z=${z}: ${y} -> ${nextY}`);
-    y = nextY;
-  }
-  assert.equal(y, 8.0);
-
-  // Descend 3F -> 2F -> 1F smoothly
-  for (let z = 1.5; z >= -7.5; z -= 0.25) {
-    y = resolveGroundY(-6.5, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
-  }
-  assert.equal(y, 4.0);
-
-  for (let z = -7.5; z <= 1.5; z += 0.25) {
-    y = resolveGroundY(6.5, y, z, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
-  }
-  assert.equal(y, 0.0);
 });
 
-test('Crouch-under hiding, 3 crouch-only crawl tunnels, 3F dispersed hiding spots, and cross-floor LOS work', () => {
-  const { staticColliders, hideSpots, crawlTunnels } = MANOR_LAYOUT;
+test('Stage 4 hiding spots (16), all 8 crouch-only crawl tunnels, zero floating items (58 spots), and cross-floor LOS', () => {
+  const { staticColliders, hideSpots, crawlTunnels, itemSpawns, propBoxes } = MANOR_LAYOUT;
   const underSpots = hideSpots.filter((h) => h.type === 'under_furniture');
   const bedSpots = hideSpots.filter((h) => h.type === 'bed');
   const floor3Hides = hideSpots.filter((h) => h.floor === 3);
   const floorB1Hides = hideSpots.filter((h) => h.floor === 0);
 
-  assert.ok(underSpots.length >= 2, 'Expected >= 2 crawl-under table hiding spots');
+  assert.ok(hideSpots.length >= 16, `Expected >= 16 hiding spots, got ${hideSpots.length}`);
+  assert.ok(underSpots.length >= 3, 'Expected >= 3 crawl-under furniture hiding spots');
   assert.ok(bedSpots.length >= 1, 'Expected >= 1 interactive bed hiding spot');
-  assert.ok(floor3Hides.length >= 3, `Expected >= 3 dispersed hiding spots on 3F, got ${floor3Hides.length}`);
-  assert.ok(floorB1Hides.length >= 2, `Expected >= 2 hiding spots on B1, got ${floorB1Hides.length}`);
-  assert.equal(crawlTunnels.length, 3, 'Expected exactly 3 crouch-only crawl tunnels (B1/1F/2F)');
+  assert.ok(floor3Hides.length >= 4, `Expected >= 4 dispersed hiding spots on 3F, got ${floor3Hides.length}`);
+  assert.ok(floorB1Hides.length >= 3, `Expected >= 3 hiding spots on B1, got ${floorB1Hides.length}`);
+  assert.equal(crawlTunnels.length, 8, 'Expected exactly 8 crouch-only crawl tunnels across all 4 floors + backyard');
 
-  // Verify every crawl tunnel admits crouched player (0.96m) while blocking standing player (1.75m) & Stalker (2.18m)
+  // Verify EVERY crawl tunnel admits crouched player end-to-end while blocking standing player & Stalker
   for (const tunnel of crawlTunnels) {
     const pos = tunnel.testPos;
     assert.equal(
@@ -226,73 +219,38 @@ test('Crouch-under hiding, 3 crouch-only crawl tunnels, 3F dispersed hiding spot
       false,
       `Stalker must be blocked inside crawl tunnel ${tunnel.id}`,
     );
-    const crouched = resolveCylinderCollisions(
-      pos,
-      PLAYER_CONFIG.radius,
-      PLAYER_CONFIG.crouchHeight,
-      staticColliders,
-    );
-    assert.ok(
-      Math.hypot(crouched.x - pos.x, crouched.z - pos.z) < 0.05,
-      `Crouched player pushed out of crawl tunnel ${tunnel.id}`,
-    );
-  }
-
-  // Full end-to-end crouched walkthrough across ALL 3 crawl tunnels (entry -> tunnel -> exit)
-  const crawlPaths: Array<{ name: string; points: Array<{ x: number; y: number; z: number }> }> = [
-    {
-      name: 'Crawl1_B1 (Dungeon <-> Boiler)',
-      points: [
-        { x: -5.4, y: -4.0, z: -8.6 },
-        { x: 5.4, y: -4.0, z: -8.6 },
-      ],
-    },
-    {
-      name: 'Crawl2_1F (Hall <-> Kitchen Fireplace)',
-      points: [
-        { x: -2.6, y: 0.0, z: 8.4 },
-        { x: -5.6, y: 0.0, z: 8.4 },
-      ],
-    },
-    {
-      name: 'Crawl3_2F (Secret Room <-> Bathroom L-Duct)',
-      points: [
-        { x: 6.95, y: 4.0, z: 3.25 },
-        { x: 8.65, y: 4.0, z: 3.25 },
-        { x: 8.65, y: 4.0, z: 0.8 },
-      ],
-    },
-  ];
-  for (const cp of crawlPaths) {
-    for (let seg = 0; seg < cp.points.length - 1; seg++) {
-      const a = cp.points[seg];
-      const b = cp.points[seg + 1];
-      for (let i = 0; i <= 30; i++) {
-        const t = i / 30;
-        const sample = {
-          x: a.x + (b.x - a.x) * t,
-          y: a.y + (b.y - a.y) * t,
-          z: a.z + (b.z - a.z) * t,
-        };
-        const res = resolveCylinderCollisions(
-          sample,
-          PLAYER_CONFIG.radius,
-          PLAYER_CONFIG.crouchHeight,
-          staticColliders,
-        );
-        const drift = Math.hypot(res.x - sample.x, res.z - sample.z);
-        assert.ok(
-          drift < 0.05,
-          `${cp.name} blocked for crouched player at seg ${seg} t=${t.toFixed(2)} (drift=${drift.toFixed(3)})`,
-        );
-      }
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24;
+      const sample = {
+        x: tunnel.entryPos.x + (tunnel.exitPos.x - tunnel.entryPos.x) * t,
+        y: tunnel.entryPos.y,
+        z: tunnel.entryPos.z + (tunnel.exitPos.z - tunnel.entryPos.z) * t,
+      };
+      const crouched = resolveCylinderCollisions(
+        sample,
+        PLAYER_CONFIG.radius,
+        PLAYER_CONFIG.crouchHeight,
+        staticColliders,
+      );
+      assert.ok(
+        Math.hypot(crouched.x - sample.x, crouched.z - sample.z) < 0.05,
+        `Crouched player blocked in crawl tunnel ${tunnel.id} at t=${t.toFixed(2)}`,
+      );
     }
   }
 
-  // Zero-floating-item invariant: every non-drawer/non-crate item spawn MUST rest on a real solid prop surface!
-  for (const sp of MANOR_LAYOUT.itemSpawns) {
-    if (sp.drawerId || sp.requiresCrateOpen) continue;
-    const support = MANOR_LAYOUT.propBoxes.find(
+  // Zero-floating-item invariant across ALL open + 3F Vault spawn spots
+  for (const sp of itemSpawns) {
+    if (
+      sp.drawerId ||
+      sp.requiresCrateOpen ||
+      sp.requiresSafeOpen ||
+      sp.requiresWellRaised ||
+      sp.requiresDisplayCaseBroken
+    ) {
+      continue;
+    }
+    const support = propBoxes.find(
       (p) =>
         sp.position.x >= p.minX &&
         sp.position.x <= p.maxX &&
@@ -302,7 +260,7 @@ test('Crouch-under hiding, 3 crouch-only crawl tunnels, 3F dispersed hiding spot
     );
     assert.ok(
       support,
-      `Floating item spawn detected: ${sp.id} (${sp.room}) at (${sp.position.x}, ${sp.position.y}, ${sp.position.z}) has no supporting prop surface`,
+      `Floating item spawn detected: ${sp.id} (${sp.room}) at (${sp.position.x}, ${sp.position.y}, ${sp.position.z})`,
     );
   }
 
@@ -310,13 +268,10 @@ test('Crouch-under hiding, 3 crouch-only crawl tunnels, 3F dispersed hiding spot
     assert.ok(bed.furnitureBox, `Bed ${bed.id} missing furnitureBox`);
     const floorY = (bed.floor - 1) * 4.0;
     const clearance = bed.furnitureBox!.minY - floorY;
-    assert.ok(
-      clearance >= 0.35 && clearance <= 0.65,
-      `Bed ${bed.id} clearance should be realistic (0.35-0.65m), got ${clearance}`,
-    );
+    assert.ok(clearance >= 0.35 && clearance <= 0.65, `Bed ${bed.id} clearance out of range: ${clearance}`);
     assert.ok(
       bed.insidePos.y > floorY && bed.insidePos.y < bed.furnitureBox!.minY,
-      `Bed ${bed.id} prone eye insidePos must be tucked under bed frame`,
+      `Bed ${bed.id} insidePos must be tucked under bed frame`,
     );
   }
 
@@ -339,7 +294,7 @@ test('Crouch-under hiding, 3 crouch-only crawl tunnels, 3F dispersed hiding spot
     );
   }
 
-  // Inter-floor slabs must block direct vision between B1<->1F and 1F<->2F
+  // Inter-floor slabs must block vertical LOS
   assert.equal(
     hasLineOfSight({ x: 0, y: -2.4, z: 0 }, { x: 0, y: 1.6, z: 0 }, staticColliders),
     false,
@@ -352,17 +307,104 @@ test('Crouch-under hiding, 3 crouch-only crawl tunnels, 3F dispersed hiding spot
   );
 });
 
-test('500 seeded random item spawns (8 items / 26 spots) pass dual-ending deadlock-free reachability validation', () => {
-  assert.ok(MANOR_LAYOUT.itemSpawns.length >= 26, `Expected >= 26 item spawns, got ${MANOR_LAYOUT.itemSpawns.length}`);
-  assert.equal(REQUIRED_ITEMS.length, 8);
+test('500 seeded random item spawns (14 items / 58 spots) pass TRI-ENDING + geometric reachability validation', () => {
+  assert.ok(MANOR_LAYOUT.itemSpawns.length >= 55, `Expected >= 55 item spawns, got ${MANOR_LAYOUT.itemSpawns.length}`);
+  assert.equal(REQUIRED_ITEMS.length, 14);
+  const gatedRooms = new Set([
+    '1F 迷雾后院',
+    '1F 后院工具棚',
+    '1F 荒废玻璃花房',
+    '3F 断桥阁楼秘库',
+  ]);
 
   for (let seed = 1; seed <= 500; seed++) {
     const rng = createSeededRng(seed);
-    const placements = generateValidatedPlacements(MANOR_LAYOUT.itemSpawns, rng);
-    const result = validateItemPlacements(placements, MANOR_LAYOUT.itemSpawns);
+    const placements = generateValidatedPlacements(
+      MANOR_LAYOUT.itemSpawns,
+      rng,
+      MANOR_LAYOUT.waypoints,
+    );
+    const result = validateItemPlacements(placements, MANOR_LAYOUT.itemSpawns, MANOR_LAYOUT.waypoints);
     assert.equal(result.valid, true, `Seed ${seed} failed: ${result.errors.join('; ')}`);
     assert.equal(placements.length, REQUIRED_ITEMS.length);
     assert.ok(result.unlockOrder.includes('escape:main_exit'), `Seed ${seed} missing Ending A reachability`);
     assert.ok(result.unlockOrder.includes('escape:sewer_exit'), `Seed ${seed} missing Ending B reachability`);
+    assert.ok(result.unlockOrder.includes('escape:courtyard_exit'), `Seed ${seed} missing Ending C reachability`);
+
+    // Board-breaking tools must NEVER spawn inside rooms gated behind boarded doors/chasm (Stage 4 P0 regression)
+    for (const p of placements) {
+      if (p.itemId === 'crowbar' || p.itemId === 'hammer') {
+        const spot = MANOR_LAYOUT.itemSpawns.find((s) => s.id === p.spotId)!;
+        assert.equal(
+          gatedRooms.has(spot.room),
+          false,
+          `Seed ${seed} placed ${p.itemId} in barrier-gated room ${spot.room} (${spot.id})`,
+        );
+      }
+    }
+  }
+});
+
+test('Stage 4 audit regressions: boarded LOS blocking, deadlocked breaker-tool rejection, and B1 dungeon slope clearance', () => {
+  const { staticColliders, itemSpawns, waypoints, floorSlabs, slopes } = MANOR_LAYOUT;
+
+  // 1. Intact boarded shortcuts must block Stalker line of sight (H-6)
+  assert.equal(
+    hasLineOfSight({ x: 0, y: 1.5, z: -8.8 }, { x: 0, y: 1.5, z: -11.4 }, staticColliders),
+    false,
+    'Intact boarded backyard door must block LOS',
+  );
+  assert.equal(
+    hasLineOfSight({ x: 13.4, y: 1.2, z: -14.8 }, { x: 13.4, y: 1.2, z: -17.2 }, staticColliders),
+    false,
+    'Intact boarded shed cellar door must block LOS',
+  );
+  assert.equal(
+    hasLineOfSight({ x: 11.9, y: 5.4, z: 0.2 }, { x: 11.9, y: 5.4, z: -2.6 }, staticColliders),
+    false,
+    'Intact boarded 2F east attic door must block LOS',
+  );
+
+  // 2. Validator with waypoints must actively reject a forced board-breaker deadlock (H-1 & H-2)
+  const validBase = generateValidatedPlacements(itemSpawns, createSeededRng(7), waypoints);
+  const fakeSpots = itemSpawns.map((s) =>
+    s.id === 'spawn_1f_shed_crate' || s.id === 'spawn_1f_yard_stone_bench_e'
+      ? { ...s, allowedItems: [...s.allowedItems, 'crowbar' as const, 'hammer' as const] }
+      : s,
+  );
+  const shedSpot = fakeSpots.find((s) => s.id === 'spawn_1f_shed_crate')!;
+  const yardSpot = fakeSpots.find((s) => s.id === 'spawn_1f_yard_stone_bench_e')!;
+  const deadlocked = validBase.map((p) => {
+    if (p.itemId === 'crowbar') {
+      return { ...p, spotId: shedSpot.id, position: { ...shedSpot.position }, floor: shedSpot.floor };
+    }
+    if (p.itemId === 'hammer') {
+      return { ...p, spotId: yardSpot.id, position: { ...yardSpot.position }, floor: yardSpot.floor };
+    }
+    return p;
+  });
+  const deadlockCheck = validateItemPlacements(deadlocked, fakeSpots, waypoints);
+  assert.equal(
+    deadlockCheck.valid,
+    false,
+    'Validator must reject placements locking both crowbar & hammer behind boarded rooms',
+  );
+
+  // 3. B1 dungeon waypoint path from north to mid stays flat on B1 without stepping onto west secret stair slope (H-12)
+  const b1Path = findWaypointPath('wp_b1_dungeon_n', 'wp_b1_dungeon_mid', waypoints);
+  assert.ok(b1Path.length >= 3, 'Expected B1 dungeon path to detour around west secret staircase');
+  for (let i = 0; i < b1Path.length - 1; i++) {
+    const a = b1Path[i];
+    const b = b1Path[i + 1];
+    for (let s = 0; s <= 10; s++) {
+      const t = s / 10;
+      const sx = a.x + (b.x - a.x) * t;
+      const sz = a.z + (b.z - a.z) * t;
+      const gy = resolveGroundY(sx, -4.0, sz, floorSlabs, slopes, PLAYER_CONFIG.maxStepUp);
+      assert.ok(
+        Math.abs(gy - -4.0) < 0.05,
+        `B1 path ${a.id}->${b.id} climbed off B1 floor at (${sx.toFixed(2)}, ${sz.toFixed(2)}): gy=${gy}`,
+      );
+    }
   }
 });

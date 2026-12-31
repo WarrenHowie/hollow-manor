@@ -287,5 +287,15 @@ export function describeSoundForStalker(type: SoundEvent['type']): string {
       return '震耳猎枪枪声';
     case 'stalker_stunned':
       return '追猎者受创哀嚎';
+    case 'glass_crunch':
+      return '碎玻璃脆响声';
+    case 'alarm_ring':
+      return '刺耳闹钟铃声';
+    case 'well_winch':
+      return '后院古井辘轳声';
+    case 'safe_open':
+      return '保险箱重铁门声';
+    case 'plank_place':
+      return '阁楼铺木板重响';
   }
 }

@@ -827,48 +827,6 @@ export class HorrorAudio implements HorrorAudioEngine {
     }
   }
 
-  public playFlashlightClick(): void {
-    if (!this.canPlaySfx()) return;
-    const ctx = this.ctx!;
-    const out = this.sfxBus!;
-    const now = ctx.currentTime;
-
-    // Initial crisp switch snap
-    if (this.whiteNoiseBuffer) {
-      const snap = ctx.createBufferSource();
-      snap.buffer = this.whiteNoiseBuffer;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(2400, now);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.32, now + 0.002);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
-      snap.connect(hp).connect(g).connect(out);
-      snap.start(now, Math.random() * 1.2, 0.03);
-    }
-
-    // Metallic detent click + secondary release click
-    const clicks = [
-      { offset: 0, startHz: 3300, endHz: 1850, gain: 0.16, dur: 0.018 },
-      { offset: 0.026, startHz: 2700, endHz: 1500, gain: 0.1, dur: 0.014 },
-    ];
-    for (const c of clicks) {
-      const t = now + c.offset;
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(c.startHz, t);
-      osc.frequency.exponentialRampToValueAtTime(c.endHz, t + c.dur);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(c.gain, t + 0.002);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + c.dur);
-      osc.connect(g).connect(out);
-      osc.start(t);
-      osc.stop(t + c.dur + 0.01);
-    }
-  }
-
   public playDoorCreak(distance: number): void {
     if (!this.canPlaySfx()) return;
     const ctx = this.ctx!;
@@ -1626,6 +1584,104 @@ export class HorrorAudio implements HorrorAudioEngine {
       osc.stop(t + 2.8);
       overtone.stop(t + 2.8);
     }
+  }
+
+  public playGlassCrunch(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this.sfxBus;
+    for (let i = 0; i < 5; i++) {
+      const t = now + i * 0.032;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(2400 + i * 520 + (i % 2) * 700, t);
+      osc.frequency.exponentialRampToValueAtTime(900, t + 0.08);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.1);
+    }
+  }
+
+  public playAlarmRing(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this.sfxBus;
+    for (let i = 0; i < 6; i++) {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(i % 2 === 0 ? 1860 : 2120, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.13, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.06);
+    }
+  }
+
+  public playWellWinch(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this.sfxBus;
+    for (let i = 0; i < 5; i++) {
+      const t = now + i * 0.14;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(165 + i * 18, t);
+      osc.frequency.linearRampToValueAtTime(125 + i * 12, t + 0.1);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.12, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    }
+  }
+
+  public playSafeOpen(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this.sfxBus;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.36);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.26, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
+
+  public playPlankPlace(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = this.sfxBus;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.24);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.28);
   }
 
   public dispose(): void {

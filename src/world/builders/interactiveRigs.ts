@@ -4,17 +4,23 @@ import { lerp } from '../../core/math.ts';
 import type {
   BoardedShortcutRig,
   BreakerBoxRig,
+  CourtyardExitRig,
+  DisplayCaseRig,
   DoorObject,
   DrawerObject,
   EscapeChuteRig,
   ExitDoorRig,
+  FloorSlab,
   HideSpot,
+  PlankBridgeRig,
+  SafeRig,
   SealedCrateRig,
   SecretBookcaseRig,
   SewerExitRig,
   SewerGateRig,
   SteamValveRig,
   Vec3Like,
+  WellRig,
 } from '../../core/types.ts';
 import type {
   BoardedShortcutDef,
@@ -47,8 +53,8 @@ export function buildInteriorDoor(
   const leafGeo = createWorldUVBox(def.width, def.height, def.thickness, 1.8);
   const leaf = new THREE.Mesh(leafGeo, materials.darkOak);
   leaf.position.set(def.width * 0.5, def.height * 0.5, 0);
-  leaf.castShadow = true;
-  leaf.receiveShadow = true;
+  leaf.castShadow = false;
+  leaf.receiveShadow = false;
   doorGroup.add(leaf);
 
   // Recessed Gothic cross-rails for visual depth
@@ -56,8 +62,8 @@ export function buildInteriorDoor(
   for (const ry of [0.35, 1.25, def.height - 0.25]) {
     const rail = new THREE.Mesh(railGeo, materials.darkOak);
     rail.position.set(def.width * 0.5, ry, 0);
-    rail.castShadow = true;
-    rail.receiveShadow = true;
+    rail.castShadow = false;
+    rail.receiveShadow = false;
     doorGroup.add(rail);
   }
 
@@ -82,7 +88,7 @@ export function buildInteriorDoor(
     doorGroup.add(hinge);
   }
 
-  mergeGroupChildrenByMaterial(doorGroup, true, true);
+  mergeGroupChildrenByMaterial(doorGroup, false, false);
   pivot.add(doorGroup);
   tagObjectUserData(pivot, { interactKind: 'door', doorId: def.id });
 
@@ -125,8 +131,8 @@ export function buildDrawerObject(
   ) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
-    m.castShadow = true;
-    m.receiveShadow = true;
+    m.castShadow = false;
+    m.receiveShadow = false;
     drawerGroup.add(m);
   };
 
@@ -141,7 +147,7 @@ export function buildDrawerObject(
   // Brass pull handle on front face (-Z)
   addPart(0.24, 0.036, 0.05, 0, 0.01, -depth * 0.5 - 0.04, materials.brass);
 
-  mergeGroupChildrenByMaterial(drawerGroup, false, true);
+  mergeGroupChildrenByMaterial(drawerGroup, false, false);
   tagObjectUserData(drawerGroup, { interactKind: 'drawer', drawerId: def.id });
 
   return {
@@ -190,8 +196,8 @@ export function buildWardrobeHideSpot(
   ) => {
     const mesh = new THREE.Mesh(createWorldUVBox(w, h, d, 1.8), mat);
     mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     parent.add(mesh);
   };
 
@@ -241,8 +247,8 @@ export function buildWardrobeHideSpot(
     doorPivot.add(knob);
   }
 
-  mergeGroupChildrenByMaterial(root, true, true);
-  mergeGroupChildrenByMaterial(doorPivot, true, true);
+  mergeGroupChildrenByMaterial(root, false, false);
+  mergeGroupChildrenByMaterial(doorPivot, false, false);
   root.add(doorPivot);
   tagObjectUserData(root, { interactKind: 'wardrobe', hideSpotId: def.id });
 
@@ -308,8 +314,8 @@ export function buildBedHideSpot(
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     if (rx || ry || rz) m.rotation.set(rx, ry, rz);
-    m.castShadow = true;
-    m.receiveShadow = true;
+    m.castShadow = false;
+    m.receiveShadow = false;
     group.add(m);
     return m;
   };
@@ -466,10 +472,10 @@ export function buildBedHideSpot(
   // 9. Worn bedside floor rug in front of the bed foot
   const rug = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.016, 1.05), materials.carpet);
   rug.position.set(cx, floorY + 0.008, b.minZ - 0.58);
-  rug.receiveShadow = true;
+  rug.receiveShadow = false;
   group.add(rug);
 
-  mergeGroupChildrenByMaterial(group, true, true);
+  mergeGroupChildrenByMaterial(group, false, false);
   tagObjectUserData(group, { interactKind: 'bed', hideSpotId: def.id });
 
   return {
@@ -504,8 +510,8 @@ export function buildUnderFurnitureHideSpot(
   // Heavy wooden tabletop
   const top = new THREE.Mesh(createWorldUVBox(w, h, d, 1.8), materials.darkOak);
   top.position.set(cx, b.minY + h * 0.5, cz);
-  top.castShadow = true;
-  top.receiveShadow = true;
+  top.castShadow = false;
+  top.receiveShadow = false;
   group.add(top);
 
   // Four thin corner legs matching collider layout
@@ -521,12 +527,12 @@ export function buildUnderFurnitureHideSpot(
   for (const [lx, lz] of legPositions) {
     const leg = new THREE.Mesh(legGeo, materials.darkOak);
     leg.position.set(lx, floorY + legH * 0.5, lz);
-    leg.castShadow = true;
-    leg.receiveShadow = true;
+    leg.castShadow = false;
+    leg.receiveShadow = false;
     group.add(leg);
   }
 
-  mergeGroupChildrenByMaterial(group, true, true);
+  mergeGroupChildrenByMaterial(group, false, false);
   tagObjectUserData(group, { interactKind: 'under_furniture', hideSpotId: def.id });
 
   return {
@@ -555,21 +561,21 @@ export function buildExitDoorRig(
   // Heavy gothic stone/oak portal frame
   const frameLeft = new THREE.Mesh(createWorldUVBox(0.24, 3.05, 0.32, 1.6), materials.darkOak);
   frameLeft.position.set(-1.12, 1.525, -0.04);
-  frameLeft.castShadow = true;
-  frameLeft.receiveShadow = true;
+  frameLeft.castShadow = false;
+  frameLeft.receiveShadow = false;
   group.add(frameLeft);
 
   const frameRight = new THREE.Mesh(createWorldUVBox(0.24, 3.05, 0.32, 1.6), materials.darkOak);
   frameRight.position.set(1.12, 1.525, -0.04);
-  frameRight.castShadow = true;
-  frameRight.receiveShadow = true;
+  frameRight.castShadow = false;
+  frameRight.receiveShadow = false;
   group.add(frameRight);
 
   // Overhead electric shutter drum housing
   const drum = new THREE.Mesh(createWorldUVBox(2.56, 0.44, 0.38, 1.6), materials.rustedIron);
   drum.position.set(0, 2.98, -0.08);
-  drum.castShadow = true;
-  drum.receiveShadow = true;
+  drum.castShadow = false;
+  drum.receiveShadow = false;
   group.add(drum);
 
   // Hinged Main Wooden Exit Door inside portal
@@ -580,8 +586,8 @@ export function buildExitDoorRig(
   const doorMesh = new THREE.Group();
   const mainLeaf = new THREE.Mesh(createWorldUVBox(1.96, 2.74, 0.12, 1.8), materials.darkOak);
   mainLeaf.position.set(0.98, 1.37, 0);
-  mainLeaf.castShadow = true;
-  mainLeaf.receiveShadow = true;
+  mainLeaf.castShadow = false;
+  mainLeaf.receiveShadow = false;
   doorMesh.add(mainLeaf);
 
   // Iron bracing bands across exit door
@@ -614,7 +620,7 @@ export function buildExitDoorRig(
   lockLed.position.set(0, 0.11, -0.03);
   lockCylinderMesh.add(lockLed);
 
-  mergeGroupChildrenByMaterial(doorMesh, true, true);
+  mergeGroupChildrenByMaterial(doorMesh, false, false);
   doorMesh.add(lockCylinderMesh);
   doorPivot.add(doorMesh);
   group.add(doorPivot);
@@ -627,8 +633,8 @@ export function buildExitDoorRig(
   shutterGroup.position.set(0, shutterClosedY, -0.14);
 
   const shutterPanel = new THREE.Mesh(createWorldUVBox(2.04, 2.72, 0.06, 1.4), materials.rustedIron);
-  shutterPanel.castShadow = true;
-  shutterPanel.receiveShadow = true;
+  shutterPanel.castShadow = false;
+  shutterPanel.receiveShadow = false;
   shutterGroup.add(shutterPanel);
 
   // Horizontal steel shutter ribs for distinct silhouette
@@ -637,7 +643,7 @@ export function buildExitDoorRig(
     rib.position.y = sy;
     shutterGroup.add(rib);
   }
-  mergeGroupChildrenByMaterial(shutterGroup, true, true);
+  mergeGroupChildrenByMaterial(shutterGroup, false, false);
   group.add(shutterGroup);
 
   // Shutter Power Status Light Box with industrial cage collar (mounted beside drum on left frame)
@@ -664,8 +670,8 @@ export function buildExitDoorRig(
   chainGroup.name = 'exit_iron_chains';
   chainGroup.position.set(0, 1.25, -0.21);
 
-  const chainLinkGeo = new THREE.TorusGeometry(0.068, 0.02, 8, 14);
-  const anchorRingGeo = new THREE.TorusGeometry(0.075, 0.022, 8, 14);
+  const chainLinkGeo = new THREE.TorusGeometry(0.068, 0.02, 6, 8);
+  const anchorRingGeo = new THREE.TorusGeometry(0.075, 0.022, 6, 8);
 
   for (const angle of [0.42, -0.42]) {
     // Wall-mounted iron chain anchor brackets at ends of each diagonal
@@ -700,7 +706,7 @@ export function buildExitDoorRig(
     new THREE.BoxGeometry(0.22, 0.24, 0.088),
     materials.antiqueBronze
   );
-  padlockBody.castShadow = true;
+  padlockBody.castShadow = false;
   padlockGroup.add(padlockBody);
 
   // Dark iron reinforcement collar & riveted front band around padlock
@@ -729,16 +735,16 @@ export function buildExitDoorRig(
   padlockGroup.add(keyholeSlot);
 
   const shackle = new THREE.Mesh(
-    new THREE.TorusGeometry(0.078, 0.023, 10, 18, Math.PI),
+    new THREE.TorusGeometry(0.078, 0.023, 6, 12, Math.PI),
     materials.rustedIron
   );
   shackle.position.set(0, 0.115, 0);
-  shackle.castShadow = true;
+  shackle.castShadow = false;
   padlockGroup.add(shackle);
 
-  mergeGroupChildrenByMaterial(padlockGroup, false, true);
+  mergeGroupChildrenByMaterial(padlockGroup, false, false);
   chainGroup.add(padlockGroup);
-  mergeGroupChildrenByMaterial(chainGroup, false, true);
+  mergeGroupChildrenByMaterial(chainGroup, false, false);
 
   group.add(chainGroup);
   tagObjectUserData(group, { interactKind: 'exit', id: 'main_exit' });
@@ -760,24 +766,25 @@ export function buildExitDoorRig(
 
 export function buildBreakerBoxRig(
   pos: { x: number; y: number; z: number },
-  materials: ManorMaterialSet
+  materials: ManorMaterialSet,
+  extraMaterials?: THREE.Material[]
 ): BreakerBoxRig {
   const group = new THREE.Group();
   group.name = 'breaker_box_rig';
   group.position.set(pos.x, pos.y, pos.z);
+  // Mounted flush on 3F East outer wall (x = 17.78), facing -X into Electrical Room
+  group.rotation.y = -Math.PI * 0.5;
 
   // Rusted metal breaker housing flush against 3F North wall (facing +Z)
   const housing = new THREE.Mesh(createWorldUVBox(0.78, 0.98, 0.28, 1.0), materials.rustedIron);
   housing.position.set(0, 0, -0.1);
-  housing.castShadow = true;
-  housing.receiveShadow = true;
+  housing.castShadow = false;
+  housing.receiveShadow = false;
   group.add(housing);
 
   // Recessed interior face plate
-  const facePlate = new THREE.Mesh(
-    new THREE.BoxGeometry(0.64, 0.82, 0.04),
-    new THREE.MeshStandardMaterial({ color: 0x1a1d20, roughness: 0.7, metalness: 0.5 })
-  );
+  const facePlateMat = new THREE.MeshStandardMaterial({ color: 0x1a1d20, roughness: 0.7, metalness: 0.5 });
+  const facePlate = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.04), facePlateMat);
   facePlate.position.set(0, 0, 0.04);
   group.add(facePlate);
 
@@ -815,16 +822,19 @@ export function buildBreakerBoxRig(
   leverArm.position.set(0, 0, 0.11);
   leverPivot.add(leverArm);
 
+  const leverHandleMat = new THREE.MeshStandardMaterial({ color: 0xa62622, roughness: 0.5, metalness: 0.2 });
   const leverHandle = new THREE.Mesh(
     new THREE.CylinderGeometry(0.028, 0.028, 0.18, 10),
-    new THREE.MeshStandardMaterial({ color: 0xa62622, roughness: 0.5, metalness: 0.2 })
+    leverHandleMat
   );
   leverHandle.rotation.z = Math.PI * 0.5;
   leverHandle.position.set(0, 0, 0.22);
   leverPivot.add(leverHandle);
   group.add(leverPivot);
 
-  // Indicator LED & subtle non-shadow PointLight
+  extraMaterials?.push(facePlateMat, fuseMat, leverHandleMat);
+
+  // Indicator LED (emissive orb; room lighting handled by the 2-slot dynamic light pool)
   const statusLightMat = new THREE.MeshStandardMaterial({
     color: 0xff2626,
     emissive: new THREE.Color(0xff2222),
@@ -835,12 +845,6 @@ export function buildBreakerBoxRig(
   ledMesh.position.set(0, 0.32, 0.075);
   group.add(ledMesh);
 
-  // Virtual indicator light descriptor (kept detached from scene graph so GPU shader light count stays minimal)
-  const indicatorLight = new THREE.PointLight(0xff2626, 0, 13, 1.4);
-  indicatorLight.castShadow = false;
-  indicatorLight.visible = false;
-  indicatorLight.position.set(0, 0.25, 0.35);
-
   tagObjectUserData(group, { interactKind: 'breaker', id: 'breaker_box' });
 
   return {
@@ -849,7 +853,6 @@ export function buildBreakerBoxRig(
     leverPivot,
     fuseMesh,
     statusLightMat,
-    indicatorLight,
   };
 }
 
@@ -870,8 +873,8 @@ export function buildSealedCrateRig(
   const addWall = (w: number, h: number, d: number, x: number, y: number, z: number) => {
     const mesh = new THREE.Mesh(createWorldUVBox(w, h, d, 1.4), materials.crateWood);
     mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     group.add(mesh);
   };
 
@@ -881,13 +884,13 @@ export function buildSealedCrateRig(
   addWall(T, H, D - T * 2, -W * 0.5 + T * 0.5, H * 0.5, 0);
   addWall(T, H, D - T * 2, W * 0.5 - T * 0.5, H * 0.5, 0);
   addWall(W - T * 2, 0.08, D - T * 2, 0, 0.44, 0);
-  mergeGroupChildrenByMaterial(group, true, true);
+  mergeGroupChildrenByMaterial(group, false, false);
 
   // Removable top crate lid
   const lidMesh = new THREE.Mesh(createWorldUVBox(W + 0.04, 0.07, D + 0.04, 1.4), materials.crateWood);
   lidMesh.position.set(0, H + 0.02, 0);
-  lidMesh.castShadow = true;
-  lidMesh.receiveShadow = true;
+  lidMesh.castShadow = false;
+  lidMesh.receiveShadow = false;
   group.add(lidMesh);
 
   // Crossed nailed wooden sealing planks (hidden once pried open with crowbar)
@@ -907,7 +910,7 @@ export function buildSealedCrateRig(
     } else {
       plank.rotation.z = rz;
     }
-    plank.castShadow = true;
+    plank.castShadow = false;
     planksGroup.add(plank);
   }
 
@@ -924,7 +927,7 @@ export function buildSealedCrateRig(
     planksGroup.add(nail);
   }
 
-  mergeGroupChildrenByMaterial(planksGroup, true, true);
+  mergeGroupChildrenByMaterial(planksGroup, false, false);
   group.add(planksGroup);
   tagObjectUserData(group, { interactKind: 'crate', id: 'sealed_crate' });
 
@@ -943,46 +946,79 @@ export function buildSecretBookcaseRig(
   materials: ManorMaterialSet
 ): SecretBookcaseRig {
   const pivot = new THREE.Group();
-  pivot.name = `secret_bookcase_pivot_${def.id}`;
+  pivot.name = `secret_door_pivot_${def.id}`;
   pivot.position.set(def.hingePos.x, def.hingePos.y, def.hingePos.z);
+  const closedYaw = def.axis === 'z' ? -Math.PI * 0.5 : 0;
+  pivot.rotation.y = closedYaw;
+  pivot.userData.closedYaw = closedYaw;
+  pivot.userData.openYawDelta = def.openYawDelta ?? 1.52;
 
   const group = new THREE.Group();
-  group.name = `secret_bookcase_mesh_${def.id}`;
+  group.name = `secret_door_mesh_${def.id}`;
+  const style = def.style ?? 'bookcase';
+  const mainMat =
+    style === 'fireplace'
+      ? materials.stoneBrick
+      : style === 'wardrobe_panel'
+        ? materials.darkOak
+        : materials.bookshelf;
 
-  // Main solid bookcase carcase spanning local x in [0, width]
+  // Main door panel spanning local x in [0, width]
   const body = new THREE.Mesh(
     createWorldUVBox(def.width, def.height, def.depth, 1.8),
-    materials.bookshelf
+    mainMat
   );
   body.position.set(def.width * 0.5, def.height * 0.5, 0);
-  body.castShadow = true;
-  body.receiveShadow = true;
   group.add(body);
 
-  // Dark oak perimeter frame & top crown molding so it blends seamlessly with Study shelves
   const topCrown = new THREE.Mesh(
-    createWorldUVBox(def.width + 0.08, 0.12, def.depth + 0.06, 1.4),
+    createWorldUVBox(def.width + 0.08, 0.14, def.depth + 0.08, 1.4),
     materials.darkOak
   );
-  topCrown.position.set(def.width * 0.5, def.height - 0.04, 0);
+  topCrown.position.set(def.width * 0.5, def.height - 0.05, 0);
   group.add(topCrown);
 
-  const basePlinth = new THREE.Mesh(
-    createWorldUVBox(def.width + 0.04, 0.12, def.depth + 0.04, 1.4),
-    materials.darkOak
-  );
-  basePlinth.position.set(def.width * 0.5, 0.06, 0);
-  group.add(basePlinth);
+  if (style === 'fireplace') {
+    // Carved stone hearth surround + dark firebox recess + brass poker hook clue
+    const hearth = new THREE.Mesh(
+      createWorldUVBox(def.width - 0.45, 1.15, def.depth + 0.06, 1.2),
+      materials.matteBlack
+    );
+    hearth.position.set(def.width * 0.5, 0.62, 0);
+    group.add(hearth);
+    const mantel = new THREE.Mesh(
+      createWorldUVBox(def.width + 0.12, 0.14, def.depth + 0.18, 1.4),
+      materials.darkOak
+    );
+    mantel.position.set(def.width * 0.5, 1.32, 0);
+    group.add(mantel);
+    const hook = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.12), materials.brass);
+    hook.position.set(def.width - 0.22, 1.46, def.depth * 0.5 + 0.05);
+    group.add(hook);
+  } else if (style === 'wardrobe_panel') {
+    // Double-backed antique wardrobe panels + brass pull rings on both sides
+    for (const side of [-1, 1]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 6, 12), materials.brass);
+      ring.position.set(def.width - 0.28, 1.22, side * (def.depth * 0.5 + 0.03));
+      group.add(ring);
+    }
+  } else {
+    const basePlinth = new THREE.Mesh(
+      createWorldUVBox(def.width + 0.04, 0.12, def.depth + 0.04, 1.4),
+      materials.darkOak
+    );
+    basePlinth.position.set(def.width * 0.5, 0.06, 0);
+    group.add(basePlinth);
+    const leverBook = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.14), materials.brass);
+    leverBook.position.set(def.width - 0.26, 1.28, def.depth * 0.5 + 0.04);
+    leverBook.rotation.x = 0.28;
+    group.add(leverBook);
+  }
 
-  // Subtle brass tilted book lever clue on the front (+Z) side!
-  const leverBook = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.14), materials.brass);
-  leverBook.position.set(def.width - 0.26, 1.28, def.depth * 0.5 + 0.04);
-  leverBook.rotation.x = 0.28;
-  group.add(leverBook);
-
-  mergeGroupChildrenByMaterial(group, true, true);
+  mergeGroupChildrenByMaterial(group, false, false);
   pivot.add(group);
-  tagObjectUserData(pivot, { interactKind: 'bookcase', id: def.id });
+  const kind = def.id === 'secret_bookcase_2f' ? 'bookcase' : 'secret_door';
+  tagObjectUserData(pivot, { interactKind: kind, id: def.id });
 
   return {
     id: def.id,
@@ -1022,8 +1058,8 @@ export function buildBoardedShortcutRig(
     );
     plank.position.set(0, py, zOff);
     plank.rotation.z = tiltZ;
-    plank.castShadow = true;
-    plank.receiveShadow = true;
+    plank.castShadow = false;
+    plank.receiveShadow = false;
     group.add(plank);
 
     for (const sx of [-w * 0.44, w * 0.44]) {
@@ -1221,22 +1257,22 @@ export function buildSteamValveRig(
   });
   extraMaterials.push(steamMat);
 
-  // Overhead ruptured steam manifold pipe + 5 vertical billowing steam jet columns
+  // Overhead ruptured steam manifold pipe spanning X across B1 Sewer Channel + 5 billowing steam plumes
   const burstPipe = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.09, 0.09, 6.4, 8),
+    new THREE.CylinderGeometry(0.09, 0.09, 6.2, 8),
     materials.rustedIron
   );
-  burstPipe.rotation.x = Math.PI * 0.5;
+  burstPipe.rotation.z = Math.PI * 0.5;
   burstPipe.position.set(0, 3.25, 0);
   steamBarrierGroup.add(burstPipe);
 
   for (let i = 0; i < 5; i++) {
-    const zOff = lerp(-2.4, 2.4, i / 4);
+    const xOff = lerp(-2.4, 2.4, i / 4);
     const plume = new THREE.Mesh(
       new THREE.CylinderGeometry(0.32, 0.58, 3.15, 8, 1, true),
       steamMat
     );
-    plume.position.set(0, 1.58, zOff);
+    plume.position.set(xOff, 1.58, 0);
     plume.userData.steamPhase = i * 1.15;
     steamBarrierGroup.add(plume);
   }
@@ -1266,34 +1302,58 @@ export function buildSewerGateRig(
   const group = new THREE.Group();
   group.name = 'b1_sewer_gate_rig';
 
-  const pivot = new THREE.Group();
-  pivot.position.set(gatePos.x, gatePos.y, gatePos.z - 0.88);
+  // Fixed side prison grill panels spanning x in [-3.1, -0.95] and [0.95, 3.1] at z = gatePos.z
+  const sidePanels = new THREE.Group();
+  sidePanels.position.set(gatePos.x, gatePos.y, gatePos.z);
+  const gateH = 2.65;
+  for (const [x0, x1] of [
+    [-3.1, -0.95],
+    [0.95, 3.1],
+  ]) {
+    const span = x1 - x0;
+    const cx = (x0 + x1) * 0.5;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(span, 0.1, 0.08), materials.rustedIron);
+    top.position.set(cx, gateH - 0.05, 0);
+    const mid = new THREE.Mesh(new THREE.BoxGeometry(span, 0.09, 0.08), materials.rustedIron);
+    mid.position.set(cx, gateH * 0.5, 0);
+    sidePanels.add(top, mid);
+    for (let i = 0; i <= 7; i++) {
+      const bx = lerp(x0 + 0.06, x1 - 0.06, i / 7);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, gateH, 6), materials.rustedIron);
+      bar.position.set(bx, gateH * 0.5, 0);
+      sidePanels.add(bar);
+    }
+  }
+  mergeGroupChildrenByMaterial(sidePanels, false, false);
+  group.add(sidePanels);
 
-  const gateW = 1.76;
-  const gateH = 2.52;
-  // Iron perimeter frame + vertical prison bars
-  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, gateW), materials.rustedIron);
-  topBar.position.set(0, gateH - 0.05, gateW * 0.5);
-  const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, gateW), materials.rustedIron);
-  midBar.position.set(0, gateH * 0.5, gateW * 0.5);
-  const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, gateW), materials.rustedIron);
-  botBar.position.set(0, 0.05, gateW * 0.5);
+  // Central swinging prison gate leaf spanning x in [-0.95, +0.95]
+  const pivot = new THREE.Group();
+  pivot.position.set(gatePos.x - 0.95, gatePos.y, gatePos.z);
+
+  const gateW = 1.9;
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(gateW, 0.1, 0.08), materials.rustedIron);
+  topBar.position.set(gateW * 0.5, gateH - 0.05, 0);
+  const midBar = new THREE.Mesh(new THREE.BoxGeometry(gateW, 0.09, 0.08), materials.rustedIron);
+  midBar.position.set(gateW * 0.5, gateH * 0.5, 0);
+  const botBar = new THREE.Mesh(new THREE.BoxGeometry(gateW, 0.1, 0.08), materials.rustedIron);
+  botBar.position.set(gateW * 0.5, 0.05, 0);
   pivot.add(topBar, midBar, botBar);
 
   for (let i = 0; i <= 7; i++) {
-    const z = lerp(0.06, gateW - 0.06, i / 7);
+    const x = lerp(0.06, gateW - 0.06, i / 7);
     const bar = new THREE.Mesh(
       new THREE.CylinderGeometry(0.025, 0.025, gateH, 6),
       materials.rustedIron
     );
-    bar.position.set(0, gateH * 0.5, z);
+    bar.position.set(x, gateH * 0.5, 0);
     pivot.add(bar);
   }
-  const lockPlate = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.24, 0.16), materials.brass);
-  lockPlate.position.set(0, 1.15, gateW - 0.18);
+  const lockPlate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.11), materials.brass);
+  lockPlate.position.set(gateW - 0.2, 1.15, 0);
   pivot.add(lockPlate);
 
-  mergeGroupChildrenByMaterial(pivot, true, true);
+  mergeGroupChildrenByMaterial(pivot, false, false);
   group.add(pivot);
   tagObjectUserData(group, { interactKind: 'sewer_gate', id: 'b1_sewer_gate' });
 
@@ -1386,6 +1446,352 @@ export function buildSewerExitRig(
     colliderId: 'col_b1_sewer_exit',
     statusLightMat,
     grateBroken: false,
+    exitOpened: false,
+    openProgress: 0,
+  };
+}
+
+// ============================================================================
+// STAGE 4 INTERACTIVE RIGS: WELL, CAST-IRON SAFE, 3F PLANK BRIDGE,
+// 2F GLASS DISPLAY CASE, AND BACKYARD IRON ESCAPE GATE (ENDING C)
+// ============================================================================
+
+export function buildWellRig(pos: Vec3Like, materials: ManorMaterialSet): WellRig {
+  const group = new THREE.Group();
+  group.name = 'backyard_well_rig';
+  group.position.set(pos.x, pos.y, pos.z);
+
+  const staticParts = new THREE.Group();
+  // Octagonal stone well curb
+  const curb = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.94, 0.92, 10, 1, true), materials.stoneBrick);
+  curb.position.y = 0.46;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.1, 6, 12), materials.stoneBrick);
+  rim.rotation.x = Math.PI * 0.5;
+  rim.position.y = 0.92;
+  const darkShaft = new THREE.Mesh(new THREE.CircleGeometry(0.8, 12), materials.matteBlack);
+  darkShaft.rotation.x = -Math.PI * 0.5;
+  darkShaft.position.y = 0.18;
+
+  // Twin weathered oak posts + A-frame pitched roof
+  for (const sx of [-0.88, 0.88]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.25, 0.14), materials.darkOak);
+    post.position.set(sx, 1.12, 0);
+    staticParts.add(post);
+  }
+  const roofL = new THREE.Mesh(createWorldUVBox(2.25, 0.1, 1.15, 1.4), materials.darkOak);
+  roofL.position.set(0, 2.48, -0.45);
+  roofL.rotation.x = 0.52;
+  const roofR = new THREE.Mesh(createWorldUVBox(2.25, 0.1, 1.15, 1.4), materials.darkOak);
+  roofR.position.set(0, 2.48, 0.45);
+  roofR.rotation.x = -0.52;
+  staticParts.add(curb, rim, darkShaft, roofL, roofR);
+  mergeGroupChildrenByMaterial(staticParts, false, false);
+  group.add(staticParts);
+
+  // Rotating horizontal winch drum + crank pivot
+  const crankPivot = new THREE.Group();
+  crankPivot.position.set(0, 1.72, 0);
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.72, 10), materials.darkOak);
+  drum.rotation.z = Math.PI * 0.5;
+  const ironAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.1, 8), materials.rustedIron);
+  ironAxle.rotation.z = Math.PI * 0.5;
+  const crankArm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.34, 0.04), materials.brass);
+  crankArm.position.set(1.04, 0.15, 0);
+  const crankGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.16, 8), materials.darkOak);
+  crankGrip.rotation.z = Math.PI * 0.5;
+  crankGrip.position.set(1.12, 0.31, 0);
+  crankPivot.add(drum, ironAxle, crankArm, crankGrip);
+  mergeGroupChildrenByMaterial(crankPivot, false, false);
+  group.add(crankPivot);
+
+  // Hoisting wooden bucket (starts sunk at y=-0.35 inside well, rises to y=0.92 when cranked!)
+  const bucketGroup = new THREE.Group();
+  bucketGroup.position.set(0, -0.35, 0);
+  const bucketBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.19, 0.34, 10), materials.crateWood);
+  bucketBody.position.y = 0.17;
+  const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.014, 6, 12), materials.rustedIron);
+  hoop.rotation.x = Math.PI * 0.5;
+  hoop.position.y = 0.26;
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.9, 6), materials.mattress);
+  rope.position.y = 1.15;
+  bucketGroup.add(bucketBody, hoop, rope);
+  mergeGroupChildrenByMaterial(bucketGroup, false, false);
+  group.add(bucketGroup);
+
+  tagObjectUserData(group, { interactKind: 'well', id: 'backyard_well' });
+
+  return {
+    id: 'backyard_well',
+    group,
+    position: { ...pos },
+    crankPivot,
+    bucketGroup,
+    itemAnchorPos: { x: pos.x, y: pos.y + 1.08, z: pos.z },
+    raised: false,
+    raiseProgress: 0,
+  };
+}
+
+export function buildSafeRig(pos: Vec3Like, materials: ManorMaterialSet): SafeRig {
+  const group = new THREE.Group();
+  group.name = 'b1_cast_safe_rig';
+  group.position.set(pos.x, pos.y, pos.z);
+
+  const body = new THREE.Group();
+  // Hollow heavy cast-iron safe casing (open on +Z front facing B1 Vault interior)
+  const back = new THREE.Mesh(createWorldUVBox(0.96, 1.16, 0.12, 1.2), materials.rustedIron);
+  back.position.set(0, 0.58, -0.42);
+  const left = new THREE.Mesh(createWorldUVBox(0.12, 1.16, 0.96, 1.2), materials.rustedIron);
+  left.position.set(-0.42, 0.58, 0);
+  const right = new THREE.Mesh(createWorldUVBox(0.12, 1.16, 0.96, 1.2), materials.rustedIron);
+  right.position.set(0.42, 0.58, 0);
+  const top = new THREE.Mesh(createWorldUVBox(0.96, 0.12, 0.96, 1.2), materials.rustedIron);
+  top.position.set(0, 1.1, 0);
+  const bot = new THREE.Mesh(createWorldUVBox(0.96, 0.52, 0.96, 1.2), materials.rustedIron);
+  bot.position.set(0, 0.26, 0);
+  body.add(back, left, right, top, bot);
+  mergeGroupChildrenByMaterial(body, false, false);
+  group.add(body);
+
+  // Heavy hinged vault door with brass combination dial & spoke handle
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-0.42, 0.58, 0.44);
+  const doorLeaf = new THREE.Mesh(createWorldUVBox(0.84, 0.98, 0.1, 1.2), materials.rustedIron);
+  doorLeaf.position.set(0.42, 0, 0);
+  const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 12), materials.brass);
+  dial.rotation.x = Math.PI * 0.5;
+  dial.position.set(0.56, 0.12, 0.07);
+  const handleBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.08), materials.brass);
+  handleBar.position.set(0.56, -0.14, 0.08);
+  doorPivot.add(doorLeaf, dial, handleBar);
+  mergeGroupChildrenByMaterial(doorPivot, false, false);
+  group.add(doorPivot);
+
+  tagObjectUserData(group, { interactKind: 'safe', id: 'b1_cast_safe' });
+
+  return {
+    id: 'b1_cast_safe',
+    group,
+    position: { ...pos },
+    doorPivot,
+    itemAnchorPos: { x: pos.x, y: pos.y + 0.55, z: pos.z + 0.25 },
+    opened: false,
+    openProgress: 0,
+  };
+}
+
+export function buildPlankBridgeRig(
+  pos: Vec3Like,
+  bridgeSlab: FloorSlab,
+  materials: ManorMaterialSet
+): PlankBridgeRig {
+  const group = new THREE.Group();
+  group.name = 'plank_bridge_3f_rig';
+  group.position.set(pos.x, pos.y, pos.z);
+
+  // Subtle floor ledge cleats marking where wooden_plank goes on North edge of chasm
+  const marker = new THREE.Group();
+  for (const mx of [-0.95, 0.95]) {
+    const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 0.36), materials.brass);
+    cleat.position.set(mx, 0.04, -2.25);
+    marker.add(cleat);
+  }
+  mergeGroupChildrenByMaterial(marker, false, false);
+  group.add(marker);
+
+  // Heavy weathered plank bridge deck spanning z in [-2.5, +2.5] (hidden until placed!)
+  const plankMesh = new THREE.Group();
+  const spanLen = bridgeSlab.maxZ - bridgeSlab.minZ;
+  for (const px of [-0.62, 0, 0.62]) {
+    const board = new THREE.Mesh(createWorldUVBox(0.54, 0.1, spanLen, 1.8), materials.crateWood);
+    board.position.set(px, -0.04, 0);
+    plankMesh.add(board);
+  }
+  for (const pz of [-1.8, 0, 1.8]) {
+    const cross = new THREE.Mesh(createWorldUVBox(1.88, 0.07, 0.22, 1.4), materials.darkOak);
+    cross.position.set(0, -0.1, pz);
+    plankMesh.add(cross);
+  }
+  mergeGroupChildrenByMaterial(plankMesh, false, false);
+  plankMesh.visible = false;
+  group.add(plankMesh);
+
+  tagObjectUserData(group, { interactKind: 'plank_bridge', id: 'plank_bridge_3f' });
+
+  return {
+    id: 'plank_bridge_3f',
+    group,
+    position: { ...pos },
+    plankMesh,
+    gapColliderId: 'col_3f_chasm_bridge_gate',
+    bridgeSlab: { ...bridgeSlab },
+    placed: false,
+  };
+}
+
+export function buildDisplayCaseRig(
+  pos: Vec3Like,
+  materials: ManorMaterialSet,
+  extraMaterials: THREE.Material[]
+): DisplayCaseRig {
+  const group = new THREE.Group();
+  group.name = 'display_case_2f_rig';
+  group.position.set(pos.x, pos.y, pos.z);
+
+  // Carved oak pedestal base (top at y = pos.y + 1.02)
+  const base = new THREE.Group();
+  const plinth = new THREE.Mesh(createWorldUVBox(0.96, 1.0, 0.96, 1.4), materials.darkOak);
+  plinth.position.y = 0.5;
+  const trim = new THREE.Mesh(createWorldUVBox(1.04, 0.07, 1.04, 1.4), materials.brass);
+  trim.position.y = 1.01;
+  base.add(plinth, trim);
+  mergeGroupChildrenByMaterial(base, false, false);
+  group.add(base);
+
+  // Translucent cold-tinted glass hood (hidden when shattered by Hammer/Shotgun/Crowbar!)
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xcce8fa,
+    emissive: new THREE.Color(0x3a6480),
+    emissiveIntensity: 0.35,
+    roughness: 0.12,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  extraMaterials.push(glassMat);
+
+  const glassGroup = new THREE.Group();
+  const glassBox = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.86, 0.88), glassMat);
+  glassBox.position.y = 1.47;
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.92), materials.brass);
+  cap.position.y = 1.91;
+  glassGroup.add(glassBox, cap);
+  group.add(glassGroup);
+
+  tagObjectUserData(group, { interactKind: 'display_case', id: 'display_case_2f' });
+
+  return {
+    id: 'display_case_2f',
+    group,
+    position: { ...pos },
+    glassGroup,
+    colliderId: 'col_2f_display_case',
+    itemAnchorPos: { x: pos.x, y: pos.y + 1.05, z: pos.z },
+    broken: false,
+  };
+}
+
+export function buildCourtyardExitRig(
+  pos: Vec3Like,
+  materials: ManorMaterialSet,
+  extraMaterials: THREE.Material[]
+): CourtyardExitRig {
+  const group = new THREE.Group();
+  group.name = 'courtyard_exit_gate_rig';
+  group.position.set(pos.x, pos.y, pos.z);
+
+  // Misty moonlight forest backdrop beyond the North Backyard Iron Gate (-Z)
+  const mistMat = new THREE.MeshBasicMaterial({ color: 0x6ea0c4 });
+  extraMaterials.push(mistMat);
+  const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 3.2), mistMat);
+  backdrop.position.set(0, 1.55, -0.32);
+  group.add(backdrop);
+
+  // Massive stone pillars flanking the Iron Gate + top Gothic arch beam
+  const arch = new THREE.Group();
+  for (const sx of [-1.42, 1.42]) {
+    const pillar = new THREE.Mesh(createWorldUVBox(0.36, 3.45, 0.48, 1.4), materials.stoneBrick);
+    pillar.position.set(sx, 1.72, 0);
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 6), materials.rustedIron);
+    finial.position.set(sx, 3.6, 0);
+    arch.add(pillar, finial);
+  }
+  const lintel = new THREE.Mesh(createWorldUVBox(3.15, 0.28, 0.44, 1.4), materials.stoneBrick);
+  lintel.position.set(0, 3.16, 0);
+  // Side iron winch gearbox mounted on East pillar
+  const winchBox = new THREE.Mesh(createWorldUVBox(0.38, 0.48, 0.32, 1.0), materials.rustedIron);
+  winchBox.position.set(1.52, 1.35, 0.34);
+  arch.add(lintel, winchBox);
+  mergeGroupChildrenByMaterial(arch, false, false);
+  group.add(arch);
+
+  // Winch crank wheel (spins & shows brass handle when winchRaised)
+  const winchCrankPivot = new THREE.Group();
+  winchCrankPivot.position.set(1.52, 1.35, 0.56);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.024, 6, 14), materials.brass);
+  const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.03), materials.brass);
+  winchCrankPivot.add(wheel, spoke);
+  mergeGroupChildrenByMaterial(winchCrankPivot, false, false);
+  group.add(winchCrankPivot);
+
+  // Status lantern orb above gate arch
+  const statusLightMat = new THREE.MeshStandardMaterial({
+    color: 0xff4242,
+    emissive: new THREE.Color(0xff3030),
+    emissiveIntensity: 2.2,
+    roughness: 0.2,
+  });
+  extraMaterials.push(statusLightMat);
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), statusLightMat);
+  lamp.position.set(0, 3.0, 0.28);
+  group.add(lamp);
+
+  // Twin wrought-iron spiked double gates
+  const buildHalfGate = (sign: 1 | -1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(sign * 1.24, 0, 0);
+    const leaf = new THREE.Group();
+    const w = 1.22;
+    const h = 2.95;
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.09, 0.07), materials.rustedIron);
+    topRail.position.set(-sign * w * 0.5, h - 0.14, 0);
+    const midRail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.07), materials.rustedIron);
+    midRail.position.set(-sign * w * 0.5, h * 0.48, 0);
+    const botRail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, 0.07), materials.rustedIron);
+    botRail.position.set(-sign * w * 0.5, 0.08, 0);
+    leaf.add(topRail, midRail, botRail);
+    for (let i = 0; i <= 5; i++) {
+      const bx = -sign * lerp(0.08, w - 0.06, i / 5);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, h, 6), materials.rustedIron);
+      bar.position.set(bx, h * 0.5, 0);
+      leaf.add(bar);
+    }
+    const lockBox = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.26, 0.11), materials.brass);
+    lockBox.position.set(-sign * (w - 0.14), 1.28, 0.04);
+    leaf.add(lockBox);
+    mergeGroupChildrenByMaterial(leaf, false, false);
+    pivot.add(leaf);
+    return pivot;
+  };
+  const gateLeftPivot = buildHalfGate(-1);
+  const gateRightPivot = buildHalfGate(1);
+  group.add(gateLeftPivot, gateRightPivot);
+
+  // Heavy weathered wooden cross-bar blocking the gate (smashed by Hammer / Shotgun!)
+  const woodenBarMesh = new THREE.Group();
+  const beam = new THREE.Mesh(createWorldUVBox(2.58, 0.22, 0.12, 1.4), materials.crateWood);
+  beam.position.set(0, 1.42, 0.14);
+  beam.rotation.z = 0.04;
+  woodenBarMesh.add(beam);
+  mergeGroupChildrenByMaterial(woodenBarMesh, false, false);
+  group.add(woodenBarMesh);
+
+  tagObjectUserData(group, { interactKind: 'courtyard_exit', id: 'courtyard_exit_gate' });
+
+  return {
+    id: 'courtyard_exit_gate',
+    group,
+    position: { ...pos },
+    gateLeftPivot,
+    gateRightPivot,
+    woodenBarMesh,
+    winchCrankPivot,
+    statusLightMat,
+    colliderId: 'col_courtyard_exit_blocker',
+    barBroken: false,
+    winchRaised: false,
+    gateUnlocked: false,
     exitOpened: false,
     openProgress: 0,
   };

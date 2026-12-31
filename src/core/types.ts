@@ -12,11 +12,19 @@ export type PuzzleItemId =
   | 'crowbar'
   | 'exit_key'
   | 'valve_wheel'
-  | 'cellar_key';
+  | 'cellar_key'
+  | 'hammer'
+  | 'winch_handle'
+  | 'wooden_plank'
+  | 'safe_key'
+  | 'courtyard_key'
+  | 'alarm_clock';
 
 export type ItemId = PuzzleItemId | WeaponItemId;
 
-export type EscapeEnding = 'main_exit' | 'sewer_exit';
+export type InventorySlotIndex = 0 | 1 | 2 | 3;
+
+export type EscapeEnding = 'main_exit' | 'sewer_exit' | 'courtyard_exit';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'dying' | 'dead' | 'escaped';
 
@@ -96,7 +104,11 @@ export interface ColliderBox {
     | 'secret_door'
     | 'sewer_gate'
     | 'steam_barrier'
-    | 'crawl_lintel';
+    | 'crawl_lintel'
+    | 'safe'
+    | 'display_case'
+    | 'chasm_gate'
+    | 'courtyard_exit';
   doorId?: string;
   shortcutId?: string;
 }
@@ -166,6 +178,10 @@ export interface ItemSpawnSpot {
   position: Vec3Like;
   drawerId?: string;
   requiresCrateOpen?: boolean;
+  requiresSafeOpen?: boolean;
+  requiresWellRaised?: boolean;
+  requiresPlankBridge?: boolean;
+  requiresDisplayCaseBroken?: boolean;
 }
 
 export interface WaypointNode {
@@ -205,7 +221,6 @@ export interface BreakerBoxRig {
   leverPivot: THREE.Object3D;
   fuseMesh: THREE.Object3D;
   statusLightMat: THREE.MeshStandardMaterial;
-  indicatorLight: THREE.PointLight;
 }
 
 export interface SealedCrateRig {
@@ -295,6 +310,80 @@ export interface SewerEscapeState {
   grateBroken: boolean;
 }
 
+export interface CourtyardEscapeState {
+  barBroken: boolean;
+  winchRaised: boolean;
+  gateUnlocked: boolean;
+}
+
+export interface WellRig {
+  id: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  crankPivot: THREE.Group;
+  bucketGroup: THREE.Group;
+  itemAnchorPos: Vec3Like;
+  raised: boolean;
+  raiseProgress: number;
+}
+
+export interface SafeRig {
+  id: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  doorPivot: THREE.Group;
+  itemAnchorPos: Vec3Like;
+  opened: boolean;
+  openProgress: number;
+}
+
+export interface PlankBridgeRig {
+  id: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  plankMesh: THREE.Object3D;
+  gapColliderId: string;
+  bridgeSlab: FloorSlab;
+  placed: boolean;
+}
+
+export interface DisplayCaseRig {
+  id: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  glassGroup: THREE.Group;
+  colliderId: string;
+  itemAnchorPos: Vec3Like;
+  broken: boolean;
+}
+
+export interface CourtyardExitRig {
+  id: string;
+  group: THREE.Group;
+  position: Vec3Like;
+  gateLeftPivot: THREE.Group;
+  gateRightPivot: THREE.Group;
+  woodenBarMesh: THREE.Object3D;
+  winchCrankPivot: THREE.Group;
+  statusLightMat: THREE.MeshStandardMaterial;
+  colliderId: string;
+  barBroken: boolean;
+  winchRaised: boolean;
+  gateUnlocked: boolean;
+  exitOpened: boolean;
+  openProgress: number;
+}
+
+export interface GlassHazardZone {
+  id: string;
+  floor: FloorNumber;
+  room: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export interface WorldInstance {
   root: THREE.Group;
   floorSlabs: FloorSlab[];
@@ -309,11 +398,19 @@ export interface WorldInstance {
   breakerRig: BreakerBoxRig;
   crateRig: SealedCrateRig;
   secretBookcase: SecretBookcaseRig;
+  secretDoors: SecretBookcaseRig[];
   boardedShortcuts: BoardedShortcutRig[];
   chuteRig: EscapeChuteRig;
+  chuteRigs: EscapeChuteRig[];
   steamValveRig: SteamValveRig;
   sewerGateRig: SewerGateRig;
   sewerExitRig: SewerExitRig;
+  wellRig: WellRig;
+  safeRig: SafeRig;
+  plankBridgeRig: PlankBridgeRig;
+  displayCaseRig: DisplayCaseRig;
+  courtyardExitRig: CourtyardExitRig;
+  glassHazards: GlassHazardZone[];
   update(dt: number, focusPos?: Vec3Like): void;
   setQualityProfile?(quality: GraphicsQuality): void;
   setDoorOpen(doorId: string, open: boolean): void;
@@ -322,11 +419,17 @@ export interface WorldInstance {
   setBreakerState(fuseInstalled: boolean, powerOn: boolean): void;
   setExitLockVisuals(locks: ExitLocksState, exitOpened: boolean): void;
   setBookcaseOpen(open: boolean): void;
+  setSecretDoorOpen(doorId: string, open: boolean): void;
   setBoardedBroken(shortcutId: string, broken: boolean): void;
   setSteamValveState(wheelInstalled: boolean, steamCleared: boolean): void;
   setSewerGateUnlocked(unlocked: boolean): void;
   setSewerExitState(grateBroken: boolean, opened: boolean): void;
-  triggerChuteHatch(): void;
+  setWellRaised(raised: boolean): void;
+  setSafeOpened(opened: boolean): void;
+  setPlankBridgePlaced(placed: boolean): void;
+  setDisplayCaseBroken(broken: boolean): void;
+  setCourtyardExitState(state: CourtyardEscapeState, opened: boolean): void;
+  triggerChuteHatch(chuteId?: string): void;
   getOpenShortcutIds(): Set<string>;
   resetDynamicWorld(): void;
 }
@@ -357,7 +460,12 @@ export interface SoundEvent {
     | 'sewer_gate'
     | 'crossbow_shot'
     | 'shotgun_blast'
-    | 'stalker_stunned';
+    | 'stalker_stunned'
+    | 'glass_crunch'
+    | 'alarm_ring'
+    | 'well_winch'
+    | 'safe_open'
+    | 'plank_place';
   position: Vec3Like;
   floor: FloorNumber;
   radius: number;
@@ -373,6 +481,9 @@ export interface WorldItemInstance {
   pickedUp: boolean;
   drawerId?: string;
   hiddenInCrate?: boolean;
+  hiddenInSafe?: boolean;
+  hiddenInWell?: boolean;
+  hiddenInDisplayCase?: boolean;
 }
 
 export interface InteractTarget {
@@ -388,11 +499,17 @@ export interface InteractTarget {
     | 'revive'
     | 'check_hide'
     | 'bookcase'
+    | 'secret_door'
     | 'boarded'
     | 'chute'
     | 'steam_valve'
     | 'sewer_gate'
     | 'sewer_exit'
+    | 'well'
+    | 'safe'
+    | 'plank_bridge'
+    | 'display_case'
+    | 'courtyard_exit'
     | 'crawl_tunnel';
   id: string;
   label: string;
@@ -430,8 +547,8 @@ export interface StalkerSnapshot {
 }
 
 export interface InventorySnapshot {
-  slots: [ItemId | null, ItemId | null, ItemId | null];
-  selectedIndex: 0 | 1 | 2;
+  slots: [ItemId | null, ItemId | null, ItemId | null, ItemId | null];
+  selectedIndex: InventorySlotIndex;
   selectedItem: ItemId | null;
   weaponAmmo?: Record<WeaponItemId, number>;
 }
@@ -495,6 +612,7 @@ export interface HUDStateSnapshot {
   inventory: InventorySnapshot;
   locks: ExitLocksState;
   sewerState?: SewerEscapeState;
+  courtyardState?: CourtyardEscapeState;
   coopBoltRequired?: boolean;
   escapeEnding?: EscapeEnding;
   breakerDelayRemaining?: number;
@@ -529,7 +647,6 @@ export interface HorrorAudioEngine {
   update(dt: number, player: PlayerSnapshot, stalker: StalkerSnapshot, phase: GamePhase): void;
   playPlayerFootstep(sprinting: boolean): void;
   playStalkerFootstep(stalkerPos: Vec3Like, stalkerFloor: FloorNumber, playerPos: Vec3Like, playerFloor: FloorNumber): void;
-  playFlashlightClick(): void;
   playDoorCreak(distance: number): void;
   playDrawerSlide(): void;
   playItemPickup(): void;
@@ -556,6 +673,11 @@ export interface HorrorAudioEngine {
   playSteamValveShut?(): void;
   playStalkerStunned?(): void;
   playBreakerCharge?(): void;
+  playGlassCrunch?(): void;
+  playAlarmRing?(): void;
+  playWellWinch?(): void;
+  playSafeOpen?(): void;
+  playPlankPlace?(): void;
   dispose(): void;
 }
 
@@ -572,7 +694,7 @@ export interface UICallbacks {
   onToggleShowFps?: () => void;
   onTouchModeChange?: (enabled: boolean) => void;
   onToggleMute: () => void;
-  onSelectSlot: (index: 0 | 1 | 2) => void;
+  onSelectSlot: (index: InventorySlotIndex) => void;
   onPauseGame?: () => void;
   onTouchMove?: (x: number, y: number) => void;
   onTouchLook?: (deltaYaw: number, deltaPitch: number) => void;

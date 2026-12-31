@@ -30,6 +30,30 @@ export const ITEM_SVG_ICONS: Record<ItemId, string> = {
     <circle cx="10.5" cy="16" r="4.6" stroke="currentColor" stroke-width="2.2"/>
     <path d="M15.1 16H27.5M21 16V21M25 16V20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
   </svg>`,
+  hammer: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <path d="M7 25L18.5 13.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
+    <rect x="15" y="7" width="11" height="6" rx="1.2" transform="rotate(45 15 7)" fill="currentColor"/>
+  </svg>`,
+  winch_handle: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <circle cx="9.5" cy="21" r="4" stroke="currentColor" stroke-width="2.2"/>
+    <path d="M12.5 18L22 9.5L25 12.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  wooden_plank: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <rect x="4" y="11" width="24" height="10" rx="1.5" stroke="currentColor" stroke-width="2.1" fill="currentColor" fill-opacity="0.18"/>
+    <path d="M9 11V21M23 11V21M5 16H27" stroke="currentColor" stroke-width="1.4" opacity="0.75"/>
+  </svg>`,
+  safe_key: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <rect x="6" y="11" width="9" height="10" rx="2.5" stroke="currentColor" stroke-width="2.1"/>
+    <path d="M15 16H27M21 16V21M24.8 16V19.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+  </svg>`,
+  courtyard_key: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <circle cx="10.5" cy="16" r="5" stroke="currentColor" stroke-width="2.1"/>
+    <path d="M10.5 11V21M5.5 16H15.5M15.5 16H27.5M22 16V21.5M26 16V20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>`,
+  alarm_clock: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <circle cx="16" cy="17.5" r="8" stroke="currentColor" stroke-width="2.1"/>
+    <path d="M16 13.5V17.5L19 19.5M8 9.5L11.5 7M24 9.5L20.5 7M10 24.5L8 27M22 24.5L24 27" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
   crossbow: `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
     <path d="M6 22L24 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
     <path d="M14 6C19.5 8 23.5 12 26 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>

@@ -3,15 +3,21 @@ import type {
   BoardedShortcutRig,
   BreakerBoxRig,
   ColliderBox,
+  CourtyardEscapeState,
+  CourtyardExitRig,
+  DisplayCaseRig,
   DoorObject,
   DrawerObject,
   EscapeChuteRig,
   ExitDoorRig,
   ExitLocksState,
   FloorSlab,
+  GlassHazardZone,
   GraphicsQuality,
   HideSpot,
   ItemSpawnSpot,
+  PlankBridgeRig,
+  SafeRig,
   SealedCrateRig,
   SecretBookcaseRig,
   SewerExitRig,
@@ -20,6 +26,7 @@ import type {
   SteamValveRig,
   Vec3Like,
   WaypointNode,
+  WellRig,
   WorldInstance,
 } from '../core/types.ts';
 import { clamp, lerp } from '../core/math.ts';
@@ -48,10 +55,14 @@ import {
   buildBedHideSpot,
   buildBoardedShortcutRig,
   buildBreakerBoxRig,
+  buildCourtyardExitRig,
+  buildDisplayCaseRig,
   buildDrawerObject,
   buildEscapeChuteRig,
   buildExitDoorRig,
   buildInteriorDoor,
+  buildPlankBridgeRig,
+  buildSafeRig,
   buildSealedCrateRig,
   buildSecretBookcaseRig,
   buildSewerExitRig,
@@ -59,6 +70,7 @@ import {
   buildSteamValveRig,
   buildUnderFurnitureHideSpot,
   buildWardrobeHideSpot,
+  buildWellRig,
 } from './builders/interactiveRigs.ts';
 
 export class ManorWorld implements WorldInstance {
@@ -75,11 +87,19 @@ export class ManorWorld implements WorldInstance {
   readonly breakerRig: BreakerBoxRig;
   readonly crateRig: SealedCrateRig;
   readonly secretBookcase: SecretBookcaseRig;
+  readonly secretDoors: SecretBookcaseRig[];
   readonly boardedShortcuts: BoardedShortcutRig[];
   readonly chuteRig: EscapeChuteRig;
+  readonly chuteRigs: EscapeChuteRig[];
   readonly steamValveRig: SteamValveRig;
   readonly sewerGateRig: SewerGateRig;
   readonly sewerExitRig: SewerExitRig;
+  readonly wellRig: WellRig;
+  readonly safeRig: SafeRig;
+  readonly plankBridgeRig: PlankBridgeRig;
+  readonly displayCaseRig: DisplayCaseRig;
+  readonly courtyardExitRig: CourtyardExitRig;
+  readonly glassHazards: GlassHazardZone[];
 
   private readonly textures: ManorTextureSet;
   private readonly materials: ManorMaterialSet;
@@ -122,7 +142,6 @@ export class ManorWorld implements WorldInstance {
     this.textures = createManorTextures();
     this.materials = createManorMaterials(this.textures);
 
-    // Clone mutable data arrays so each ManorWorld instance has independent state
     this.floorSlabs = layout.floorSlabs.map((s) => ({ ...s }));
     this.slopes = layout.slopes.map((s) => ({ ...s }));
     this.colliders = layout.staticColliders.map((c) => ({ ...c }));
@@ -135,10 +154,11 @@ export class ManorWorld implements WorldInstance {
       ...w,
       neighbors: [...w.neighbors],
     }));
+    this.glassHazards = layout.glassHazards.map((g) => ({ ...g }));
 
     this.colliderById = new Map(this.colliders.map((c) => [c.id, c]));
 
-    // Build merged static geometry (floors, ceilings, walls, moldings, beams, portraits, stairs, props)
+    // Build merged static geometry (0 shadow casting — cold pale Granny lighting!)
     const batcher = new StaticGeometryBatcher();
     buildStaticWorldGeometry(batcher, layout);
     this.root.add(batcher.buildMeshes(this.materials));
@@ -159,7 +179,7 @@ export class ManorWorld implements WorldInstance {
     });
     this.drawerById = new Map(this.drawers.map((d) => [d.id, d]));
 
-    // Build hiding spots (hollow slatted wardrobes, interactive gothic bed & crawl-under tables)
+    // Build hiding spots
     const bedMaterials: THREE.Material[] = [];
     this.hideSpots = layout.hideSpots.map((def) => {
       const spot =
@@ -172,11 +192,14 @@ export class ManorWorld implements WorldInstance {
       return spot;
     });
 
-    // Build key interactive puzzle rigs
+    // Stage 3 & Stage 4 interactive rig extra materials tracked for full GPU disposal
+    const rigExtraMats: THREE.Material[] = [];
+
+    // Core interactive puzzle rigs
     this.exitRig = buildExitDoorRig(layout.exitDoorPos, this.materials);
     this.root.add(this.exitRig.group);
 
-    this.breakerRig = buildBreakerBoxRig(layout.breakerBoxPos, this.materials);
+    this.breakerRig = buildBreakerBoxRig(layout.breakerBoxPos, this.materials, rigExtraMats);
     this.root.add(this.breakerRig.group);
 
     this.crateRig = buildSealedCrateRig(
@@ -186,10 +209,12 @@ export class ManorWorld implements WorldInstance {
     );
     this.root.add(this.crateRig.group);
 
-    // Stage 3 Interactive Rigs (Secret Bookcase, Boarded Shortcuts, 3F Escape Chute, B1 Steam/Gate/Sewer Exit)
-    const stage3ExtraMats: THREE.Material[] = [];
-    this.secretBookcase = buildSecretBookcaseRig(layout.secretBookcase, this.materials);
-    this.root.add(this.secretBookcase.pivot);
+    this.secretDoors = layout.secretDoors.map((def) => {
+      const rig = buildSecretBookcaseRig(def, this.materials);
+      this.root.add(rig.pivot);
+      return rig;
+    });
+    this.secretBookcase = this.secretDoors[0];
 
     this.boardedShortcuts = layout.boardedShortcuts.map((def) => {
       const rig = buildBoardedShortcutRig(def, this.materials);
@@ -197,26 +222,54 @@ export class ManorWorld implements WorldInstance {
       return rig;
     });
 
-    this.chuteRig = buildEscapeChuteRig(layout.escapeChute, this.materials, stage3ExtraMats);
-    this.root.add(this.chuteRig.group);
+    this.chuteRigs = layout.escapeChutes.map((def) => {
+      const rig = buildEscapeChuteRig(def, this.materials, rigExtraMats);
+      this.root.add(rig.group);
+      return rig;
+    });
+    this.chuteRig = this.chuteRigs[0];
 
     this.steamValveRig = buildSteamValveRig(
       layout.steamValvePos,
       layout.steamBarrierPos,
       this.materials,
-      stage3ExtraMats
+      rigExtraMats
     );
     this.root.add(this.steamValveRig.group);
 
     this.sewerGateRig = buildSewerGateRig(layout.sewerGatePos, this.materials);
     this.root.add(this.sewerGateRig.group);
 
-    this.sewerExitRig = buildSewerExitRig(layout.sewerExitPos, this.materials, stage3ExtraMats);
+    this.sewerExitRig = buildSewerExitRig(layout.sewerExitPos, this.materials, rigExtraMats);
     this.root.add(this.sewerExitRig.group);
 
-    // Animated swinging brass pendulum on 1F North Corridor Grandfather Clock
+    // Stage 4 New Rigs: Backyard Well, B1 Safe, 3F Plank Bridge, 2F Display Case, Backyard Iron Gate (Ending C)
+    this.wellRig = buildWellRig(layout.wellPos, this.materials);
+    this.root.add(this.wellRig.group);
+
+    this.safeRig = buildSafeRig(layout.safePos, this.materials);
+    this.root.add(this.safeRig.group);
+
+    this.plankBridgeRig = buildPlankBridgeRig(
+      layout.plankBridgePos,
+      layout.plankBridgeSlab,
+      this.materials
+    );
+    this.root.add(this.plankBridgeRig.group);
+
+    this.displayCaseRig = buildDisplayCaseRig(layout.displayCasePos, this.materials, rigExtraMats);
+    this.root.add(this.displayCaseRig.group);
+
+    this.courtyardExitRig = buildCourtyardExitRig(
+      layout.courtyardExitPos,
+      this.materials,
+      rigExtraMats
+    );
+    this.root.add(this.courtyardExitRig.group);
+
+    // Animated swinging brass pendulum on 1F North Foyer Grandfather Clock (-3.05, 1.72, -9.2)
     this.clockPendulumPivot = new THREE.Group();
-    this.clockPendulumPivot.position.set(0, 1.72, -9.2);
+    this.clockPendulumPivot.position.set(-3.05, 1.72, -9.2);
     const pendRod = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.72, 0.02), this.materials.brass);
     pendRod.position.y = -0.36;
     const pendBob = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 12), this.materials.brass);
@@ -226,7 +279,14 @@ export class ManorWorld implements WorldInstance {
     mergeGroupChildrenByMaterial(this.clockPendulumPivot, false, false);
     this.root.add(this.clockPendulumPivot);
 
-    // Atmospheric lighting (hemisphere + ambient + 3-slot nearest-lamp pool + halos)
+    // Pale moon disc high in the night sky above the enclosed Backyard!
+    const moonMat = new THREE.MeshBasicMaterial({ color: 0xdcebf7, fog: false });
+    rigExtraMats.push(moonMat);
+    const moonMesh = new THREE.Mesh(new THREE.CircleGeometry(2.8, 20), moonMat);
+    moonMesh.position.set(-10, 22, -48);
+    this.root.add(moonMesh);
+
+    // Cold-Pale Zero-Shadow Atmospheric Lighting
     const {
       virtualLights,
       lightPool,
@@ -251,31 +311,32 @@ export class ManorWorld implements WorldInstance {
     this.breakerLampRef = breakerLampRef;
     this.foyerBulbMat = foyerBulbMat;
     this.foyerHaloMat = foyerHaloMat;
+
     for (const door of this.doors) {
       this.syncDoorCollider(door);
     }
-    this.syncPooledLights({ x: 0, y: 1.6, z: 6.4 });
+    this.syncPooledLights({ x: 0, y: 1.6, z: 10.2 });
 
-    // Cache original bumpMaps so low-tier mobile quality can toggle expensive bump sampling cleanly
+    // Cache original bumpMaps for low-tier quality toggle
     for (const mat of Object.values(this.materials)) {
       if (mat instanceof THREE.MeshStandardMaterial && mat.bumpMap) {
         this.savedBumpMaps.set(mat, mat.bumpMap);
       }
     }
 
-    // Lightweight 1-draw-call floating dust motes across all 4 floors
+    // Floating dust motes across all 4 floors + Backyard
     const dust = createDustMotesSystem(this.textures.dustMote);
     this.dustPoints = dust.points;
     this.dustBasePositions = dust.basePositions;
     this.dustPhases = dust.phases;
     this.root.add(this.dustPoints);
 
-    this.fixtureMaterials = [...extraMaterials, ...bedMaterials, ...stage3ExtraMats, dust.material];
+    this.fixtureMaterials = [...extraMaterials, ...bedMaterials, ...rigExtraMats, dust.material];
 
-    // Configure dark atmospheric fog & background on target scene
+    // Cold-pale Granny overcast mist & slate-blue night background
     if (scene) {
-      scene.background = new THREE.Color(0x090c14);
-      scene.fog = new THREE.FogExp2(0x090c14, 0.038);
+      scene.background = new THREE.Color(0x141d26);
+      scene.fog = new THREE.FogExp2(0x141d26, 0.042);
       scene.add(this.root);
     }
   }
@@ -292,8 +353,8 @@ export class ManorWorld implements WorldInstance {
     }
     this.dustPoints.visible = quality !== 'low';
 
-    // Trim active PointLights by quality tier (visible=false removes them from PBR fragment loop!)
-    const maxActiveLights = quality === 'low' ? 1 : quality === 'medium' ? 2 : this.lightPool.length;
+    // 1 pooled cold lamp on low quality, 2 on medium/high (0 shadows across all tiers!)
+    const maxActiveLights = quality === 'low' ? 1 : this.lightPool.length;
     for (let i = 0; i < this.lightPool.length; i++) {
       this.lightPool[i].visible = i < maxActiveLights;
       if (!this.lightPool[i].visible) {
@@ -301,51 +362,39 @@ export class ManorWorld implements WorldInstance {
       }
     }
 
-    // Slightly lift hemisphere/ambient fill on low tier to compensate cleanly for disabling PMREM IBL
-    this.hemiLight.intensity = quality === 'low' ? 1.18 : 0.92;
-    this.ambientLight.intensity = quality === 'low' ? 0.5 : 0.36;
+    this.hemiLight.intensity = quality === 'low' ? 1.32 : 1.18;
+    this.ambientLight.intensity = quality === 'low' ? 0.44 : 0.34;
     this.lightSyncAccum = 99;
   }
 
   private syncPooledLights(focusPos: Vec3Like): void {
-    const activeCount =
-      this.qualityProfile === 'low' ? 1 : this.qualityProfile === 'medium' ? 2 : this.lightPool.length;
+    const activeCount = this.qualityProfile === 'low' ? 1 : this.lightPool.length;
     const lamps = this.virtualLights;
     const n = lamps.length;
 
-    // Zero-allocation selection of up to 3 nearest lamps (prioritizing the player's current floor)
     let idx0 = -1;
     let idx1 = -1;
-    let idx2 = -1;
     let s0 = Infinity;
     let s1 = Infinity;
-    let s2 = Infinity;
 
     for (let i = 0; i < n; i++) {
       const p = lamps[i].position;
       const dx = p.x - focusPos.x;
-      const dy = (p.y - focusPos.y) * 2.4;
+      const dy = (p.y - focusPos.y) * 2.5;
       const dz = p.z - focusPos.z;
       const score = dx * dx + dy * dy + dz * dz;
       if (score < s0) {
-        s2 = s1;
-        idx2 = idx1;
         s1 = s0;
         idx1 = idx0;
         s0 = score;
         idx0 = i;
       } else if (score < s1) {
-        s2 = s1;
-        idx2 = idx1;
         s1 = score;
         idx1 = i;
-      } else if (score < s2) {
-        s2 = score;
-        idx2 = i;
       }
     }
 
-    const picked = [idx0, idx1, idx2];
+    const picked = [idx0, idx1];
     for (let i = 0; i < this.lightPool.length; i++) {
       const pl = this.lightPool[i];
       const lampIdx = i < activeCount ? picked[i] : -1;
@@ -368,24 +417,22 @@ export class ManorWorld implements WorldInstance {
     const step = clamp(dt, 0, 0.1);
     this.elapsedTime += step;
 
-    // 1. Subtle eerie flickering on the 1F Foyer overhead chandelier & glow halo
     const t = this.elapsedTime;
     const flickerWave =
-      0.86 +
-      0.1 * Math.sin(t * 7.3) +
-      0.06 * Math.sin(t * 23.7) +
-      (Math.sin(t * 3.1) > 0.96 ? -0.38 : 0);
-    const bulbScale = clamp(flickerWave, 0.45, 1.08);
+      0.88 +
+      0.08 * Math.sin(t * 7.3) +
+      0.05 * Math.sin(t * 23.7) +
+      (Math.sin(t * 3.1) > 0.965 ? -0.34 : 0);
+    const bulbScale = clamp(flickerWave, 0.5, 1.06);
     this.foyerLampRef.intensityScale = bulbScale;
-    this.foyerBulbMat.emissiveIntensity = 1.8 * bulbScale;
-    this.foyerHaloMat.opacity = 0.36 * bulbScale;
+    this.foyerBulbMat.emissiveIntensity = 1.9 * bulbScale;
+    this.foyerHaloMat.opacity = 0.34 * bulbScale;
     this.lightSyncAccum += step;
     if (this.lightSyncAccum >= 0.1) {
       this.lightSyncAccum = 0;
-      this.syncPooledLights(focusPos ?? { x: 0, y: 1.6, z: 6.4 });
+      this.syncPooledLights(focusPos ?? { x: 0, y: 1.6, z: 10.2 });
     }
 
-    // 1b. Gentle slow drift for atmospheric 3D dust motes (throttled & skipped on low mobile quality)
     if (this.dustPoints.visible) {
       this.dustUpdateAccum += step;
       if (this.dustUpdateAccum >= 0.045) {
@@ -406,7 +453,6 @@ export class ManorWorld implements WorldInstance {
       }
     }
 
-    // 2. Smooth interior door swing animations & dynamic collider sync (only when actively swinging)
     const doorSpeed = 3.6;
     for (const door of this.doors) {
       const target = door.isOpen ? 1 : 0;
@@ -420,7 +466,6 @@ export class ManorWorld implements WorldInstance {
       }
     }
 
-    // 3. Smooth drawer slide animations
     const drawerSpeed = 4.2;
     for (const dr of this.drawers) {
       const target = dr.isOpen ? 1 : 0;
@@ -438,7 +483,6 @@ export class ManorWorld implements WorldInstance {
       }
     }
 
-    // 4. Sealed crate lid animation when pried open
     const crateTarget = this.crateOpened ? 1 : 0;
     if (this.crateOpenProgress !== crateTarget) {
       const delta = crateTarget - this.crateOpenProgress;
@@ -450,7 +494,6 @@ export class ManorWorld implements WorldInstance {
       this.applyCrateLidPose(this.crateOpenProgress);
     }
 
-    // 5. Breaker lever throw animation
     const leverTarget = this.breakerPowerOn ? 1 : 0;
     if (this.breakerLeverProgress !== leverTarget) {
       const delta = leverTarget - this.breakerLeverProgress;
@@ -462,7 +505,6 @@ export class ManorWorld implements WorldInstance {
       this.breakerRig.leverPivot.rotation.x = lerp(0.65, -0.65, smoothstep(this.breakerLeverProgress));
     }
 
-    // 6. Main exit electric shutter roll-up animation
     const shutterTarget = this.exitShutterTarget ? 1 : 0;
     if (this.exitShutterProgress !== shutterTarget) {
       const delta = shutterTarget - this.exitShutterProgress;
@@ -474,7 +516,6 @@ export class ManorWorld implements WorldInstance {
       this.applyShutterPose(this.exitShutterProgress);
     }
 
-    // 7. Main exit door swing animation
     const exitTarget = this.exitDoorOpened ? 1 : 0;
     if (this.exitDoorProgress !== exitTarget) {
       const delta = exitTarget - this.exitDoorProgress;
@@ -486,29 +527,33 @@ export class ManorWorld implements WorldInstance {
       this.exitRig.doorPivot.rotation.y = lerp(0, -1.45, smoothstep(this.exitDoorProgress));
     }
 
-    // 8. Stage 3 Dynamic Animations: Clock Pendulum, Secret Bookcase, Chute Hatch, B1 Steam/Gate/Sewer Exit
     this.clockPendulumPivot.rotation.z = Math.sin(t * 2.15) * 0.22;
 
-    const bcTarget = this.secretBookcase.isOpen ? 1 : 0;
-    if (this.secretBookcase.openProgress !== bcTarget) {
-      const delta = bcTarget - this.secretBookcase.openProgress;
-      const maxMove = 2.0 * step;
-      this.secretBookcase.openProgress =
-        Math.abs(delta) <= maxMove
-          ? bcTarget
-          : this.secretBookcase.openProgress + Math.sign(delta) * maxMove;
-      this.secretBookcase.pivot.rotation.y = lerp(0, 1.78, smoothstep(this.secretBookcase.openProgress));
-      const col = this.colliderById.get(this.secretBookcase.colliderId);
-      if (col) {
-        const solid = this.secretBookcase.openProgress < 0.45;
-        col.enabled = solid;
-        col.blocksVision = solid;
+    // All 3 Secret Doors (2F Bookcase, 1F Fireplace, 2F Wardrobe Wall Cavity)
+    for (const sd of this.secretDoors) {
+      const target = sd.isOpen ? 1 : 0;
+      if (sd.openProgress !== target) {
+        const delta = target - sd.openProgress;
+        const maxMove = 2.2 * step;
+        sd.openProgress =
+          Math.abs(delta) <= maxMove ? target : sd.openProgress + Math.sign(delta) * maxMove;
+        const closedYaw = (sd.pivot.userData.closedYaw as number) ?? 0;
+        const openDelta = (sd.pivot.userData.openYawDelta as number) ?? 1.52;
+        sd.pivot.rotation.y = lerp(closedYaw, closedYaw + openDelta, smoothstep(sd.openProgress));
+        const col = this.colliderById.get(sd.colliderId);
+        if (col) {
+          const solid = sd.openProgress < 0.45;
+          col.enabled = solid;
+          col.blocksVision = solid;
+        }
       }
     }
 
-    if (this.chuteRig.hatchProgress > 0) {
-      this.chuteRig.hatchProgress = Math.max(0, this.chuteRig.hatchProgress - step * 1.4);
-      this.chuteRig.hatchPivot.rotation.x = -1.35 * smoothstep(this.chuteRig.hatchProgress);
+    for (const chute of this.chuteRigs) {
+      if (chute.hatchProgress > 0) {
+        chute.hatchProgress = Math.max(0, chute.hatchProgress - step * 1.4);
+        chute.hatchPivot.rotation.x = -1.35 * smoothstep(chute.hatchProgress);
+      }
     }
 
     if (this.steamValveRig.wheelInstalled) {
@@ -542,7 +587,7 @@ export class ManorWorld implements WorldInstance {
         Math.abs(delta) <= maxMove
           ? sgTarget
           : this.sewerGateRig.openProgress + Math.sign(delta) * maxMove;
-      this.sewerGateRig.pivot.rotation.y = lerp(0, 1.65, smoothstep(this.sewerGateRig.openProgress));
+      this.sewerGateRig.pivot.rotation.y = lerp(0, 1.55, smoothstep(this.sewerGateRig.openProgress));
     }
 
     const seTarget = this.sewerExitRig.grateBroken ? 1 : 0;
@@ -554,6 +599,51 @@ export class ManorWorld implements WorldInstance {
           ? seTarget
           : this.sewerExitRig.openProgress + Math.sign(delta) * maxMove;
       this.sewerExitRig.gratePivot.rotation.y = lerp(0, -1.55, smoothstep(this.sewerExitRig.openProgress));
+    }
+
+    // Stage 4 animations: Backyard Well hoist, B1 Safe door, Courtyard Iron Escape Gates
+    const wellTarget = this.wellRig.raised ? 1 : 0;
+    if (this.wellRig.raiseProgress !== wellTarget) {
+      const delta = wellTarget - this.wellRig.raiseProgress;
+      const maxMove = 1.6 * step;
+      this.wellRig.raiseProgress =
+        Math.abs(delta) <= maxMove
+          ? wellTarget
+          : this.wellRig.raiseProgress + Math.sign(delta) * maxMove;
+      const e = smoothstep(this.wellRig.raiseProgress);
+      this.wellRig.bucketGroup.position.y = lerp(-0.35, 0.92, e);
+      this.wellRig.crankPivot.rotation.x = e * Math.PI * 5.0;
+    }
+
+    const safeTarget = this.safeRig.opened ? 1 : 0;
+    if (this.safeRig.openProgress !== safeTarget) {
+      const delta = safeTarget - this.safeRig.openProgress;
+      const maxMove = 2.4 * step;
+      this.safeRig.openProgress =
+        Math.abs(delta) <= maxMove
+          ? safeTarget
+          : this.safeRig.openProgress + Math.sign(delta) * maxMove;
+      this.safeRig.doorPivot.rotation.y = lerp(0, -1.72, smoothstep(this.safeRig.openProgress));
+    }
+
+    const cyTarget = this.courtyardExitRig.exitOpened ? 1 : 0;
+    if (this.courtyardExitRig.openProgress !== cyTarget) {
+      const delta = cyTarget - this.courtyardExitRig.openProgress;
+      const maxMove = 1.6 * step;
+      this.courtyardExitRig.openProgress =
+        Math.abs(delta) <= maxMove
+          ? cyTarget
+          : this.courtyardExitRig.openProgress + Math.sign(delta) * maxMove;
+      const e = smoothstep(this.courtyardExitRig.openProgress);
+      this.courtyardExitRig.gateLeftPivot.rotation.y = lerp(0, 1.48, e);
+      this.courtyardExitRig.gateRightPivot.rotation.y = lerp(0, -1.48, e);
+    }
+    if (this.courtyardExitRig.winchRaised) {
+      this.courtyardExitRig.winchCrankPivot.rotation.z = lerp(
+        this.courtyardExitRig.winchCrankPivot.rotation.z,
+        Math.PI * 3.0,
+        clamp(step * 4.0, 0, 1)
+      );
     }
   }
 
@@ -578,7 +668,6 @@ export class ManorWorld implements WorldInstance {
       this.exitRig.shutterOpenY,
       e
     );
-    // Compress vertically as the shutter retracts into the overhead drum so it never pokes into 2F
     this.exitRig.shutterMesh.scale.y = lerp(1.0, 0.14, e);
   }
 
@@ -608,18 +697,15 @@ export class ManorWorld implements WorldInstance {
     if (powerOn) {
       this.breakerRig.statusLightMat.color.setHex(0x28e868);
       this.breakerRig.statusLightMat.emissive.setHex(0x22e864);
-      this.breakerRig.indicatorLight.color.setHex(0x2ae86a);
       this.breakerLampRef.color = 0x2ae86a;
     } else if (fuseInstalled) {
       this.breakerRig.statusLightMat.color.setHex(0xf0b830);
       this.breakerRig.statusLightMat.emissive.setHex(0xeeaa22);
-      this.breakerRig.indicatorLight.color.setHex(0xf0a828);
       this.breakerLampRef.color = 0xf0a828;
     } else {
-      this.breakerRig.statusLightMat.color.setHex(0xff2626);
-      this.breakerRig.statusLightMat.emissive.setHex(0xff2222);
-      this.breakerRig.indicatorLight.color.setHex(0xff2626);
-      this.breakerLampRef.color = 0xff2626;
+      this.breakerRig.statusLightMat.color.setHex(0xff3b3b);
+      this.breakerRig.statusLightMat.emissive.setHex(0xff2828);
+      this.breakerLampRef.color = 0xff3b3b;
     }
   }
 
@@ -628,7 +714,6 @@ export class ManorWorld implements WorldInstance {
     this.exitRig.chainGroup.visible = !locks.chainCut;
     this.exitDoorOpened = exitOpened;
 
-    // Update shutter power LED
     if (locks.shutterOpen) {
       this.exitRig.shutterLightMat.color.setHex(0x22ee66);
       this.exitRig.shutterLightMat.emissive.setHex(0x22ee66);
@@ -637,7 +722,6 @@ export class ManorWorld implements WorldInstance {
       this.exitRig.shutterLightMat.emissive.setHex(0xff2222);
     }
 
-    // Update main lock cylinder LED
     if (locks.mainUnlocked) {
       this.exitRig.lockLightMat.color.setHex(0x22ee66);
       this.exitRig.lockLightMat.emissive.setHex(0x22ee66);
@@ -646,8 +730,7 @@ export class ManorWorld implements WorldInstance {
       this.exitRig.lockLightMat.emissive.setHex(0xff2a22);
     }
 
-    // Disable exit collider once main exit door opens
-    const exitCol = this.colliderById.get('col_exit_door');
+    const exitCol = this.colliderById.get('col_exit_door_blocker');
     if (exitCol) {
       exitCol.enabled = !exitOpened;
       exitCol.blocksVision = !exitOpened;
@@ -655,9 +738,15 @@ export class ManorWorld implements WorldInstance {
   }
 
   setBookcaseOpen(open: boolean): void {
-    this.secretBookcase.isOpen = open;
-    const col = this.colliderById.get(this.secretBookcase.colliderId);
-    if (col && open && this.secretBookcase.openProgress >= 0.45) {
+    this.setSecretDoorOpen(this.secretBookcase.id, open);
+  }
+
+  setSecretDoorOpen(doorId: string, open: boolean): void {
+    const sd = this.secretDoors.find((d) => d.id === doorId);
+    if (!sd) return;
+    sd.isOpen = open;
+    const col = this.colliderById.get(sd.colliderId);
+    if (col && open && sd.openProgress >= 0.45) {
       col.enabled = false;
       col.blocksVision = false;
     }
@@ -671,7 +760,7 @@ export class ManorWorld implements WorldInstance {
     const col = this.colliderById.get(rig.colliderId);
     if (col) {
       col.enabled = !broken;
-      col.blocksVision = false;
+      col.blocksVision = !broken;
     }
   }
 
@@ -720,17 +809,75 @@ export class ManorWorld implements WorldInstance {
     }
   }
 
-  triggerChuteHatch(): void {
-    this.chuteRig.hatchProgress = 1.0;
-    this.chuteRig.hatchPivot.rotation.x = -1.35;
+  setWellRaised(raised: boolean): void {
+    this.wellRig.raised = raised;
+  }
+
+  setSafeOpened(opened: boolean): void {
+    this.safeRig.opened = opened;
+  }
+
+  setPlankBridgePlaced(placed: boolean): void {
+    this.plankBridgeRig.placed = placed;
+    this.plankBridgeRig.plankMesh.visible = placed;
+    const gapCol = this.colliderById.get(this.plankBridgeRig.gapColliderId);
+    if (gapCol) {
+      gapCol.enabled = !placed;
+    }
+    const slabIdx = this.floorSlabs.findIndex((s) => s.id === this.plankBridgeRig.bridgeSlab.id);
+    if (placed && slabIdx === -1) {
+      this.floorSlabs.push({ ...this.plankBridgeRig.bridgeSlab });
+    } else if (!placed && slabIdx !== -1) {
+      this.floorSlabs.splice(slabIdx, 1);
+    }
+  }
+
+  setDisplayCaseBroken(broken: boolean): void {
+    this.displayCaseRig.broken = broken;
+    this.displayCaseRig.glassGroup.visible = !broken;
+  }
+
+  setCourtyardExitState(state: CourtyardEscapeState, opened: boolean): void {
+    this.courtyardExitRig.barBroken = state.barBroken;
+    this.courtyardExitRig.winchRaised = state.winchRaised;
+    this.courtyardExitRig.gateUnlocked = state.gateUnlocked;
+    this.courtyardExitRig.exitOpened = opened;
+    this.courtyardExitRig.woodenBarMesh.visible = !state.barBroken;
+
+    const col = this.colliderById.get(this.courtyardExitRig.colliderId);
+    if (col) {
+      col.enabled = !opened;
+    }
+    if (state.barBroken && state.winchRaised && state.gateUnlocked) {
+      this.courtyardExitRig.statusLightMat.color.setHex(0x38f29e);
+      this.courtyardExitRig.statusLightMat.emissive.setHex(0x2ce890);
+    } else if (state.barBroken || state.winchRaised || state.gateUnlocked) {
+      this.courtyardExitRig.statusLightMat.color.setHex(0xf0b838);
+      this.courtyardExitRig.statusLightMat.emissive.setHex(0xe8a824);
+    } else {
+      this.courtyardExitRig.statusLightMat.color.setHex(0xff4242);
+      this.courtyardExitRig.statusLightMat.emissive.setHex(0xff3030);
+    }
+  }
+
+  triggerChuteHatch(chuteId?: string): void {
+    const target =
+      (chuteId ? this.chuteRigs.find((c) => c.id === chuteId) : null) ?? this.chuteRig;
+    target.hatchProgress = 1.0;
+    target.hatchPivot.rotation.x = -1.35;
   }
 
   getOpenShortcutIds(): Set<string> {
     const ids = new Set<string>();
-    if (this.secretBookcase.isOpen) ids.add(this.secretBookcase.id);
+    for (const sd of this.secretDoors) {
+      if (sd.isOpen) ids.add(sd.id);
+    }
     for (const b of this.boardedShortcuts) {
       if (b.broken) ids.add(b.id);
     }
+    if (this.steamValveRig.steamCleared) ids.add('steam_valve_b1');
+    if (this.sewerGateRig.unlocked) ids.add('sewer_gate_b1');
+    if (this.plankBridgeRig.placed) ids.add('plank_bridge_3f');
     return ids;
   }
 
@@ -776,22 +923,26 @@ export class ManorWorld implements WorldInstance {
       false
     );
 
-    // Reset Stage 3 dynamic mechanisms
-    this.secretBookcase.isOpen = false;
-    this.secretBookcase.openProgress = 0;
-    this.secretBookcase.pivot.rotation.y = 0;
-    const bcCol = this.colliderById.get(this.secretBookcase.colliderId);
-    if (bcCol) {
-      bcCol.enabled = true;
-      bcCol.blocksVision = true;
+    for (const sd of this.secretDoors) {
+      sd.isOpen = false;
+      sd.openProgress = 0;
+      const closedYaw = (sd.pivot.userData.closedYaw as number) ?? 0;
+      sd.pivot.rotation.y = closedYaw;
+      const col = this.colliderById.get(sd.colliderId);
+      if (col) {
+        col.enabled = true;
+        col.blocksVision = true;
+      }
     }
 
     for (const b of this.boardedShortcuts) {
       this.setBoardedBroken(b.id, false);
     }
 
-    this.chuteRig.hatchProgress = 0;
-    this.chuteRig.hatchPivot.rotation.x = 0;
+    for (const chute of this.chuteRigs) {
+      chute.hatchProgress = 0;
+      chute.hatchPivot.rotation.x = 0;
+    }
 
     this.steamValveRig.turnProgress = 0;
     this.steamValveRig.wheelPivot.rotation.x = 0;
@@ -804,6 +955,25 @@ export class ManorWorld implements WorldInstance {
     this.sewerExitRig.openProgress = 0;
     this.sewerExitRig.gratePivot.rotation.y = 0;
     this.setSewerExitState(false, false);
+
+    // Reset Stage 4 mechanisms
+    this.wellRig.raiseProgress = 0;
+    this.wellRig.bucketGroup.position.y = -0.35;
+    this.wellRig.crankPivot.rotation.x = 0;
+    this.setWellRaised(false);
+
+    this.safeRig.openProgress = 0;
+    this.safeRig.doorPivot.rotation.y = 0;
+    this.setSafeOpened(false);
+
+    this.setPlankBridgePlaced(false);
+    this.setDisplayCaseBroken(false);
+
+    this.courtyardExitRig.openProgress = 0;
+    this.courtyardExitRig.gateLeftPivot.rotation.y = 0;
+    this.courtyardExitRig.gateRightPivot.rotation.y = 0;
+    this.courtyardExitRig.winchCrankPivot.rotation.z = 0;
+    this.setCourtyardExitState({ barBroken: false, winchRaised: false, gateUnlocked: false }, false);
   }
 
   dispose(): void {
@@ -828,4 +998,3 @@ export class ManorWorld implements WorldInstance {
 export function createManorWorld(scene?: THREE.Scene): ManorWorld {
   return new ManorWorld(scene);
 }
-

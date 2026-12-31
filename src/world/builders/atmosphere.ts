@@ -10,12 +10,11 @@ export function createDustMotesSystem(dustTex: THREE.CanvasTexture): {
   phases: Float32Array;
   material: THREE.PointsMaterial;
 } {
-  const count = 240;
+  const count = 260;
   const positions = new Float32Array(count * 3);
   const basePositions = new Float32Array(count * 3);
   const phases = new Float32Array(count);
 
-  // Deterministic pseudo-random distribution across 1F, 2F, and 3F interiors
   let seed = 424299;
   const rand = (): number => {
     seed = (seed + 0x6d2b79f5) >>> 0;
@@ -27,9 +26,9 @@ export function createDustMotesSystem(dustTex: THREE.CanvasTexture): {
   for (let i = 0; i < count; i++) {
     const floorIdx = i % 4; // B1 (-4), 1F (0), 2F (4), 3F (8)
     const floorY = (floorIdx - 1) * FLOOR_HEIGHT;
-    const x = -11.2 + rand() * 22.4;
+    const x = -17.0 + rand() * 34.0;
     const y = floorY + 0.45 + rand() * 3.1;
-    const z = -9.2 + rand() * 18.4;
+    const z = floorIdx === 1 ? -17.2 + rand() * 30.4 : -9.2 + rand() * 22.4;
 
     basePositions[i * 3] = x;
     basePositions[i * 3 + 1] = y;
@@ -45,11 +44,11 @@ export function createDustMotesSystem(dustTex: THREE.CanvasTexture): {
 
   const material = new THREE.PointsMaterial({
     map: dustTex,
-    color: 0xe6dac4,
-    size: 0.085,
+    color: 0xcfe2f5,
+    size: 0.088,
     sizeAttenuation: true,
     transparent: true,
-    opacity: 0.3,
+    opacity: 0.28,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -71,6 +70,12 @@ export interface VirtualLampLight {
   decay: number;
 }
 
+/**
+ * Granny-inspired Cold-Pale Zero-Shadow Lighting Rig:
+ * - ZERO shadow-casting lights across the entire scene (eliminates GPU Shadow Pass for 60 FPS!)
+ * - Cold overcast blue-white HemisphereLight + subtle raking no-shadow DirectionalLight for
+ *   crisp wall-face shading contrast + compact 2-slot dynamic cold-white PointLight pool.
+ */
 export function addAtmosphericLights(
   root: THREE.Group,
   materials: ManorMaterialSet,
@@ -90,18 +95,25 @@ export function addAtmosphericLights(
   const extraMaterials: THREE.Material[] = [];
   const virtualLights: VirtualLampLight[] = [];
 
-  // Cool gothic moonlight Hemisphere + Ambient fill (Three.js r172 calibrated, zero shadows)
-  const hemi = new THREE.HemisphereLight(0x7086b0, 0x2c2520, 0.92);
+  // 1. Cold pale overcast HemisphereLight (sky cold pale blue-white vs dark charcoal floor bounce)
+  const hemi = new THREE.HemisphereLight(0xc2d5e8, 0x222b36, 1.18);
   root.add(hemi);
 
-  const ambient = new THREE.AmbientLight(0x283349, 0.36);
+  // 2. Subtle raking moonlight DirectionalLight (castShadow = false) so X/Z wall planes read with 3D depth
+  const moonDir = new THREE.DirectionalLight(0xd4e5f7, 0.44);
+  moonDir.position.set(-16, 26, -20);
+  moonDir.castShadow = false;
+  root.add(moonDir);
+
+  // 3. Soft cold slate ambient base so shadows remain creepy yet readable without any flashlight
+  const ambient = new THREE.AmbientLight(0x3a4a5c, 0.34);
   root.add(ambient);
 
-  // Fixed 3-slot dynamic PointLight pool: always lights the 3 closest lamps to the player's
-  // position/floor without ever recompiling shaders (cuts PBR fragment light loop by >60%!).
+  // 4. Compact 2-slot dynamic PointLight pool (castShadow = false!) — together with player's
+  //    soft local cold fill light, total active PointLights stay <= 3 across the entire 36x32m estate!
   const lightPool: THREE.PointLight[] = [];
-  for (let i = 0; i < 3; i++) {
-    const pl = new THREE.PointLight(0xffb870, 0, 16, 1.4);
+  for (let i = 0; i < 2; i++) {
+    const pl = new THREE.PointLight(0xd2e4f5, 0, 18, 1.35);
     pl.castShadow = false;
     pl.name = `pooled_room_light_${i}`;
     root.add(pl);
@@ -152,7 +164,6 @@ export function addAtmosphericLights(
     const drop = Math.max(0.24, ceilingY - lightY);
     const cordLen = Math.max(0.12, drop - 0.12);
 
-    // Sculpted ceiling canopy rosette
     const canopy = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.08, 0.05, 10),
       materials.rustedIron
@@ -168,26 +179,13 @@ export function addAtmosphericLights(
     fixture.add(cord);
 
     if (withChandelierRing) {
-      // Vintage wrought-iron chandelier ring & brass finial accents for 1F grand hall & foyer
       const hoop = new THREE.Mesh(
-        new THREE.TorusGeometry(0.36, 0.018, 6, 16),
+        new THREE.TorusGeometry(0.4, 0.018, 6, 16),
         materials.rustedIron
       );
       hoop.rotation.x = Math.PI * 0.5;
       hoop.position.y = -cordLen + 0.02;
       fixture.add(hoop);
-
-      for (let spoke = 0; spoke < 4; spoke++) {
-        const ang = (spoke * Math.PI) / 2;
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.016, 0.016), materials.rustedIron);
-        arm.position.set(Math.cos(ang) * 0.18, -cordLen + 0.02, Math.sin(ang) * 0.18);
-        arm.rotation.y = -ang;
-        fixture.add(arm);
-
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.018, 0.055, 6), materials.brass);
-        cap.position.set(Math.cos(ang) * 0.36, -cordLen + 0.05, Math.sin(ang) * 0.36);
-        fixture.add(cap);
-      }
     }
 
     if (withShade) {
@@ -204,15 +202,14 @@ export function addAtmosphericLights(
     const bulbMat = new THREE.MeshStandardMaterial({
       color: bulbColor,
       emissive: new THREE.Color(bulbEmissive),
-      emissiveIntensity: 2.0,
+      emissiveIntensity: 2.1,
       roughness: 0.2,
     });
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), bulbMat);
     bulb.position.y = -cordLen - 0.05;
     fixture.add(bulb);
 
-    // Subtle soft volumetric bloom halo around lit filament
-    const { sprite: halo, mat: haloMat } = makeHaloSprite(lightColor, 0.95, 0.36);
+    const { sprite: halo, mat: haloMat } = makeHaloSprite(lightColor, 0.95, 0.34);
     halo.position.y = -cordLen - 0.05;
     fixture.add(halo);
 
@@ -232,265 +229,170 @@ export function addAtmosphericLights(
     return { lamp, bulbMat, haloMat };
   };
 
-  const addWallSconceVisual = (
-    name: string,
-    wallX: number,
-    y: number,
-    z: number,
-    inwardSign: 1 | -1,
-    glassColor: number,
-    glassEmissive: number
-  ): void => {
-    const sconce = new THREE.Group();
-    sconce.name = name;
-    sconce.position.set(wallX, y, z);
-
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.3, 0.15), materials.rustedIron);
-    sconce.add(plate);
-
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, 0.04), materials.rustedIron);
-    arm.position.set(inwardSign * 0.07, -0.02, 0);
-    sconce.add(arm);
-
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.06, 8), materials.rustedIron);
-    cap.position.set(inwardSign * 0.12, 0.175, 0);
-    sconce.add(cap);
-
-    mergeGroupChildrenByMaterial(sconce, false, false);
-
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: glassColor,
-      emissive: new THREE.Color(glassEmissive),
-      emissiveIntensity: 2.2,
-      roughness: 0.22,
-    });
-    extraMaterials.push(glassMat);
-
-    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.048, 0.18, 10), glassMat);
-    glass.position.set(inwardSign * 0.12, 0.06, 0);
-    sconce.add(glass);
-
-    const { sprite: halo, mat: haloMat } = makeHaloSprite(glassEmissive, 0.78, 0.34);
-    halo.position.set(inwardSign * 0.14, 0.06, 0);
-    sconce.add(halo);
-    extraMaterials.push(haloMat);
-
-    root.add(sconce);
-  };
-
-  // 1. 1F Foyer overhead flickering warm chandelier over Main Exit at (0, 3.12, 8.15)
+  // === 1F Cold Pale Ceiling Lamps ===
   const {
     lamp: foyerLampRef,
     bulbMat: foyerBulbMat,
     haloMat: foyerHaloMat,
-  } = addCeilingLamp(
-    'lamp_1f_foyer',
-    0.0,
-    3.8,
-    3.12,
-    8.15,
-    0xffb870,
-    10.5,
-    16,
-    1.4,
-    0xffd39a,
-    0xffa952,
-    true,
-    true
-  );
+  } = addCeilingLamp('lamp_1f_foyer', 0.0, 3.8, 3.12, 11.2, 0xd4e6f7, 11.5, 19, 1.35, 0xeef6ff, 0xc4ddf5, true, true);
 
-  // 2. 1F Central Hall dim wrought-iron chandelier at (0, 3.3, -1.8)
-  const hallLamp = addCeilingLamp(
-    'lamp_1f_central_hall',
-    0.0,
-    3.8,
-    3.3,
-    -1.8,
-    0xdd9f60,
-    10.5,
-    15.5,
-    1.4,
-    0xf2c995,
-    0xdd9f60,
-    true,
-    true
-  );
-  extraMaterials.push(hallLamp.bulbMat, hallLamp.haloMat);
-
-  // 3. 1F Kitchen dim overhead bulb at (-8.0, 3.3, 4.0)
-  const kitchenLamp = addCeilingLamp(
-    'lamp_1f_kitchen',
-    -8.0,
-    3.8,
-    3.3,
-    4.0,
-    0xd8a872,
-    9.5,
-    14,
-    1.4,
-    0xf0cca0,
-    0xd8a872,
-    true
-  );
-  extraMaterials.push(kitchenLamp.bulbMat, kitchenLamp.haloMat);
-
-  // 4. 1F->2F Stairwell amber sconce at (6.5, 3.25, -1.2)
-  virtualLights.push({
-    id: 'stair_1f_2f',
-    position: { x: 6.5, y: 3.25, z: -1.2 },
-    color: 0xe89b52,
-    baseIntensity: 13.0,
-    intensityScale: 1.0,
-    distance: 16,
-    decay: 1.4,
+  // Batch all 19 non-flickering ceiling lamp fixtures & cold-white bulbs into 2 merged draw calls!
+  const batchedLampFixtures = new THREE.Group();
+  batchedLampFixtures.name = 'batched_ceiling_lamps';
+  const sharedColdBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xeaf5ff,
+    emissive: new THREE.Color(0xc2dcf4),
+    emissiveIntensity: 2.0,
+    roughness: 0.2,
   });
-  addWallSconceVisual('sconce_1f_2f_stair', 7.86, 3.2, -1.2, -1, 0xffd29a, 0xe89b52);
+  extraMaterials.push(sharedColdBulbMat);
 
-  // 5. 2F->3F Stairwell amber sconce at (-6.5, 7.2, -2.2)
-  virtualLights.push({
-    id: 'stair_2f_3f',
-    position: { x: -6.5, y: 7.2, z: -2.2 },
-    color: 0xe09658,
-    baseIntensity: 13.0,
-    intensityScale: 1.0,
-    distance: 16,
-    decay: 1.4,
-  });
-  addWallSconceVisual('sconce_2f_3f_stair', -7.86, 7.2, -2.2, 1, 0xffcc94, 0xe09658);
+  const extraLamps: Array<[string, number, number, number, number, number, number, number, boolean]> = [
+    ['lamp_1f_central_hall', 0.0, 3.8, 3.25, -1.5, 0xc6dcf0, 11.0, 19, true],
+    ['lamp_1f_dining', -12.4, 3.8, 3.25, -4.5, 0xbcd2e6, 9.5, 16, false],
+    ['lamp_1f_kitchen', -14.0, 3.8, 3.25, 8.2, 0xcadff2, 10.0, 16, false],
+    ['lamp_1f_chapel', 14.0, 3.8, 3.25, -4.2, 0xb0cde6, 10.0, 16, false],
+    ['lamp_1f_garage', 13.6, 3.8, 3.25, 7.6, 0xc8dced, 10.5, 16, false],
+    // 2F
+    ['lamp_2f_gallery', 0.0, 7.8, 7.2, 1.2, 0xc6dcf2, 11.5, 19, true],
+    ['lamp_2f_master', -14.0, 7.8, 7.2, 8.2, 0xbcd0e6, 9.5, 16, false],
+    ['lamp_2f_nursery', -14.0, 7.8, 7.2, -4.2, 0xb2c8e0, 9.0, 15, false],
+    ['lamp_2f_study', 12.6, 7.8, 7.2, 7.4, 0xc4d8ec, 10.0, 16, false],
+    ['lamp_2f_trophy', 14.5, 7.8, 7.2, -4.2, 0xcce2f0, 10.0, 16, false],
+    // 3F
+    ['lamp_3f_west', -11.5, 11.6, 10.8, 1.5, 0xc2d6e8, 10.5, 18, false],
+    ['lamp_3f_bridge', 0.6, 11.6, 10.8, -2.5, 0xbcd2e6, 10.0, 17, false],
+    ['lamp_3f_east', 12.5, 11.6, 10.8, 3.0, 0xcce0f0, 11.0, 18, false],
+    // B1
+    ['lamp_b1_crypt', -1.8, -0.2, -0.8, 0.8, 0xa8c4d9, 10.0, 17, false],
+    ['lamp_b1_dungeon', -13.0, -0.2, -0.8, -4.0, 0x9bb8cf, 9.5, 16, false],
+    ['lamp_b1_laundry', -13.0, -0.2, -0.8, 8.0, 0xa4c0d6, 9.5, 16, false],
+    ['lamp_b1_vault', -2.0, -0.2, -0.8, -6.0, 0xb8d4e8, 10.0, 15, false],
+    ['lamp_b1_boiler', 11.0, -0.2, -0.8, -4.2, 0xbcd2e0, 10.5, 17, false],
+    ['lamp_b1_coal', 11.8, -0.2, -0.8, 8.0, 0xa8c2d6, 9.5, 16, false],
+  ];
 
-  // 6. 2F Central Gallery cool moonlit lamp at (0, 7.2, 2.0)
-  const galleryLamp = addCeilingLamp(
-    'lamp_2f_gallery',
-    0.0,
-    7.8,
-    7.2,
-    2.0,
-    0x7d96c4,
-    10.5,
-    16,
-    1.4,
-    0xc4d8fa,
-    0x7d96c4,
-    false,
-    true
-  );
-  extraMaterials.push(galleryLamp.bulbMat, galleryLamp.haloMat);
+  for (const [id, x, cy, ly, z, col, inten, dist, ring] of extraLamps) {
+    const drop = Math.max(0.24, cy - ly);
+    const cordLen = Math.max(0.12, drop - 0.12);
 
-  // 7. 3F Attic Tool Area warm worklamp at (8.2, 10.8, 5.5)
-  const atticLamp = addCeilingLamp(
-    'lamp_3f_attic_worklamp',
-    8.2,
-    11.6,
-    10.8,
-    5.5,
-    0xe0a862,
-    11.5,
-    15,
-    1.4,
-    0xf5d09c,
-    0xe0a862,
-    true
-  );
-  extraMaterials.push(atticLamp.bulbMat, atticLamp.haloMat);
+    const canopy = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.08, 0.05, 8),
+      materials.rustedIron
+    );
+    canopy.position.set(x, cy - 0.025, z);
+    batchedLampFixtures.add(canopy);
 
-  // 8. 3F Breaker indicator pooled light
+    const cord = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, cordLen, 5),
+      materials.rustedIron
+    );
+    cord.position.set(x, cy - cordLen * 0.5, z);
+    batchedLampFixtures.add(cord);
+
+    if (ring) {
+      const hoop = new THREE.Mesh(
+        new THREE.TorusGeometry(0.4, 0.018, 6, 14),
+        materials.rustedIron
+      );
+      hoop.rotation.x = Math.PI * 0.5;
+      hoop.position.set(x, cy - cordLen + 0.02, z);
+      batchedLampFixtures.add(hoop);
+    }
+
+    const shade = new THREE.Mesh(
+      new THREE.ConeGeometry(0.24, 0.14, 8, 1, true),
+      materials.rustedIron
+    );
+    shade.position.set(x, cy - cordLen + 0.01, z);
+    batchedLampFixtures.add(shade);
+
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.052, 7, 5), sharedColdBulbMat);
+    bulb.position.set(x, cy - cordLen - 0.05, z);
+    batchedLampFixtures.add(bulb);
+
+    // Keep soft additive halo sprite only on hero chandelier lamps to stay lean on draw calls
+    if (ring) {
+      const { sprite: halo, mat: haloMat } = makeHaloSprite(col, 0.95, 0.32);
+      halo.position.set(x, cy - cordLen - 0.05, z);
+      root.add(halo);
+      extraMaterials.push(haloMat);
+    }
+
+    virtualLights.push({
+      id,
+      position: { x, y: ly, z },
+      color: col,
+      baseIntensity: inten,
+      intensityScale: 1.0,
+      distance: dist,
+      decay: 1.35,
+    });
+  }
+
+  mergeGroupChildrenByMaterial(batchedLampFixtures, false, false);
+  root.add(batchedLampFixtures);
+
+  // 3F Breaker indicator pooled light
   const breakerLampRef: VirtualLampLight = {
     id: 'breaker_3f',
-    position: { x: breakerPos.x, y: breakerPos.y + 0.25, z: breakerPos.z + 0.35 },
-    color: 0xff2626,
-    baseIntensity: 10.0,
+    position: { x: breakerPos.x - 0.35, y: breakerPos.y + 0.25, z: breakerPos.z },
+    color: 0xff3b3b,
+    baseIntensity: 9.0,
     intensityScale: 1.0,
     distance: 13,
     decay: 1.4,
   };
   virtualLights.push(breakerLampRef);
 
-  // 9. Stage 3 Guide & B1 Basement Pooled Lamps (zero extra active lights; shares 3-slot pool!)
-  const b1EntryLamp = addCeilingLamp(
-    'lamp_1f_b1_entry',
-    10.2,
-    3.8,
-    3.2,
-    2.2,
-    0xd84c3c,
-    10.0,
-    13.5,
-    1.4,
-    0xff9884,
-    0xe04838,
-    true
+  // Outdoor Backyard pale cold moonlit guide glow over Well & Backyard Escape Gate
+  virtualLights.push(
+    {
+      id: 'yard_moon_gate',
+      position: { x: 0.0, y: 3.4, z: -15.6 },
+      color: 0xaed4f2,
+      baseIntensity: 13.0,
+      intensityScale: 1.0,
+      distance: 20,
+      decay: 1.25,
+    },
+    {
+      id: 'yard_moon_greenhouse',
+      position: { x: -14.0, y: 3.2, z: -14.0 },
+      color: 0x9ec6e6,
+      baseIntensity: 10.5,
+      intensityScale: 1.0,
+      distance: 17,
+      decay: 1.3,
+    },
+    {
+      id: 'b1_sewer_moon',
+      position: { x: 0.0, y: -2.2, z: 12.6 },
+      color: 0x7ce6d2,
+      baseIntensity: 11.0,
+      intensityScale: 1.0,
+      distance: 14,
+      decay: 1.35,
+    },
+    {
+      id: 'chute_3f_guide',
+      position: { x: 16.5, y: 10.1, z: -8.6 },
+      color: 0x78e4f5,
+      baseIntensity: 7.5,
+      intensityScale: 1.0,
+      distance: 9.5,
+      decay: 1.4,
+    },
+    {
+      id: 'chute_2f_guide',
+      position: { x: -16.5, y: 6.1, z: 12.6 },
+      color: 0x78e4f5,
+      baseIntensity: 7.5,
+      intensityScale: 1.0,
+      distance: 9.5,
+      decay: 1.4,
+    }
   );
-  extraMaterials.push(b1EntryLamp.bulbMat, b1EntryLamp.haloMat);
-
-  const b1BoilerLamp = addCeilingLamp(
-    'lamp_b1_boiler',
-    8.6,
-    -0.2,
-    -0.8,
-    -4.8,
-    0xe86e34,
-    12.0,
-    16,
-    1.35,
-    0xffb278,
-    0xe86e34,
-    true
-  );
-  extraMaterials.push(b1BoilerLamp.bulbMat, b1BoilerLamp.haloMat);
-
-  const b1CellarLamp = addCeilingLamp(
-    'lamp_b1_cellar',
-    0.0,
-    -0.2,
-    -0.8,
-    -2.0,
-    0x7898a8,
-    9.5,
-    15,
-    1.4,
-    0xc4dce8,
-    0x7898a8,
-    true
-  );
-  extraMaterials.push(b1CellarLamp.bulbMat, b1CellarLamp.haloMat);
-
-  const b1DungeonLamp = addCeilingLamp(
-    'lamp_b1_dungeon',
-    -7.5,
-    -0.2,
-    -0.8,
-    -2.5,
-    0x6e8fa6,
-    9.0,
-    14.5,
-    1.4,
-    0xbcd4e4,
-    0x6e8fa6,
-    true
-  );
-  extraMaterials.push(b1DungeonLamp.bulbMat, b1DungeonLamp.haloMat);
-
-  // Cool moonlight guide glow spilling through B1 Sewer Exit Grate
-  virtualLights.push({
-    id: 'b1_sewer_moon',
-    position: { x: -7.8, y: -2.2, z: 8.6 },
-    color: 0x5ce0b8,
-    baseIntensity: 11.0,
-    intensityScale: 1.0,
-    distance: 13.5,
-    decay: 1.35,
-  });
-
-  // Subtle pale cyan guide glow above 3F Escape Chute hatch
-  virtualLights.push({
-    id: 'chute_3f_guide',
-    position: { x: 10.6, y: 10.2, z: -8.5 },
-    color: 0x62d8e8,
-    baseIntensity: 7.5,
-    intensityScale: 1.0,
-    distance: 9.0,
-    decay: 1.4,
-  });
 
   return {
     virtualLights,
@@ -504,7 +406,3 @@ export function addAtmosphericLights(
     extraMaterials,
   };
 }
-
-// =========================================================================
-// STAGE 3 DYNAMIC MECHANISM RIG BUILDERS
-// =========================================================================
